@@ -1,14 +1,18 @@
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerQuotaCharged } from '../../src/budget/answer-ledger.js';
+import { createAnswerGate } from '../../src/budget/answer-gate.js';
+import { answerQuotaCharged, createFileAnswerLedger } from '../../src/budget/answer-ledger.js';
+import { createMemoryLedger } from '../../src/budget/ledger.js';
 import { EVAL_GATES } from '../../src/cli/attempt-wire.js';
 import { approveForRegisteredBuild, approveForRegisteredEval } from '../../src/cli/compose.js';
+import { realEvalBudgetPortOf, realEvalPlanOf } from '../../src/cli/real-eval-budget.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { sourcesCurrencySha256 } from '../../src/realcorpus/currency-pin.js';
 import type { RealCorpusPass } from '../../src/realcorpus/gate.js';
 import { parseResult, parseStart } from '../../src/registry/records.js';
 import { OUT } from '../corpus/env.js';
 import { sha } from '../real-corpus/env.js';
+import type { MemFs } from '../helpers/mem-fs.js';
 import { holds } from '../helpers/prop.js';
 import {
   answerLedgerOf,
@@ -25,6 +29,7 @@ import {
   runEval,
   TOOL_COMMIT,
 } from '../helpers/real-eval-env.js';
+import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
 import type { Base, BaseOpts, Ran, RunOpts } from '../helpers/real-eval-env.js';
 
 /**
@@ -40,8 +45,26 @@ vi.mock('../../src/source/currency-wired.js', async (orig) => {
       wired.open ? undefined : actual.assertCurrencyWired(...a),
   };
 });
+// 被测版本的句柄:只在「句柄自报与信任锚对不上」的用例里改写,平时原样转发
+const handle = vi.hoisted(() => ({ over: null as object | null }));
+vi.mock('../../src/publish/reader.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/publish/reader.js')>();
+  return {
+    ...actual,
+    createReleaseReader: (...a: Parameters<typeof actual.createReleaseReader>) => {
+      const inner = actual.createReleaseReader(...a);
+      return {
+        open: async (o?: { release_id?: string }) => {
+          const h = await inner.open(o);
+          return handle.over === null ? h : { ...h, ...handle.over };
+        },
+      };
+    },
+  };
+});
 afterEach(() => {
   wired.open = false;
+  handle.over = null;
 });
 
 const worlds = new Map<string, Promise<Base>>();
@@ -285,6 +308,30 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
     expect(`${r.result}|${r.log.join(' ')}`).toBe('E_REAL_CORPUS_GATE:snapshot_mismatch|');
   });
 
+  it('句柄缺信任锚 / 缺快照 id / id 对不上 -> release', async () => {
+    const b = await world();
+    const seen: string[] = [];
+    for (const over of [
+      { anchor: undefined },
+      { snapshot_id: undefined },
+      { snapshot_id: 'g00000009-00000000' },
+      { release_id: 'g00000009-00000000.r001' },
+    ]) {
+      handle.over = over;
+      const r = await runEval(b);
+      seen.push(`${r.result}|${r.log.join(' ')}`);
+    }
+    expect(seen).toEqual(Array.from({ length: 4 }, () => 'E_REAL_CORPUS_GATE:release|'));
+  });
+
+  it('答题账本里已有别的调用身份 -> ident_mismatch,不登记', async () => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    await seedLedger(mem, b, 10);
+    const r = await runEval(b, { mem });
+    expect(`${r.result}|${r.log.join(' ')}`).toBe('E_LEDGER_CONFLICT:ident_mismatch|');
+  });
+
   it('含 stated 的发布版:未接线 -> not_wired;接线后验收记录缺键 -> sources_currency,带对的键 -> 通过', async () => {
     const stated = sourcesCurrencySha256([
       { id: 'repo-docs', format: 'markdown', currency: 'stated' },
@@ -330,6 +377,101 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
       }),
       { numRuns: 30 },
     );
+  });
+});
+
+/** 在该额度身份的答题账本里放一笔未结算预留(别的调用身份、别的 run)。 */
+async function seedLedger(mem: MemFs, b: Base, tokens: number): Promise<void> {
+  const dir = `${DATA}/eval/answer-ledger`;
+  mem.mkdirp(dir, 0o700);
+  const { host } = hostOf({ mem, reply: () => '' });
+  const clock = host.clock;
+  const lock = {
+    host: 'h',
+    pid: 1,
+    isPidAlive: () => false,
+    sleep: () => Promise.resolve(),
+    newNonce: () => 'seed',
+  };
+  const gate = createAnswerGate({
+    main: createMemoryLedger(clock),
+    answer: createFileAnswerLedger({
+      fs: mem,
+      clock,
+      dir,
+      quotaId: b.pass.budget.quota_id,
+      lock,
+      checkLeaf: () => Promise.resolve(),
+    }),
+    clock,
+    budget: { ...b.cfg.model.budget, call_max_tokens: tokens, daily_max_tokens: tokens },
+    evalMaxTokens: tokens,
+    ident: {
+      adapter: 'gateway',
+      model: 'm-other',
+      wire_version: 'w',
+      endpoint_origin_sha256: sha('3'),
+    },
+    timeoutMs: 1000,
+  });
+  const got = await gate.reserve({
+    run_id: 'run-seed',
+    arm: 'wiki',
+    call_id: 'c',
+    attempt: 1,
+    input_upper: tokens - 1,
+    output_cap: 1,
+  });
+  expect(got.kind).toBe('reserved');
+}
+
+describe('eval 额度端口(真闸里跑;已计额取答题账本)', () => {
+  const approve = async (prep: (mem: MemFs, b: Base) => void | Promise<void>): Promise<string> => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    await prep(mem, b);
+    const { host } = hostOf({ mem, reply: () => '' });
+    await b.passWith({});
+    return codeOfRun(
+      b.s
+        .run('eval', {
+          evalBudgetTokens: EVAL_CAP,
+          budget: realEvalBudgetPortOf(host, b.cfg),
+          planOf: realEvalPlanOf({ fs: mem, clock: host.clock }),
+        })
+        .then(() => 0),
+    );
+  };
+  const dir = `${DATA}/eval/answer-ledger`;
+  const unreadable = 'E_REAL_BUDGET_UNCONFIRMED:ledger_unreadable';
+  it.each<[string, (mem: MemFs, b: Base) => void | Promise<void>, string]>([
+    ['目录还不存在 = 已计 0', () => undefined, 'exit 0'],
+    ['小额已计', (m, b) => seedLedger(m, b, 10), 'exit 0'],
+    [
+      '额度被未结算预留占满',
+      (m, b) => seedLedger(m, b, EVAL_CAP),
+      'E_REAL_BUDGET_UNCONFIRMED:quota_exhausted',
+    ],
+    [
+      '目录是符号链接',
+      (m) => {
+        m.mkdirp(`${DATA}/eval`, 0o700);
+        m.mkdirp(`${DATA}/eval/elsewhere`, 0o700);
+        m.symlink(`${DATA}/eval/elsewhere`, dir);
+      },
+      unreadable,
+    ],
+    ['祖先是常规文件', (m) => m.writeFile(`${DATA}/eval`, 'x'), unreadable],
+    [
+      '目录里有不认识的文件',
+      (m) => {
+        m.mkdirp(dir, 0o700);
+        m.writeFile(`${dir}/notes.txt`, 'x');
+      },
+      unreadable,
+    ],
+  ])('%s', async (_n, prep, want) => {
+    expect(await approve(prep)).toBe(want);
   });
 });
 
@@ -433,6 +575,22 @@ describe('登记之后的结局', () => {
       thresholds_passed: { wrong_current: false, sample_complete: true },
     });
     expect((reportOf(r)['verdict'] as { passed: boolean }).passed).toBe(false);
+  });
+  it('模型回出的内容命中出站扫描:下一轮不发送、按题计错,命中内容不进任何请求', async () => {
+    const b = await world();
+    const bad = syntheticAwsKey();
+    const good = goodAnswers(b.factId);
+    const r = await runEval(b, {
+      reply: (q, n) =>
+        q.system.includes('source files') && q.user.includes('合成应答 0')
+          ? JSON.stringify({ action: 'tool', tool: 'grep', args: { pattern: bad } })
+          : good(q, n),
+    });
+    expect(r.bodies.filter((x) => x.includes(bad))).toEqual([]);
+    expect(reportOf(r)['model_failures']).toEqual([
+      { arm: 'control', id: 'a0', why: 'denied:outbound_scan' },
+    ]);
+    expect(resultOf(r).terminal).toBe('completed');
   });
   it('报告提交失败:终态 failed、不通过,用量照实登记', async () => {
     const b = await world();
