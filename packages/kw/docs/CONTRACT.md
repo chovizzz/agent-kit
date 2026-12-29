@@ -3318,7 +3318,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 - 应答率 = 值答对的应答题数 / 应答题总数;拒答题与冲突题不进分母。门槛值仍取自锁的 `answer_rate_min`。
 - 应答题被拒答,且被测发布物里该键与作用域没有现行行也不是冲突:不单独判失败,只计入应答率,另报 `refused_no_current`。
 - 应答题被拒答而有现行行,或发布物把它标为冲突:`kind_mismatch`(门槛 0)。
-- `wrong_current`、`should_refuse_answered`、`conflict_missed`、`kind_mismatch` 门槛都是 0;超预算仍无条件 `kind_mismatch`。`key_fact_dropped` 不再产生;`key_fact_dropped_max` 留在锁的键集里(§19.4 的非 `null` 要求不变)但不读。
+- `wrong_current`、`should_refuse_answered`、`conflict_missed`、`kind_mismatch` 门槛都是 0;超预算仍无条件 `kind_mismatch`(计量器记下超限,臂吞掉异常也算)。`key_fact_dropped` 不再产生;`key_fact_dropped_max` 留在锁的键集里(§19.4 的非 `null` 要求不变)但不读。
 - 引用支持率算法不变,比较仍逐字,不设等价表。k=3 取最差一次不变(§19.5)。
 - 防空转:应答题数为 0、值答对数为 0(独立于 `answer_rate_min`)、比率分母为 0、门槛缺失 / `null` / 非有限,一律不过。
 

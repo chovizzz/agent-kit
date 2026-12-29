@@ -12,6 +12,7 @@ export type ArmBudget = { max_read_chars: number; max_tool_calls: number };
 export class ReadMeter {
   #chars = 0;
   #calls = 0;
+  #exhausted = false;
   readonly budget: Readonly<ArmBudget>;
   constructor(budget: ArmBudget) {
     this.budget = Object.freeze({ ...budget });
@@ -23,10 +24,16 @@ export class ReadMeter {
     if (
       this.#calls + 1 > this.budget.max_tool_calls ||
       this.#chars + units > this.budget.max_read_chars
-    )
+    ) {
+      this.#exhausted = true;
       throw new KwError('E_EVAL_BUDGET');
+    }
     this.#calls += 1;
     this.#chars += units;
+  }
+  /** 是否有过超限读取(臂把异常吞掉也留痕;口径 v2 据此判超预算)。 */
+  exhausted(): boolean {
+    return this.#exhausted;
   }
   chars(): number {
     return this.#chars;

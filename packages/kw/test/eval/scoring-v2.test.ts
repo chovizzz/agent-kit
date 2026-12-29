@@ -106,6 +106,12 @@ describe('口径 v2:计分', () => {
     expect(s.v2.refused_conflict).toBeNull();
     expect(s.counts.kind_mismatch).toBe(1);
   });
+  it('没有应答题:覆盖类数字是 null 而不是 0', () => {
+    const s = scoreArmV2([okRefuse]);
+    expect(s.v2.current_present).toBeNull();
+    expect(s.v2.refused_with_current).toBeNull();
+    expect(s.v2.refused_conflict).toBeNull();
+  });
 });
 
 describe('口径 v2:门槛', () => {

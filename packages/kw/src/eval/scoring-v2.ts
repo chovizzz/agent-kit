@@ -12,7 +12,7 @@ export type ScoreV2 = {
   /** 值答对的应答题数(引用不成立也算答对值)。 */
   answered_correct: number;
   answer_rate: number | null;
-  /** 应答题中有现行行者;任一应答题没有状态(对照臂)时三项覆盖数为 null。 */
+  /** 应答题中有现行行者;没有应答题,或任一应答题没有状态(对照臂)时三项覆盖数为 null。 */
   current_present: number | null;
   current_coverage: number | null;
   refused_with_current: number | null;
@@ -52,7 +52,7 @@ export function scoreArmV2(items: readonly ScoredItemV2[]): ArmScoreV2 {
   const hit = answers.filter(valueCorrect);
   const correct = items.filter(valueCorrect).length;
   const cite_ok = hit.filter((it) => classifyItemV2(it) === null).length;
-  const known = answers.every((it) => it.current !== undefined);
+  const known = total > 0 && answers.every((it) => it.current !== undefined);
   const count = (p: (it: ScoredItemV2) => boolean): number | null =>
     known ? answers.filter(p).length : null;
   const present = count((it) => it.current === 'current');

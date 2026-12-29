@@ -91,6 +91,8 @@ async function runArm(
       if (!isKwError(e, 'E_EVAL_BUDGET')) throw e; // 其他错误向外传播:不缩小分母
       over = true;
     }
+    // MUTATION-ANCHOR: M-SCORE2-METER-EXHAUSTED(臂吞掉超限异常后返回拒答 -> 被当作无现行拒答宽免)
+    if (version === 2 && meter.exhausted()) over = true;
     const fk = fq.expect.fact_key;
     let actual: Actual;
     if (ans === null) actual = { kind: 'refuse', factPresent: true };

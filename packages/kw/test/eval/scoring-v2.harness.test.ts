@@ -269,6 +269,32 @@ describe('harness 端到端(口径 v2)', () => {
     expect(r.control.score.counts.kind_mismatch).toBeGreaterThanOrEqual(answers);
   });
 
+  it('臂吞掉超限异常再拒答:v2 仍按超预算判 kind_mismatch,无现行也不宽免', async () => {
+    rel ??= await buildRelease(s);
+    const swallow: Arm = {
+      name: 'wiki',
+      model_id: base.lock.arms.model_id,
+      budget: base.lock.arms.budget,
+      run: async (_q, meter) => {
+        try {
+          meter.read(base.lock.arms.budget.max_read_chars + 1);
+        } catch {
+          // 故意吞掉
+        }
+        return { kind: 'refuse' };
+      },
+    };
+    const sides = sidesFor(s, frozen2, rel, { wiki: swallow });
+    sides.wiki.judge = {
+      ...sides.wiki.judge,
+      facts: { present: async () => false, current: async () => 'none' },
+    };
+    const r = await runEvaluation(frozen2, sides);
+    expect(r.wiki.score.over_budget).toBe(r.wiki.score.n);
+    expect(r.wiki.score.counts.kind_mismatch).toBe(r.wiki.score.n);
+    expect(v2Of(r.wiki).refused_no_current).toBe(0);
+  });
+
   it('臂产出形状不对:即使发布物里没有现行行也不当作拒答,中止', async () => {
     rel ??= await buildRelease(s);
     for (const out of [null, undefined, {}, { kind: 'invalid' }, { kind: 'answer', value: 1 }]) {
@@ -316,13 +342,13 @@ describe('harness 端到端(口径 v2)', () => {
   it('wiki 臂判分缺现行端口 -> E_EVAL_ARMS,两臂都不运行', async () => {
     rel ??= await buildRelease(s);
     let runs = 0;
-    const spy: Arm = {
-      name: 'wiki',
+    const spy = (name: 'wiki' | 'control'): Arm => ({
+      name,
       model_id: base.lock.arms.model_id,
       budget: base.lock.arms.budget,
       run: async () => (runs++, { kind: 'refuse' }),
-    };
-    const sides = sidesFor(s, frozen2, rel, { wiki: spy });
+    });
+    const sides = sidesFor(s, frozen2, rel, { wiki: spy('wiki'), control: spy('control') });
     sides.wiki.judge = { ...sides.wiki.judge, facts: { present: async () => true } };
     await expect(runEvaluation(frozen2, sides)).rejects.toMatchObject({
       code: 'E_EVAL_ARMS',
