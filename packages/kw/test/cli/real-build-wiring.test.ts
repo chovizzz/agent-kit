@@ -49,6 +49,7 @@ import {
   scenario,
 } from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
+import { isKwError } from '../../src/ports/errors.js';
 
 /**
  * KW5 S5.3(CONTRACT §19.15):闸后装配件与 CLI 闸接线。全部离线:假传输 / 假适配器、内存文件系统、合成值;
@@ -1450,9 +1451,12 @@ describe('KW5-CUR(§22 第 5 条):验收记录约束将要使用的封存口径'
       'pass',
     );
     for (const rebuild of [undefined, `s-${'0'.repeat(12)}`])
-      await expect(
-        assertCurrencyApproved({} as never, {} as never, {} as never, rebuild),
-      ).rejects.toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'pass' } });
+      expect(
+        await assertCurrencyApproved({} as never, {} as never, {} as never, rebuild).then(
+          () => 'RESOLVED',
+          (e: unknown) => (isKwError(e) ? `${e.code}:${String(e.detail['reason'])}` : 'OTHER'),
+        ),
+      ).toBe('E_REAL_CORPUS_GATE:pass');
   });
 });
 
