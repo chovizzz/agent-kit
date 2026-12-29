@@ -6,6 +6,7 @@ import type {
   Chunk,
   IssuedRecord,
   RecordAuthenticator,
+  FieldName,
   RejectedHint,
   SupportJudge,
 } from '../ports/types.js';
@@ -22,8 +23,34 @@ import { factIdOf, issue } from './issue.js';
 export type VerifyOutcome =
   | { kind: 'issued'; record: IssuedRecord; notes: { supersede_edge_rejected: boolean } }
   | { kind: 'rejected'; code: VerifierRejectCode; hint?: RejectedHint }
-  | { kind: 'gap'; code: 'semantic_unsupported' | 'judge_refused'; hint?: RejectedHint }
+  | {
+      kind: 'gap';
+      code: 'semantic_unsupported' | 'judge_refused';
+      hint?: RejectedHint;
+      /** 只用于缺口计数的子键(§23):全部由本模块的字面量拼成,不含任何模型输出或语料文本。 */
+      diag?: readonly string[];
+    }
   | { kind: 'judge_failed'; cause: 'retryable' | 'protocol_error' | 'usage_unknown' };
+
+/** 诊断计数认的字段名与丢弃原因(封闭集合)。 */
+const DIAG_FIELDS: readonly FieldName[] = [
+  'entity',
+  'attribute',
+  'statement',
+  'value',
+  'effective',
+  'effective_date',
+  'scope',
+  'supersedes_target',
+];
+const DIAG_REASONS = ['entity_or_attribute', 'statement_or_value'] as const;
+
+/** 语义丢弃的计数子键:`<原因>` 一个,加该候选每个未获支持字段的 `<原因>.<字段>`。 */
+function diagKeys(reason: string | undefined, failed: readonly FieldName[]): string[] {
+  const base = `semantic_unsupported.${DIAG_REASONS.find((r) => r === reason) ?? 'unclassified'}`;
+  // MUTATION-ANCHOR: M-EXT3-DIAG-FIELDS(漏掉字段子键 -> 计数用例红)
+  return [base, ...failed.map((f) => `${base}.${f}`)];
+}
 
 export interface EvidenceVerifier {
   verify(c: Candidate, chunk: Chunk | undefined, snap: SealedSnapshot): Promise<VerifyOutcome>;
@@ -119,12 +146,27 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       if (derived.some((t) => scanOrFail(deps.scanner, t).length > 0)) {
         return { kind: 'rejected', code: 'derived_text_sensitive' };
       }
-      return issue(b, {
-        judge: deps.judge,
+      // 判定结论只在本次调用内记下未获支持的字段名;字段名取自封闭集合,不遍历模型给的键
+      const failed: FieldName[] = [];
+      const judge: SupportJudge = {
+        judge: async (req) => {
+          const res = await deps.judge.judge(req);
+          if (res.kind === 'ok')
+            // MUTATION-ANCHOR: M-CUR-DIAG-NO-TEXT(改成遍历判定器返回的键 -> 模型给的键名进计数,金丝雀用例红)
+            for (const f of DIAG_FIELDS)
+              // MUTATION-ANCHOR: M-EXT3-DIAG-REQUESTED(把未请求的字段也算未通过 -> 计数用例红)
+              if (req.fields[f] !== undefined && res.verdicts[f] !== 'supported') failed.push(f);
+          return res;
+        },
+      };
+      const out = await issue(b, {
+        judge,
         auth: deps.auth,
         language: cfg.project.language,
         project: cfg.project.name,
       });
+      if (out.kind !== 'gap' || out.code !== 'semantic_unsupported') return out;
+      return { ...out, diag: diagKeys(out.hint?.reason, failed) };
     },
   };
 }

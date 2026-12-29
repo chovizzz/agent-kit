@@ -19,6 +19,10 @@ import { cliEnv } from '../helpers/cli-env.js';
 import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import { installSeams, realCfg } from '../helpers/real-compose-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
+import { MAX_QUOTE_CHARS } from '../../src/evidence/bind.js';
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
+import { CONFIG } from '../helpers/cli-env.js';
+import { jsonBytes } from '../../src/util/hash.js';
 
 const et = (pattern: string, attributes: string[]): EntityTypeCfg => ({
   label: 'L',
@@ -173,7 +177,7 @@ describe('抽取提示词按配置生成:确定性与包含性', () => {
   it('不含语料内容:只有配置里的名字(换块文本不改变提示词,提示词里没有用户块头)', () => {
     const s = extractSystemOf(CFG);
     expect(s).not.toContain('chunk_id:');
-    expect(EXTRACT_PROMPT_VERSION).toBe('kw-extract-2');
+    expect(EXTRACT_PROMPT_VERSION).toBe('kw-extract-3');
   });
 
   it('属性:任意合法配置 -> 确定且包含全部名字', () => {
@@ -329,6 +333,94 @@ describe('估算上界与真实调用同源(逐字节;真实请求经生产组�
     expect(sent).toContain('"widget"');
     expect(extractUser(chunk).length).toBeGreaterThan(0);
     for (const x of seen) expect(x).toBe(sent);
+  });
+});
+
+describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
+  const line = (head: string): string => {
+    const hit = EXTRACT_SYSTEM.split('\n').filter((l) => l.startsWith(head));
+    expect(hit).toHaveLength(1);
+    return hit[0] as string;
+  };
+
+  // MUTATION-ANCHOR: M-EXT3-PROMPT-PIN(改提示词文本而不起新版本号 -> 全文钉红)
+  it('版本与全文逐字钉住:改文本必须同时改版本号与本样本', () => {
+    expect(EXTRACT_PROMPT_VERSION).toBe('kw-extract-3');
+    expect(EXTRACT_SYSTEM).toBe(
+      [
+        'kw extract v3. Read the block and return a single JSON object and nothing else: no prose, no markdown, no code fences.',
+        'Shape: {"candidates":[...]}. If the block has nothing to extract, return {"candidates":[]}.',
+        'Return at most 8 candidates per block; keep the most important ones.',
+        'Every candidate is an object with these required fields, and EVERY required field is a JSON string (never a number, object, array, boolean or null):',
+        '- quote: text copied verbatim from the block, character for character, occurring exactly once in the block, and at most 1000 characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. When you give field, the quote stays inside that one record value.',
+        '- statement_type: exactly one of the values listed below.',
+        '- entity_type: exactly one of the entity types listed below.',
+        '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Form the key from a name that the block itself writes, changed only as far as the key rule requires. Never take it from a header line, a file name or a source identifier, and never guess it. In markdown and text blocks, if the block does not name the entity, do not return a candidate for that fact.',
+        '- attribute: exactly one of the attributes listed for that entity type.',
+        '- value: the value of the attribute, as a plain string copied from the quote exactly as it is written there. Do not reword, translate, summarize or convert it: keep its units and number format.',
+        '- statement: one short sentence that states the fact.',
+        'Allowed statement_type values:',
+        '- status: the current state of the entity (for example in use, planned, retired)',
+        '- decision: a choice that was made about the entity',
+        '- reason: why something is the way it is',
+        '- pitfall: a known trap, caveat or failure mode',
+        '- location: where the entity can be found or is kept',
+        'Allowed entity types (use only these entity_type and attribute combinations):',
+        '- entity_type "service": attributes "opens", "owner"; entity_key must match the regular expression "^[a-z][a-z0-9-]*$"',
+        'Optional fields: include one only when you know it; otherwise OMIT it. Never write null for any field.',
+        '- scope: string. A condition that limits where or when the value applies. Include it only when the block states that condition explicitly, in the words of the block.',
+        '- effective_claimed: boolean (true or false, not a string). Set it to true only when the quote itself explicitly states that the value has taken effect or is now in effect. A description, plan, proposal or discussion of the value is not such a statement: omit the field then.',
+        '- effective_date: string in the form YYYY-MM-DD. Include it only when the block explicitly states that the value takes effect on that date, with year, month and day all written. A meeting, document, update or file name date is not an effective date, and a missing part must not be filled in: omit the field then.',
+        '- supersedes: object {"target_value": string, "quote": string} naming the older value this fact replaces and verbatim text showing it.',
+        'The block header line "format:" tells the block kind. For markdown and text blocks, never give a field.',
+        'For json and csv record blocks only, give field when the quote comes from a record value: {"kind":"json","record_index":<non-negative integer>,"pointer":"<JSON pointer string>"} or {"kind":"csv","record_index":<non-negative integer>,"column":<non-negative integer>}; the same shape is allowed inside supersedes as its own optional field.',
+        'Do not declare paths, hashes or byte ranges.',
+      ].join('\n'),
+    );
+  });
+
+  it('实体键取正文写出的主体,不取请求头 / 文件名 / 来源标识;正文没写主体就不抽', () => {
+    const l = line('- entity_key: ');
+    expect(l).toContain('a name that the block itself writes');
+    expect(l).toContain('Never take it from a header line, a file name or a source identifier');
+    expect(l).toContain('does not name the entity, do not return a candidate');
+  });
+
+  it('引文是一段连续原文,尽量同时含主体与值;长度上限与绑定闸同源', () => {
+    const l = line('- quote: ');
+    expect(l).toContain(`at most ${MAX_QUOTE_CHARS} characters`);
+    expect(l).toContain('never join separate pieces and never add an ellipsis');
+    expect(l).toContain('both the name of the entity and the value');
+    expect(l).toContain('the quote stays inside that one record value');
+  });
+
+  it('值照抄引文写法,不改写、不换算', () => {
+    const l = line('- value: ');
+    expect(l).toContain('copied from the quote exactly as it is written');
+    expect(l).toContain('Do not reword, translate, summarize or convert it');
+  });
+
+  it('作用域、effective_claimed、effective_date 只在原文明写时给,否则省略', () => {
+    expect(line('- scope: ')).toContain('only when the block states that condition explicitly');
+    expect(line('- effective_claimed: ')).toContain(
+      'only when the quote itself explicitly states that the value has taken effect',
+    );
+    expect(line('- effective_claimed: ')).toContain('omit the field then');
+    expect(line('- effective_date: ')).toContain(
+      'only when the block explicitly states that the value takes effect on that date',
+    );
+    expect(line('- effective_date: ')).toContain('a missing part must not be filled in');
+  });
+
+  it('上界:每次抽取调用的 system 比 kw-extract-2 多 1501 个 JSON 字节;判定与整理侧不变', async () => {
+    // 2337 = 同一夹具配置下 kw-extract-2 系统提示词的 jsonBytes
+    expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(1501);
+    const e = cliEnv();
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    const r = await e.run(['build', '--config', CONFIG, '--estimate', '--json']);
+    expect(r.code).toBe(0);
+    // 供交付记录:合成语料的估算输出
+    console.log(`ESTIMATE-SYNTHETIC ${r.out.trim()}`);
   });
 });
 

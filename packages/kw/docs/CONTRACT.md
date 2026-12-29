@@ -423,6 +423,7 @@ type Chunk = {
 
 - **提示词由已校验配置确定性生成**：`extractSystemOf(配置)` 是纯函数，输入只取 `project.entity_types` 与 `egress.statement_types`（`bind` 校验用的同一份实体表与枚举），同一配置得逐字节相同的提示词，不依赖对象键插入顺序；提示词只含结构规格与配置里的类型名 / 属性名 / 键模式，**不含任何语料内容**。内容：只返回 JSON 对象、无代码围栏；每条候选的必填字段 `quote`（块文本逐字摘录）、`statement_type`、`entity_type`、`entity_key`、`attribute`、`value`、`statement` **全部是字符串**；`statement_type` 只能取配置枚举（提示词给出每个值一句英文释义）；`entity_type` 与 `attribute` 只能取配置实体表列出的组合（逐个列出）；`entity_key` 须满足该类型的键模式；可选字段 `scope`、`effective_claimed`（布尔）、`effective_date`（YYYY-MM-DD）、`supersedes` 不知道就**省略，不写 null**；markdown / text 块不给 `field`，只有 json / csv 记录块才给并说明形状；每块最多 `candidates_per_chunk_max` 条；不声明路径 / 哈希 / 字节范围；无可抽取返回 `{"candidates":[]}`。
 - **版本**：`EXTRACT_PROMPT_VERSION` 升为 `kw-extract-2`。运行计划里的估算数值、缓存键、来源模板指纹因此改变，旧的预算确认与旧缓存条目随之失效（预期行为）。
+- (现行提示词版本为 `kw-extract-3`,见 §23。)
 - **同源**：估算（§7.7）、真实抽取请求、来源标签的受控模板（§19.16）、缓存键（16.5 的 `system_sha256`）全部使用**同一个生成函数的输出**；估算里每次抽取调用的 `system` 与真实请求的 `system` 逐字节相同（有用例）。
 - **枚举口径**：提示词列出配置枚举（`egress.statement_types`）；解析层校验的是已发布的 5 值全集，配置子集由 `bind` 的 `statement_type_not_allowed` 拒绝（候选缓存只存解析通过者，读回后仍过 `bind`）。
 - **解析（信任边界，fail-closed 不放宽）**：必填字段任一非字符串、`statement_type` 不在枚举、可选字段值非 `null` 且类型错（含 `field` 给字符串、`supersedes` 缺字段或错型）→ 整块 `protocol_error`，好候选不被部分接收。**唯一放宽**：可选字段（`scope`、`effective_claimed`、`effective_date`、`supersedes`、`field` 以及 `supersedes.field`）值为 `null` 时**视同缺省**；放宽不及于任何必填字段。`field` 与 `supersedes.field` 里的 `record_index`、`column` 必须是非负安全整数(提示词写 `<non-negative integer>`,与解析口径一致),负数、小数一律整块拒(定位是否存在于该块仍由 `bind` 核对)。`entity_key` 的键模式匹配的是模型给出的原始键,通过后才按 `key.normalize` 规范化,提示词按此描述。`statement_type` 越界仍在解析层拒。
@@ -532,6 +533,8 @@ type JudgeResult =
 判定请求 `fields` 一律含 `entity`（实体类型 + 键）与 `attribute`，其余按候选实际携带的字段加入；`effective` 只在候选声明了生效语义时请求。
 
 **fake 判定器 `FakeSupportJudge`**：构造参数 `rules: Array<{match: (req)=>boolean; verdicts: Partial<Record<FieldName,Verdict>>} | {match; fail: JudgeResult['failed']}>` 与 `default: Verdict`（缺省 `supported`）；按 `rules` 先匹配先得；确定性、无时钟、无随机；返回 verdicts 覆盖请求的全部字段。来自 `fake.judge_script`（JSON，字段 `{rules:[{quote_contains?, statement_contains?, verdicts}], default}`）时用声明式规则。**fake 同样遵守「必须覆盖全部字段」的契约（不覆盖则抛 `E_JUDGE_INCOMPLETE`）**——这是 LSP 约束。
+
+语义丢弃另按原因与字段名计数,见 §23。
 
 ### 5.5 签发记录
 
@@ -3277,3 +3280,18 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
+
+## 23. 抽取提示词 `kw-extract-3` 与语义丢弃诊断(只增不改;节号是占位,以合并序重排)
+
+订正 §4.7 的提示词内容与版本号、补充 §5.4 处理规则的缺口计数;原文不改。解析与处理规则本身不变,判定提示词不变。
+
+1. **版本**:`EXTRACT_PROMPT_VERSION` 为 `kw-extract-3`。提示词变长,运行计划的抽取上界与 `templates_sha256.extract`、缓存键、额度身份随之改变,旧的预算确认与旧缓存条目失效(预期行为)。
+2. **提示词新增要求**(结构、字段集与 §4.7 相同):
+   - `entity_key` 由块正文写出的名称按键规则成形;不得取自请求头、文件名或来源标识,不得猜;markdown / text 块正文没写主体就不出该候选;
+   - `quote` 是一段连续原文(不拼接、不加省略号),长度上限与绑定阶段同源;markdown / text 块在上限内尽量同时含主体与值;给 `field` 时引文不出那一个记录值;
+   - `value` 照抄引文写法,不改写、不换算;
+   - `scope` 只在原文明写该限定条件时给;
+   - `effective_claimed` 仅当引文本身明确写出该值已生效时给 `true`,否则省略;
+   - `effective_date` 仅当原文明确写出该值自该日生效且年月日齐全时给;会议、文档、更新或文件名日期不算,缺的部分不补。
+3. **诊断计数**:每个因语义判定丢弃的候选,在 `semantic_unsupported` 总数之外另记 `semantic_unsupported.<原因>` 一次(原因取 `entity_or_attribute` / `statement_or_value`,与 §8.4 `RejectedHint` 同源),并对该次判定里请求过且未获支持的每个字段记 `semantic_unsupported.<原因>.<字段名>` 一次。各原因之和等于总数;字段计数之和可以大于总数。
+4. **只有计数**:子键进构建摘要、构建日志、`kw status` 与 `gaps.md`,不带块 id。键只由封闭的原因与字段名拼成,不含引文、候选值、陈述或判定器的任何文本。
