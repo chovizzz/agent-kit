@@ -2,9 +2,10 @@
 // 用法:pack-check.mjs --tgz <路径> --sha256 <64 位小写十六进制>
 // 退出码:0 通过(打印一行 PASS);1 拒绝(打印 FAIL 与问题清单,不打印 PASS);2 参数错。
 import { PackGateError, checkPack, expectedSets, parseScanRules } from './pack-gate.mjs';
+import { moduleSpecifiers } from './pack-imports.mjs';
 
 /** 期望集合的来源目录(相对包目录;`git ls-files` 的参数)。 */
-export const TRACKED_DIRS = Object.freeze(['src', 'examples/synthetic', 'skill']);
+export const TRACKED_DIRS = Object.freeze(['src', 'worker', 'examples/synthetic', 'skill']);
 
 /**
  * @param {readonly string[]} argv
@@ -49,10 +50,15 @@ export function runPackCheck(argv, io) {
   }
   let expected;
   try {
-    const buildConfig = JSON.parse(
-      Buffer.from(io.readFile(`${io.pkgRoot}/tsconfig.build.json`)).toString('utf8'),
-    );
-    expected = expectedSets({ tracked: io.lsFiles(TRACKED_DIRS), buildConfig });
+    const readText = (/** @type {string} */ rel) =>
+      Buffer.from(io.readFile(`${io.pkgRoot}/${rel}`)).toString('utf8');
+    expected = expectedSets({
+      tracked: io.lsFiles(TRACKED_DIRS),
+      buildConfig: JSON.parse(readText('tsconfig.build.json')),
+      workerConfig: JSON.parse(readText('tsconfig.worker.json')),
+      readSource: readText,
+      parseImports: moduleSpecifiers,
+    });
   } catch (e) {
     return fail([e instanceof PackGateError ? e.reason : 'expected:unreadable']);
   }

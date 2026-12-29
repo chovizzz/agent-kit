@@ -9,18 +9,20 @@ const readJson = (p: string): Record<string, unknown> =>
 const root = readJson(join(REPO_ROOT, 'package.json'));
 const kw = readJson(join(PKG_ROOT, 'package.json'));
 
-/** CONTRACT §21.1 第 1 条的发布面字段(逐字;`files` 按所列顺序)。 */
+/** CONTRACT §21.1 第 1 条与 §21.13 订正后的发布面字段(逐字;`files` 按所列顺序)。 */
 const KW_PUBLISH_FIELDS = {
   name: '@chovizzz/kw',
   bin: { kw: 'bin/kw.mjs' },
   files: [
     'bin/kw.mjs',
     'dist/',
+    'dist-worker/',
     'examples/synthetic/',
     'skill/',
     'docs/INSTALL.md',
     'docs/SETUP-gateway.md',
     'docs/SETUP-ssh.md',
+    'docs/SETUP-cloudflare.md',
     'README.md',
     'LICENSE',
   ],
@@ -99,6 +101,10 @@ describe('主包不受影响:kw 是独立工作区包,不进主包发布面', ()
           void (p['files'] = (p['files'] as string[]).filter((f) => f !== 'examples/synthetic/')),
       ],
       ['files_order', (p) => void (p['files'] = [...(p['files'] as string[])].reverse())],
+      [
+        'files_no_worker',
+        (p) => void (p['files'] = (p['files'] as string[]).filter((f) => f !== 'dist-worker/')),
+      ],
       [
         'restricted',
         (p) =>

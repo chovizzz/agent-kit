@@ -44,7 +44,7 @@ export type CliHost = {
   /** `examples/synthetic/` 的绝对路径(`kw init --fixture` 骨架指向它)。 */
   fixtureRoot: string;
   /**
-   * 查询 Worker 打包产物的目录(KW6 6b3-5:包目录下的 `dist-worker/`,由 `build:worker` 生成,不进 npm 包)。
+   * 查询 Worker 打包产物的目录(KW6 6b3-5:包目录下的 `dist-worker/`,由 `build:worker` 生成,随 npm 包发布,§21.13)。
    * 缺省 = 本宿主没有产物(`setup cloudflare` 的 Worker 一步报 `worker_bundle_missing`)。
    */
   workerBundleDir?: string;

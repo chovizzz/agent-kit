@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# KW7 7b 干净机器走通(CONTRACT §21.9 C1–C3,重型)。用法(仓库根目录,先构建 kw):
-#   bash packages/kw/test/install/walk/run.sh c1|c2|c3
+# KW7 7b 干净机器走通(CONTRACT §21.9 C1–C3、§21.14 cf,重型)。用法(仓库根目录,先跑 kw 的 build 与 build:worker):
+#   bash packages/kw/test/install/walk/run.sh c1|c2|c3|cf
 # c1:本机后端最小走通;c2:两位成员 + 一台 ssh 存放主机,成员 B pull 到的版本 = 成员 A 发布的;c3:Node 20 负例。
+# cf:一位成员对真 cloudflare 账号走 setup / build / pull / revoke。只在开关 KW_WALK_CF=1 且凭据齐全时运行(cf-gate.mjs),
+#     缺任一项在任何动作之前以非 0 退出。凭据只从环境变量读,进容器只传变量名;命令输出先扫描、后显示。
+#     账号上只碰固定的测试桶与 Worker,开场与结束各清一次现场(cf-scene.mjs)。同一账号上的真测试与它不能同时跑。
 #
 # 共用验证机硬规则(结构测试 test/install/harness-shape.test.ts 逐条钉住,M-DIST-HARNESS-SHAPE):
 #   - 只用缺省 bridge 网络,或 --network container:<本次自己起的存放主机容器>;不建、不删 docker 网络或网桥。
@@ -16,17 +19,28 @@ set -euo pipefail
 
 SCEN="${1:-}"
 case "$SCEN" in
-  c1 | c2 | c3) ;;
+  c1 | c2 | c3 | cf) ;;
   *)
-    echo "usage: run.sh c1|c2|c3" >&2
+    echo "usage: run.sh c1|c2|c3|cf" >&2
     exit 2
     ;;
 esac
+
+# cf 会把凭据装进变量:跟踪开着(bash -x,或从环境继承的 SHELLOPTS)会把展开值打到扫描之外,先关掉
+# MUTATION-ANCHOR: M-DIST-WALK-CF-XTRACE
+if [ "$SCEN" = cf ]; then { set +x; } 2>/dev/null; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(cd "$HERE/../../.." && pwd)"
 DOCKER="${KW_WALK_DOCKER:-docker}"
 NODE="$(command -v node)"
+# cf 的闸排在一切动作之前:开关没开或凭据不齐,既不打包也不起容器,更没有 PASS 行
+# MUTATION-ANCHOR: M-DIST-WALK-CF-GATE-FIRST
+if [ "$SCEN" = cf ]; then
+  # Node 的调试开关会把子进程环境(含凭据)打到进程自己的 stderr,扫描看不见:本场景一律清掉
+  unset NODE_DEBUG NODE_DEBUG_NATIVE NODE_OPTIONS
+  "$NODE" "$HERE/cf-gate.mjs" || exit "$?"
+fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/kw-walk-XXXXXX")"
 LOGS="$WORK/logs"
 mkdir "$LOGS"
@@ -63,12 +77,33 @@ own() {
 }
 
 HB=""
+# 非空 = 账号上可能有本次建的资源,退出前必须清
+CF_DIRTY=""
+# 清理的输出与各步命令一样先扫后落盘(命中时只报固定一行,按失败处理)
+cf_scene() {
+  local rc=0 out="$LOGS/cf-scene.out" err="$LOGS/cf-scene.err"
+  rm -f "$out" "$err"
+  capture "$out" "$err" "$NODE" "$HERE/cf-scene.mjs" "$PKG/dist" </dev/null || rc=$?
+  if [ "$rc" = 97 ]; then
+    say "credential or account id in cleanup output (not shown, not saved)"
+    return 1
+  fi
+  show cf-scene "$out"
+  show cf-scene "$err"
+  return "$rc"
+}
 cleanup() {
   local rc=$? r
   if [ -n "$HB" ]; then kill "$HB" 2>/dev/null || true; fi
   for r in $OWNED_C; do "$DOCKER" rm -f -v "$r" >/dev/null 2>&1 || true; done
   for r in $OWNED_V; do "$DOCKER" volume rm -f "$r" >/dev/null 2>&1 || true; done
   for r in $OWNED_I; do "$DOCKER" rmi -f "$r" >/dev/null 2>&1 || true; done
+  if [ -n "$CF_DIRTY" ]; then
+    cf_scene || {
+      say "FAIL cloud cleanup incomplete: test bucket objects or the Worker may remain"
+      rc=1
+    }
+  fi
   chmod -R u+rwx "$WORK" 2>/dev/null || true
   rm -rf "$WORK"
   exit "$rc"
@@ -81,6 +116,7 @@ HB=$!
 
 "$DOCKER" info >/dev/null 2>&1 || fail "docker daemon unreachable"
 [ -f "$PKG/dist/cli/bin.js" ] || fail "kw not built (run the package build first)"
+[ -f "$PKG/dist-worker/worker/index.js" ] || fail "kw worker bundle not built (run the package build:worker first)"
 "$NODE" "$HERE/walk-steps.mjs" check >/dev/null || fail "INSTALL.md and walk plan out of sync"
 
 # ---- 打包与门禁:之后所有容器只装这一个 tgz ----
@@ -101,7 +137,17 @@ ctx_with_walk() {
   mkdir "$1" "$1/walk"
   cp "$TGZ" "$1/kw.tgz"
   cp "$HERE/walk-plan.mjs" "$HERE/walk-edit.mjs" "$HERE/walk-scan.mjs" "$HERE/gateway-stub.mjs" \
-    "$HERE/mcp-probe.mjs" "$HERE/fake-claude.sh" "$1/walk/"
+    "$HERE/mcp-probe.mjs" "$HERE/fake-claude.sh" "$HERE/bundle-probe.mjs" "$1/walk/"
+}
+
+# 安装好的包里带着查询 Worker 部署包,生产读取口读得全(§21.13;不联网、不要凭据)。$1 = 成员容器
+probe_bundle() {
+  "$DOCKER" exec -u 1000 "$1" node /opt/kw-walk/bundle-probe.mjs \
+    /kwhome/.npm-global/lib/node_modules/@chovizzz/kw >"$LOGS/bundle-probe.log" 2>&1 || {
+    show bundle "$LOGS/bundle-probe.log"
+    fail "installed package has no usable worker bundle"
+  }
+  show bundle "$LOGS/bundle-probe.log"
 }
 
 IMG_CLIENT="$PFX-client"
@@ -142,6 +188,23 @@ STEP_RC=0
 STEP_OUT=""
 STEP_ERR=""
 
+# cf 的待查值(凭据、查询令牌、账号标识)
+CF_NEEDLES=""
+# 跑一条命令,stdout / stderr 存到 $1 / $2;stdin 由调用方给。cf:输出先在内存里扫,命中则两个文件都不写
+# (cf-capture.mjs,退出码 97)。别的场景直接重定向
+capture() {
+  local out="$1" err="$2"
+  shift 2
+  if [ "$SCEN" != cf ]; then
+    "$@" >"$out" 2>"$err"
+    return
+  fi
+  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/cf-capture.mjs" "$out" "$err" "$@"
+}
+screened() {
+  [ "$1" != 97 ] || [ "$SCEN" != cf ] || fail "credential or account id in command output (not shown, not saved)"
+}
+
 # 一步命令:$1 角色 $2 容器 $3 用户 $4 工作目录 $5 编号,其余是 docker exec 的额外参数(只传环境变量名)
 step() {
   local role="$1" ctr="$2" user="$3" wd="$4" id="$5" cmd base
@@ -153,12 +216,13 @@ step() {
   say "$role/$id: \$ $cmd"
   set +e
   if [ "$id" = mcp ]; then
-    perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" node /opt/kw-walk/mcp-probe.mjs "$cmd" >"$base.out" 2>"$base.err" </dev/null
+    capture "$base.out" "$base.err" perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" node /opt/kw-walk/mcp-probe.mjs "$cmd" </dev/null
   else
-    perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" sh -c "$cmd" >"$base.out" 2>"$base.err" </dev/null
+    capture "$base.out" "$base.err" perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" sh -c "$cmd" </dev/null
   fi
   STEP_RC=$?
   set -e
+  screened "$STEP_RC"
   show "$role/$id out" "$base.out"
   show "$role/$id err" "$base.err"
   say "$role/$id: rc=$STEP_RC"
@@ -223,6 +287,7 @@ c1() {
     step client "$C" 1000 /kwhome "$id"
     want_rc 0 "client/$id"
     case "$id" in
+      install) probe_bundle "$C" ;;
       version) grep -q '^kw ' "$STEP_OUT" || fail "version output" ;;
       status)
         rid="$(field_of release_id)"
@@ -248,6 +313,119 @@ c1() {
     fail "files outside allowed dirs"
   }
   show newfiles "$LOGS/c1-newfiles.log"
+}
+
+# ---------------------------------------------------------------------------------------------
+# cloudflare 走通(§21.14)。闸已在开头过了;这里的取值只在本进程的环境里,进容器只传变量名。
+cf() {
+  local C="$PFX-cf-client" id rid="" rec_id="" setup_runs=0 today expires query secrets v
+  local -a pass=()
+  today="$("$NODE" -e "process.stdout.write(new Date().toISOString().slice(0, 10))")"
+  expires="$("$NODE" -e "process.stdout.write(new Date(Date.now() + 300 * 864e5).toISOString().slice(0, 10) + 'T00:00:00Z')")"
+  query="$("$NODE" -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))")"
+  # 成员 shell 里的变量名与 INSTALL「cloudflare 远端存放」一节一致(代做 cf-account 与 cf-env)
+  export KW_CF_ACCOUNT="$KW_OBJ_REAL_ACCOUNT"
+  export KW_CF_TOKEN="$KW_OBJ_REAL_ADMIN"
+  export KW_CF_PUBLISH_ID="$KW_WALK_CF_PUBLISH_ID"
+  export KW_CF_PUBLISH_SECRET="$KW_WALK_CF_PUBLISH_SECRET"
+  export KW_CF_READ_ID="$KW_OBJ_REAL_WK_READ_ID"
+  export KW_CF_READ_SECRET="$KW_OBJ_REAL_WK_READ_SECRET"
+  export KW_QUERY_TOKEN="$query"
+  for v in KW_CF_ACCOUNT KW_CF_TOKEN KW_CF_PUBLISH_ID KW_CF_PUBLISH_SECRET KW_CF_READ_ID KW_CF_READ_SECRET KW_QUERY_TOKEN; do
+    pass+=(-e "$v")
+  done
+  secrets="$KW_CF_TOKEN
+$KW_CF_PUBLISH_ID
+$KW_CF_PUBLISH_SECRET
+$KW_CF_READ_ID
+$KW_CF_READ_SECRET
+$KW_QUERY_TOKEN"
+  CF_NEEDLES="$secrets
+$KW_CF_ACCOUNT"
+  SUBS="$SUBS --sub bucket=kw-itest-wk --sub worker_name=kw-itest-wk --sub approved_by=walk-harness --sub approved_on=$today --sub expires_at=$expires --sub-env account_id=KW_CF_ACCOUNT"
+
+  # 上次中断的残留不得让「从零」失真:清不净就不开始
+  cf_scene || fail "test account is not clean before the walk"
+  CF_DIRTY=1
+
+  build_client node:22-alpine
+  new_home "$PFX-cf-home" "$PFX-cf-prep"
+  start_client "$C" "$PFX-cf-home"
+  ids_of client
+  for id in $IDS; do
+    case "$id" in
+      edit-*)
+        # 片段里有账号标识:不落日志目录、不显示
+        STEP_N=$((STEP_N + 1))
+        # shellcheck disable=SC2086
+        "$NODE" "$HERE/walk-steps.mjs" edit "$id" $SUBS >"$WORK/cf-edit.yaml" || fail "no edit block for $id"
+        say "client/$id: edit $CFG (content not shown)"
+        set +e
+        capture "$WORK/cf-edit.out" "$WORK/cf-edit.err" "$DOCKER" exec -i -u 1000 "$C" node /opt/kw-walk/walk-edit.mjs "$id" "$CFG" <"$WORK/cf-edit.yaml"
+        STEP_RC=$?
+        set -e
+        screened "$STEP_RC"
+        if [ "$STEP_RC" != 0 ]; then
+          show "client/$id" "$WORK/cf-edit.err"
+          fail "client/$id"
+        fi
+        say "client/$id: rc=0"
+        continue
+        ;;
+    esac
+    # 安装、版本与生成配置三步不需要任何取值:不传进去
+    case "$id" in
+      install | version | init) step client "$C" 1000 /kwhome "$id" ;;
+      *) step client "$C" 1000 /kwhome "$id" "${pass[@]}" ;;
+    esac
+    want_rc 0 "client/$id"
+    case "$id" in
+      install) probe_bundle "$C" ;;
+      version) grep -q '^kw ' "$STEP_OUT" || fail "version output" ;;
+      setup-cloudflare)
+        setup_runs=$((setup_runs + 1))
+        if [ "$setup_runs" = 1 ]; then
+          rec_id="$(field_of token_id)"
+          [ -n "$rec_id" ] || fail "setup cloudflare reported no token_id"
+          safe_id "$rec_id"
+          SUBS="$SUBS --sub token_id=$rec_id"
+        else
+          "$NODE" "$HERE/cf-result.mjs" rerun "$STEP_OUT" >"$LOGS/cf-rerun.log" 2>&1 || {
+            show cf-result "$LOGS/cf-rerun.log"
+            fail "second setup cloudflare: not every step skipped"
+          }
+          say "second setup cloudflare: all steps skipped, zero applied"
+        fi
+        ;;
+      status)
+        rid="$(field_of release_id)"
+        [ -n "$rid" ] || fail "status lacks release_id"
+        say "release_id=$rid"
+        ;;
+      cf-revoke)
+        "$NODE" "$HERE/cf-result.mjs" revoke "$STEP_OUT" "$rec_id" >"$LOGS/cf-revoke.log" 2>&1 || {
+          show cf-result "$LOGS/cf-revoke.log"
+          fail "revoke did not apply to the reported token record"
+        }
+        ;;
+    esac
+  done
+
+  cf_scene || fail "cloud cleanup incomplete"
+  CF_DIRTY=""
+
+  # 凭据与查询令牌不得落进成员 HOME 或 /tmp(账号标识按文档写在 kw.yaml 里,这里不查它);日志里连账号标识一起查
+  local hits=0
+  # 路径与内容一起查,输出只有计数或固定错误码(文件名本身可能带值);派生的对象签名值由扫描进程从管理令牌算出
+  # MUTATION-ANCHOR: M-DIST-WALK-CF-PATHSCAN
+  KW_WALK_NEEDLES="$secrets" "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES -e KW_OBJ_REAL_ADMIN "$C" \
+    node /opt/kw-walk/walk-scan.mjs cfneedles --root /kwhome --root /tmp >"$WORK/scan-cf-home.txt" 2>&1 || hits=1
+  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/walk-scan.mjs" cfneedles --root "$LOGS" >"$WORK/scan-logs.txt" 2>&1 || hits=1
+  if [ "$hits" = 0 ]; then
+    show scan "$WORK/scan-cf-home.txt"
+    show scan "$WORK/scan-logs.txt"
+  fi
+  [ "$hits" = 0 ] || fail "credential found in walk output, member HOME or /tmp"
 }
 
 # ---------------------------------------------------------------------------------------------

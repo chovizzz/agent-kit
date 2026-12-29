@@ -86,12 +86,19 @@ const FORBIDDEN_MENTIONS = Object.freeze([
   'workflows/dist-tag.yml',
 ]);
 
+/** 唯一的第三方裸说明符放行:按「文件 + 说明符」两项都逐字相同。 */
+const BARE_ALLOWED = Object.freeze({
+  file: 'packages/kw/scripts/lib/pack-imports.mjs',
+  spec: 'typescript',
+});
+
 /**
  * 常驻静态扫描(M-DIST-MAIN-UNTOUCHED,门禁脚本部分):`relDir` 是文件相对仓库根的目录(如 `packages/kw/scripts/lib`)。
- * 相对 import 解析后须仍在 `packages/kw/scripts/` 内;只许 `node:` 内置模块作为裸说明符;不得提到冻结与主包发布面。
- * @param {string} relDir @param {string} text
+ * 相对 import 解析后须仍在 `packages/kw/scripts/` 内;裸说明符只许 `node:` 内置模块(另有 `BARE_ALLOWED` 一项);
+ * 不得提到冻结与主包发布面。`name` 是文件名;不给就没有任何放行。
+ * @param {string} relDir @param {string} text @param {string} [name]
  */
-export function mainUntouchedViolations(relDir, text) {
+export function mainUntouchedViolations(relDir, text, name) {
   // MUTATION-ANCHOR: M-DIST-MAIN-UNTOUCHED(放过越界 import 或冻结字样 -> kw 门禁复用根脚本 / 读冻结文件不判红)
   const out = [];
   for (const w of FORBIDDEN_MENTIONS) if (text.includes(w)) out.push(`mention:${w}`);
@@ -105,6 +112,7 @@ export function mainUntouchedViolations(relDir, text) {
   ].map((m) => m[1]);
   for (const s of specs) {
     if (s.startsWith('node:')) continue;
+    if (s === BARE_ALLOWED.spec && `${relDir}/${name}` === BARE_ALLOWED.file) continue;
     if (!s.startsWith('.')) {
       out.push(`import:${s}`);
       continue;

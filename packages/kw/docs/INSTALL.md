@@ -1,6 +1,6 @@
 # 安装 kw
 
-本页给出两条路径:只用本机目录的 local 后端,和几位成员共用一台 ssh 存放主机的 ssh 后端。两条都从 `kw init` 开始,经 `kw build --estimate` 与 `kw build` 发布;ssh 路径里其他成员用 `kw pull` 取到同一个版本。
+本页给出三条路径:只用本机目录的 local 后端;几位成员共用一台 ssh 存放主机的 ssh 后端;版本放在 cloudflare 账号上的 cloudflare 后端。三条都从 `kw init` 开始,经 `kw build --estimate` 与 `kw build` 发布;后两条里其他成员用 `kw pull` 取到同一个版本。
 
 文中尖括号是要换成你自己取值的占位,例如 `<tgz>` 是发布包文件的路径。示例项目名是 `demo`,配置在 `~/.kw/demo/kw.yaml`。
 
@@ -221,6 +221,92 @@ kw pull --config ~/.kw/demo/kw.yaml
 
 再按「本机后端」第 4 步查看,`release_id` 与成员 A 发布的相同。`kw status` 与 `kw mcp` 读本机副本,不自动同步;成员 A 再发布后,成员 B 重新 `kw pull`。
 
+## cloudflare 远端存放
+
+版本放在自己 cloudflare 账号的 R2 对象存储里,另部署一个只读查询 Worker。`kw setup cloudflare` 的各步骤、权限划分与报错处理见 [`SETUP-cloudflare.md`](SETUP-cloudflare.md)。本节用自带的合成语料和 `fake` 模型走一遍。`project.corpus: real` 的语料暂时不能发到 cloudflare。
+
+### 开始之前(手动做)
+
+<!-- kw-manual: cf-account -->
+- 账号开通 R2 与 Workers,注册好 workers.dev 子域,记下账号标识。在控制台建一个管理用的 API 令牌,和两份限定到桶的对象凭证:发布者一份(只限版本桶,读写),查询 Worker 一份(版本桶与授权桶,只读)。授权桶的名字是版本桶名加 `-auth`。凭证限定到桶要先有桶:在控制台按这两个名字先建好,`kw setup cloudflare` 见到已存在的桶不会改它。权限细节见 `SETUP-cloudflare.md`「开始之前」。
+
+<!-- kw-manual: cf-env -->
+- 在运行 kw 的 shell 里设好环境变量:`KW_CF_ACCOUNT`(账号标识)、`KW_CF_TOKEN`(管理令牌)、`KW_CF_PUBLISH_ID` 与 `KW_CF_PUBLISH_SECRET`(发布者凭证)、`KW_CF_READ_ID` 与 `KW_CF_READ_SECRET`(Worker 只读凭证,只在部署时用)、`KW_QUERY_TOKEN`(查询令牌,自己生成的 64 位小写十六进制,例如 `openssl rand -hex 32` 的输出)。取值不写进 `kw.yaml` 或任何受版本控制的文件。
+
+查询令牌用环境变量是因为本节的配置带 `serve.remote` 段,Linux 上只能这样做。在 macOS 上想让 kw 生成令牌并存进登录钥匙串,删掉 `serve` 段即可。
+
+### 步骤
+
+按「安装」与「本机后端」第 1 步装好 kw 并生成配置,再手动编辑 `~/.kw/demo/kw.yaml` 两处。
+
+在文件末尾加上 `storage` 与 `serve` 段。`<bucket>` 是版本桶名,`<worker_name>` 是查询 Worker 的名字:
+
+<!-- kw-edit: edit-cf-storage -->
+```yaml
+storage:
+  backend: cloudflare
+  cloudflare:
+    account_id_env: KW_CF_ACCOUNT
+    token_env:
+      KW_CF_TOKEN
+    bucket: <bucket>
+    worker_name: <worker_name>
+    approval_id: ap-storage
+    publish_id_env: KW_CF_PUBLISH_ID
+    publish_secret_env:
+      KW_CF_PUBLISH_SECRET
+serve:
+  remote:
+    token_env:
+      KW_QUERY_TOKEN
+    project_scope: demo
+```
+
+把 `egress:` 下的 `approvals: []` 换成一条存放审批。`<account_id>` 与 `KW_CF_ACCOUNT` 的取值逐字相同,`expires_at` 距今不超过 366 天:
+
+<!-- kw-edit: edit-approvals-cf -->
+```yaml
+  approvals:
+    - id: ap-storage
+      purpose: storage
+      adapter: cloudflare
+      endpoint: "https://<account_id>.r2.cloudflarestorage.com/<bucket>"
+      account: "<account_id>"
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+```
+
+准备账号上的资源、登记查询令牌、部署 Worker。输出里的 `token_id` 是查询令牌的记录标识(不是令牌本身),撤销时用得到,记下来。重复运行是安全的,已完成的步骤记为 `skipped`:
+
+<!-- kw-step: setup-cloudflare -->
+```sh
+kw setup cloudflare --config ~/.kw/demo/kw.yaml --read-id-env KW_CF_READ_ID --read-secret-env KW_CF_READ_SECRET
+```
+
+只检查、不写任何东西:
+
+<!-- kw-step: setup-cloudflare-check -->
+```sh
+kw setup cloudflare --check --config ~/.kw/demo/kw.yaml
+```
+
+然后按「本机后端」第 2 到 4 步估算、构建、查看。`kw build` 发布到版本桶,再把当前版本拉到本机。
+
+其他成员同样装好 kw 并做上面两处编辑,设好 `KW_CF_ACCOUNT`,把自己的只读凭证(只限版本桶)放进 `KW_CF_PUBLISH_ID` / `KW_CF_PUBLISH_SECRET` 两个变量,按「ssh 存放主机」里「成员 B」那条 `kw pull` 命令取到同一个版本;他们不需要管理令牌的取值,也不运行 `kw setup cloudflare`。
+
+### 撤销查询令牌
+
+Worker 的限速由平台按机房近似计数,是防误用的近似保护,**不是**硬上限。查询令牌泄露时,用 `kw setup cloudflare --revoke` 撤销该令牌,Worker 从下一个请求起拒绝它;`<token_id>` 是上面记下的记录标识:
+
+<!-- kw-step: cf-revoke -->
+```sh
+kw setup cloudflare --revoke <token_id> --config ~/.kw/demo/kw.yaml
+```
+
+撤销整个命名空间的版本内容与删除全部资源,见 `SETUP-cloudflare.md`「删除全部资源」。
+
 ## 接入自己的端点(团队成员)
 
 kw 不提供团队网关,也不新增团队限额:端点和额度都用你自己的。`model.budget` 只是这台机器上的护栏,不汇总到团队。
@@ -265,7 +351,7 @@ mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/sk
 
 ## 撤销与删除
 
-按要做的事分三种。下面的命令都在持有 `storage` 配置的成员机器上运行,用配置里的 ssh 账号连接,不要求 `storage` 审批。
+按要做的事分三种。下面的命令是 ssh 后端的做法,都在持有 `storage` 配置的成员机器上运行,用配置里的 ssh 账号连接,不要求 `storage` 审批。cloudflare 后端的撤销与删除见 `SETUP-cloudflare.md`。
 
 ### 撤销某位成员
 

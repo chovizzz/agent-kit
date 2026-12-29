@@ -4,7 +4,8 @@
 
 /**
  * 场景 → 角色 → 有序编号。`edit-` 开头的是 YAML 编辑块,其余是命令块。
- * c1:本机后端;c2:两位成员 + 一台存放主机走 ssh;c3:Node 20 负例(安装预期成功,之后两步预期退出码 3)。
+ * c1:本机后端;c2:两位成员 + 一台存放主机走 ssh;c3:Node 20 负例(安装预期成功,之后两步预期退出码 3);
+ * cf:一位成员走 cloudflare(真账号,开关与凭据齐全才跑,§21.14)。
  */
 export const PLAN = Object.freeze({
   c1: Object.freeze({
@@ -45,13 +46,31 @@ export const PLAN = Object.freeze({
   c3: Object.freeze({
     user: Object.freeze(['install', 'version', 'init']),
   }),
+  cf: Object.freeze({
+    client: Object.freeze([
+      'install',
+      'version',
+      'init',
+      'edit-cf-storage',
+      'edit-approvals-cf',
+      'setup-cloudflare',
+      'setup-cloudflare',
+      'setup-cloudflare-check',
+      'estimate',
+      'build',
+      'status',
+      'pull',
+      'cf-revoke',
+    ]),
+  }),
 });
 
 /**
  * INSTALL「开始之前(手动做)」里由走通脚本代做的条目(`<!-- kw-manual: … -->`)。集合钉死:文档增删一条而这里不跟 = 判红。
  * node22:镜像自带 Node 22(C3 换 Node 20);npm-prefix:成员以非 root 运行,全局目录设到 HOME 下;
  * remote-account:存放主机的专用账号与 0700 的上级目录;remote-path:远端 `kw` 与 `node` 在登录后的 PATH 上;
- * ssh-trust:成员 HOME 里的 known_hosts 与登录私钥;endpoint-env:成员 A 的 shell 里设好端点与凭据两个环境变量。
+ * ssh-trust:成员 HOME 里的 known_hosts 与登录私钥;endpoint-env:成员 A 的 shell 里设好端点与凭据两个环境变量;
+ * cf-account:账号开通与控制台里建凭证(走通用固定的测试账号与现成凭证);cf-env:把账号标识、令牌与凭证放进环境变量。
  */
 export const HARNESS_DONE = Object.freeze([
   'node22',
@@ -60,9 +79,11 @@ export const HARNESS_DONE = Object.freeze([
   'remote-path',
   'ssh-trust',
   'endpoint-env',
+  'cf-account',
+  'cf-env',
 ]);
 
-/** INSTALL 里不由 C1–C3 执行的块(`<!-- kw-nowalk: … -->`):从 registry 安装,首发后由 C4 跑。 */
+/** INSTALL 里不由走通执行的块(`<!-- kw-nowalk: … -->`):从 registry 安装,首发后由 C4 跑。 */
 export const NO_WALK = Object.freeze(['registry-install']);
 
 /**
@@ -78,6 +99,8 @@ export const EDITS = Object.freeze({
   'edit-approvals-a': Object.freeze({ kind: 'replace', find: '^  approvals: \\[\\]\\n' }),
   'edit-approvals-b': Object.freeze({ kind: 'replace', find: '^  approvals: \\[\\]\\n' }),
   'edit-storage': Object.freeze({ kind: 'append' }),
+  'edit-cf-storage': Object.freeze({ kind: 'append' }),
+  'edit-approvals-cf': Object.freeze({ kind: 'replace', find: '^  approvals: \\[\\]\\n' }),
 });
 
 /** INSTALL 里允许出现的占位符;走通时逐个换成本次取值,换完仍有尖括号占位 = 拒。 */
@@ -94,4 +117,8 @@ export const PLACEHOLDERS = Object.freeze([
   'approved_by',
   'approved_on',
   'expires_at',
+  'bucket',
+  'worker_name',
+  'account_id',
+  'token_id',
 ]);

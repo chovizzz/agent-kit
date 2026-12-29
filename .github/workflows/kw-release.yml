@@ -94,6 +94,10 @@ jobs:
       - name: kw build
         run: pnpm --filter @chovizzz/kw run build
 
+      # 查询 Worker 部署包随 npm 包发布(CONTRACT §21.13);缺它打包门禁判红。kw 不许用生命周期脚本,所以在这里显式构建
+      - name: kw build worker
+        run: pnpm --filter @chovizzz/kw run build:worker
+
       - name: Pack and gate the kw tarball
         run: |
           KW_LINKED="$(find -L packages/kw/node_modules/yaml -type f -links +1)"
