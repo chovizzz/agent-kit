@@ -19,6 +19,10 @@ type Unit = Span & {
   indent: number;
   /** 表格行所属表头在 `units` 里的下标(表头行指向自己)。 */
   header?: number;
+  /** 上一级列表项的下标:往前最近的、缩进更小的列表项。 */
+  parent?: number;
+  /** 往前最近的段落的下标。 */
+  lead?: number;
 };
 type Section = Span & { headings: readonly string[]; units: readonly Unit[] };
 
@@ -37,8 +41,8 @@ export type GuardWindow = {
   /** 坐标所在的全文(取不到窗口时 = 引文)。 */
   text: string;
   quote: Span;
-  /** 引文触及的单元,整个取。 */
-  own: readonly Span[];
+  /** 引文触及的单元,整个取。`lineBound`:换行也算句末(代码块与表格行)。 */
+  own: ReadonlyArray<Span & { lineBound: boolean }>;
   /** 引文触及的句子:每个触及的单元一段。 */
   sentences: readonly Span[];
   /** 前一单元、引导段、统领项、表头、标题路径的原文。 */
@@ -121,7 +125,8 @@ function unitsOf(text: string, from: number, to: number, headed: boolean): Unit[
       i = j;
       continue;
     }
-    if (l.quoted.startsWith('|') || (l.quoted.includes('|') && isDelimiter(lines[i + 1]))) {
+    // 有分隔行才算表格;只是以竖线开头的几行按普通段落整个取
+    if (l.quoted.includes('|') && isDelimiter(lines[i + 1])) {
       const header = units.length;
       let j = i;
       while (j < lines.length) {
@@ -145,14 +150,30 @@ function unitsOf(text: string, from: number, to: number, headed: boolean): Unit[
     }
     i++;
   }
+  link(units);
   return units;
+}
+
+/** 一趟补上每个单元的上级项与引导段,取窗口时不必再逐个往回扫。 */
+function link(units: Unit[]): void {
+  const items: number[] = []; // 缩进严格递增的列表项
+  let lead: number | undefined;
+  units.forEach((u, i) => {
+    const at = (n: number): Unit => units[n] as Unit;
+    let k = items.length - 1;
+    while (k >= 0 && at(items[k] as number).indent >= u.indent) k--;
+    if (k >= 0) u.parent = items[k] as number;
+    if (lead !== undefined) u.lead = lead;
+    if (u.kind === 'item') items.splice(k + 1, Infinity, i);
+    if (u.kind === 'paragraph') lead = i;
+  });
 }
 
 /** 文件头元数据全文 + 其后的前几个非空行,到第二个标题为止。`draft: false` 一行不算标记。 */
 export function headOf(text: string): string {
   const body = text.replace(/^\uFEFF/, '');
   const lines = body.split(/\r?\n/);
-  const out: string[] = [];
+  let out: string[] = [];
   let i = 0;
   const mark = (lines[0] ?? '').trimEnd();
   if (mark === '---' || mark === '+++') {
@@ -160,7 +181,7 @@ export function headOf(text: string): string {
       (l, n) => n > 0 && (l.trimEnd() === mark || l.trimEnd() === '...'),
     );
     if (close > 0) {
-      out.push(...lines.slice(1, close));
+      out = lines.slice(1, close);
       i = close + 1;
     }
   }
@@ -242,8 +263,13 @@ function isSentenceEnd(text: string, i: number, lineBound: boolean): boolean {
   return !/[a-z]/.test(text[j] ?? '');
 }
 
-function sentenceAround(text: string, unit: Unit, from: number, to: number): Span {
-  const lineBound = unit.kind === 'fence' || unit.kind === 'row';
+export function sentenceAround(
+  text: string,
+  unit: Span & { lineBound: boolean },
+  from: number,
+  to: number,
+): Span {
+  const { lineBound } = unit;
   let start = from;
   while (start > unit.start && !isSentenceEnd(text, start - 1, lineBound)) start--;
   let end = Math.max(to, from + 1);
@@ -262,8 +288,30 @@ function lastSentence(s: string): string {
 
 const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
 
+/** 从末尾往回看一趟:最后一个文字或数字之后有没有句末标点。 */
+function endsSentence(s: string): boolean {
+  for (let i = s.length - 1; i >= 0; i--) {
+    const c = s[i] as string;
+    if ('\u3002.!?\uff01\uff1f\u2026'.includes(c)) return true;
+    if (/[\p{L}\p{N}]/u.test(c)) return false;
+  }
+  return false;
+}
+
+/** 升序且互不重叠的区间里,第一个 `end > pos` 的下标。 */
+function firstAfter(spans: readonly Span[], pos: number): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((spans[mid] as Span).end > pos) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
 function quoteOnly(quote: string, head: string): GuardWindow {
-  const all = { start: 0, end: quote.length };
+  const all = { start: 0, end: quote.length, lineBound: false };
   return {
     complete: false,
     text: quote,
@@ -289,9 +337,13 @@ export function guardWindowOf(
   const end = unitAt(idx.table, locator.end);
   // MUTATION-ANCHOR: M-CUR-WINDOW-MATCH(去掉核对 -> 定位与引文不一致时拿别处的窗口判断)
   if (start === null || end === null || idx.text.slice(start, end) !== quote) return fail;
-  const sec = idx.sections.find((s) => start >= s.start && end <= s.end);
-  if (sec === undefined) return fail;
-  const touched = sec.units.flatMap((u, i) => (u.start < end && u.end > start ? [i] : []));
+  const sec = idx.sections[firstAfter(idx.sections, start)];
+  if (sec === undefined || start < sec.start || end > sec.end) return fail;
+  const touched: number[] = [];
+  for (let i = firstAfter(sec.units, start); i < sec.units.length; i++) {
+    if ((sec.units[i] as Unit).start >= end) break;
+    touched.push(i);
+  }
   if (touched.length === 0) return fail;
 
   const { text } = idx;
@@ -304,27 +356,21 @@ export function guardWindowOf(
     if (prev !== undefined) context.add(prev);
     if (u.kind === 'paragraph' && prev?.kind === 'paragraph') {
       // 「以下写法不可用:」「禁止」一类单独成段的短语没有句末标点,统领后面的段落
-      if (!/[\u3002.!?\uff01\uff1f\u2026][^\p{L}\p{N}]*$/u.test(sliceOf(text, prev)))
-        governing.add(lastSentence(sliceOf(text, prev)));
+      if (!endsSentence(sliceOf(text, prev))) governing.add(lastSentence(sliceOf(text, prev)));
     }
     if (u.header !== undefined) {
       const h = sec.units[u.header] as Unit;
       context.add(h);
       governing.add(sliceOf(text, h));
     }
-    // 统领项:向前逐级找缩进更小的列表项
-    let level = u.indent;
-    let lead: Unit | undefined;
-    for (let j = i - 1; j >= 0; j--) {
-      const p = sec.units[j] as Unit;
-      if (p.kind === 'item' && p.indent < level) {
-        context.add(p);
-        governing.add(sliceOf(text, p));
-        level = p.indent;
-      }
-      if (lead === undefined && p.kind === 'paragraph') lead = p;
+    // 统领项:逐级往上
+    for (let p = u.parent; p !== undefined; p = sec.units[p]?.parent) {
+      const item = sec.units[p] as Unit;
+      context.add(item);
+      governing.add(sliceOf(text, item));
     }
-    if (lead !== undefined && u.kind !== 'paragraph') {
+    if (u.lead !== undefined && u.kind !== 'paragraph') {
+      const lead = sec.units[u.lead] as Unit;
       context.add(lead);
       governing.add(lastSentence(sliceOf(text, lead)));
     }
@@ -337,12 +383,17 @@ export function guardWindowOf(
     idx.head.length;
   // MUTATION-ANCHOR: M-CUR-WINDOW-CAP(去掉上限 -> 超长窗口照常判断)
   if (size > MAX_WINDOW_UNITS) return fail;
+  const ownSpans = own.map((u) => ({
+    start: u.start,
+    end: u.end,
+    lineBound: u.kind === 'fence' || u.kind === 'row',
+  }));
   return {
     complete: true,
     text,
     quote: { start, end },
-    own: own.map((u) => ({ start: u.start, end: u.end })),
-    sentences: own.map((u) =>
+    own: ownSpans,
+    sentences: ownSpans.map((u) =>
       sentenceAround(text, u, Math.max(start, u.start), Math.min(end, u.end)),
     ),
     context: contextTexts,

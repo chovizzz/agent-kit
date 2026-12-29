@@ -1,5 +1,6 @@
 import type { Span } from '../ports/types.js';
 import type { GuardWindow } from './guard-window.js';
+import { sentenceAround } from './guard-window.js';
 import {
   CHANGE,
   foldText,
@@ -15,6 +16,8 @@ import {
 
 const BOOL_EN =
   /^(?:true|false|yes|no|y|n|t|f|on|off|enabled?|disabled?|active|inactive|allow(?:ed)?|den(?:y|ied)|forbidden|required?|optional|mandatory|(?:un)?supported|(?:un)?available|present|absent|none|null|nil|na)$/;
+/** 「turned off」「switched on」「set to off」一类多词开关写法(已去掉空格)。 */
+const BOOL_SWITCH = /^(?:turned|switched|set|to|currently|now|is|always|default){1,3}(?:on|off)$/;
 const BOOL_ZH_BASE =
   '是|否|有|无|真|假|对|错|开|关|开启|开通|关闭|打开|启用|停用|禁用|允许|禁止|支持|需要|需|必须|必填|必选|可选|选填|可以|可用|可|能|会|要|存在|具备|生效|有效|激活|适用|通过|成立';
 const BOOL_ZH = new RegExp(
@@ -30,6 +33,13 @@ const BOOL_TOKENS = new Set([
   'none',
   'null',
   'nil',
+  'off',
+  'enabled',
+  'disabled',
+  'allowed',
+  'disallowed',
+  'supported',
+  'unsupported',
   '是',
   '否',
   '有',
@@ -59,6 +69,7 @@ export function isBooleanValue(value: string): boolean {
   const n = [...compact].length;
   return (
     BOOL_EN.test(compact) ||
+    BOOL_SWITCH.test(compact) ||
     BOOL_ZH.test(compact) ||
     tokens.some((t) => BOOL_TOKENS.has(t)) ||
     (NEG_HEAD.test(compact) && n <= SHORT_POLAR && !/\p{N}/u.test(compact))
@@ -88,10 +99,12 @@ function edgeOk(edge: string, near: string, far: string, side: 'before' | 'after
   if (/\p{M}/u.test(near)) return false;
   if (isWord(edge) && isWord(near)) return false;
   if (isZhNumeral(edge) && isZhNumeral(near)) return false;
-  if (isWord(edge) && /[-._/@\u2010-\u2015\u2212]/u.test(near) && isWord(far)) return false;
+  // 全角的点、斜线、逗号折成半角再看
+  const mark = near.normalize('NFKC');
+  if (isWord(edge) && /[-._/@\u2010-\u2015\u2212\u2044]/u.test(mark) && isWord(far)) return false;
   if (!isDigit(edge)) return true;
   if (/[\p{Sc}~\uff5e+\u00b1]/u.test(near)) return false;
-  if (/[,:\uff0c\uff1a\u301c]/u.test(near) && isDigit(far)) return false;
+  if (/[,:'\u2019\u00b7\u066b\u066c\u301c]/u.test(mark) && isDigit(far)) return false;
   return side === 'after'
     ? !/[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(near)
     : !/[-.<>\uff1c\uff1e=\u2212\u2010-\u2015\u2264\u2265\u2248\u2260]/u.test(near) ||
@@ -119,6 +132,9 @@ export function boundedOccurrences(text: string, within: Span, value: string): n
     let prior = at;
     while (prior > 0 && /\s/u.test(text[prior - 1] as string)) prior--;
     const spaced =
+      // 空格作千位分隔(「1 500」):不把其中一段当成完整的数
+      (next > end && isDigit(text[next] ?? '')) ||
+      (prior < at && isDigit(text[prior - 1] ?? '')) ||
       /[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(text[next] ?? '') ||
       /[<>~\uff1c\uff1e\uff5e\u2264\u2265\u2248\u2260\u00b1]/u.test(text[prior - 1] ?? '');
     // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
@@ -168,7 +184,9 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
   let staleValue = false;
   for (const at of hits) {
     const end = at + value.length;
-    const s = w.sentences.find((x) => at >= x.start && at < x.end) ?? w.quote;
+    // 按值自己所在的句子判断:引文多带一句不能改变结论
+    const o = w.own.find((x) => at >= x.start && at < x.end);
+    const s = o === undefined ? w.quote : sentenceAround(text, o, at, end);
     let from = at;
     while (from > s.start && !isClauseCut(text, from - 1)) from--;
     let to = end;

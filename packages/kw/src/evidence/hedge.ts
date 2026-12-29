@@ -516,7 +516,10 @@ const AFTER_EN_RE = new RegExp(
 
 /** 否定词紧跟在开头(中间只允许空白、引号与虚词):「5 已不允许」「5 is not allowed」。 */
 export function startsWithNegation(text: string): boolean {
-  const folded = foldText(text).replace(/["'“”‘’「」『』_~]/gu, '');
-  const zh = folded.replace(/ /g, '').replace(HARMLESS_RE, '\u0000');
-  return (AFTER_ZH_RE.test(zh) && hasPlainNegation(folded)) || AFTER_EN_RE.test(folded);
+  const folded = foldText(text)
+    // 引号去掉,词中间的撇号留着(isn't)
+    .replace(/["“”「」『』_~]|(?<![a-z])['’‘]|['’‘](?![a-z])/gu, '')
+    .replace(BOUND_RE, '\u0000');
+  const zh = folded.replace(/ /g, '').replace(BOUND_RE, '\u0000').replace(HARMLESS_RE, '\u0000');
+  return AFTER_ZH_RE.test(zh) || AFTER_EN_RE.test(folded);
 }

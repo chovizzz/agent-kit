@@ -56,6 +56,19 @@ describe('窗口成员', () => {
     expect(w.own).toEqual(['| c | 3 |']);
     expect(w.context).toEqual(['A', '| b | 2 |', '| h1 | h2 |', '引导段。']);
   });
+  it('没有分隔行的竖线段落不是表格:整段都看', () => {
+    const w = windowOf('# A\n\n| 设置\n| 草案\n| 备注\n| 目标文字。\n', '目标文字');
+    expect(w.own).toEqual(['| 设置\n| 草案\n| 备注\n| 目标文字。']);
+  });
+  it('很长的标点前段、很长的元数据、很多单元:照常取窗口', () => {
+    const w = windowOf(`# A\n\n甲${'。'.repeat(60_000)}乙\n\n目标文字。\n`, '目标文字');
+    expect(w.complete).toBe(true);
+    expect(w.governing).toHaveLength(2); // 前段没有以句末标点收尾
+    const meta = windowOf(`---\n${'\n'.repeat(300_000)}---\n\n# B\n\n目标文字。\n`, '目标文字');
+    expect(meta.complete).toBe(false); // 元数据全文计入上限
+    const many = `${Array.from({ length: 5000 }, (_x, i) => `- 第${i}项\n`).join('')}\n目标文字。\n`;
+    expect(windowOf(many, '目标文字').context).toEqual(['- 第4999项']);
+  });
   it('引文跨多行表格:每一行各自展开', () => {
     const t = '# A\n\n| h1 | h2 |\n|---|---|\n| a | 1 |\n| b | 2 |\n';
     const w = windowOf(t, '| a | 1 |\n| b | 2 |');
@@ -125,6 +138,9 @@ describe('值的边界', () => {
     [`5${' '.repeat(12)}万`, '5', false],
     ['5\t\u00a0%', '5', false],
     ['≤ 5 个', '5', false],
+    ['1\u202f500 个', '500', false],
+    ['1 500 个', '1', false],
+    ['5\uff0e5 分', '5', false],
     ['>  5', '5', false],
     ['- 5 个', '5', true],
     ['$5', '5', false],
@@ -165,6 +181,9 @@ describe('布尔类', () => {
     '需要',
     '可选的',
     '无需审批',
+    'turned off',
+    'switched on',
+    'disabled by default',
     '\u2705',
     '\u2714\ufe0f',
     '不限',

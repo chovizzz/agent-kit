@@ -119,10 +119,11 @@ function isRealDate(iso: string): boolean {
 const monthNo = (name: string): string =>
   two(String(MONTHS.findIndex((m) => new RegExp(`^(?:${m})$`, 'u').test(name)) + 1));
 
-/** 一段原文里的日期疑点。`future`:有写全且晚于快照日的日期;`doubtful`:有不完整或无法判定的日期。 */
+/** 一段原文里的日期疑点。`dated`:这段话明说在写时间(文件开头的生效行),单独的年份也算。 `future`:有写全且晚于快照日的日期;`doubtful`:有不完整或无法判定的日期。 */
 export function dateSignals(
   text: string,
   snapshotDate: string,
+  dated = false,
 ): { future: boolean; doubtful: boolean } {
   if (!isRealDate(snapshotDate)) return { future: false, doubtful: true };
   let future = false;
@@ -142,6 +143,7 @@ export function dateSignals(
     );
   // MUTATION-ANCHOR: M-CUR-DATE-DOUBT(去掉 -> 「3 月起」「下季度」一类不完整日期被忽略)
   if (DOUBTS.some((re) => re.test(rest))) doubtful = true;
+  if (dated && /(?<!\d)(?:19|2\d)\d{2}(?!\d)/u.test(rest)) doubtful = true;
   return { future, doubtful };
 }
 
@@ -159,9 +161,10 @@ export function guardStated(b: BoundEvidence, ctx: StatedContext): StatedGuard {
   const texts = [...w.own.map((o) => w.text.slice(o.start, o.end)), ...w.context];
   const signals = valueSignals(w, b.value);
   // MUTATION-ANCHOR: M-CUR-HEAD-DATE(不看文件开头的生效行 -> 整份文件尚未生效也照常提升)
-  const dates = [...texts, ...headEffectiveLines(w.head)].map((t) =>
-    dateSignals(t, ctx.snapshot_date),
-  );
+  const dates = [
+    ...texts.map((t) => dateSignals(t, ctx.snapshot_date)),
+    ...headEffectiveLines(w.head).map((t) => dateSignals(t, ctx.snapshot_date, true)),
+  ];
   // MUTATION-ANCHOR: M-CUR-BOOLEAN(去掉 -> 是非类的值被提升)
   const boolean = isBooleanValue(b.value);
   // MUTATION-ANCHOR: M-CUR-DRAFT-WINDOW(只看引文 -> 前一单元、标题、引导段里的草案声明漏掉)
