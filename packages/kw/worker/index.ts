@@ -12,8 +12,8 @@
  *
  * 失败时的行为:任何未预期的异常 -> 503 固定应答(fail-closed),仍记一行日志;部署配置缺失或只给一半 ->
  * `composeWorker` 抛(不建 Worker),部署入口对该请求回 503 固定应答并记一行日志。
- * 部署入口(6b3-5,`createEntry` / 缺省导出):发送端是 `fetch-send.ts`(只发 GET、只发往配置的端点);每个部署环境
- * 对象装配一次并留在实例里(限速是实例内的),版本内容与 `tokens` 仍每请求现读。
+ * 部署入口(6b3-5,`createEntry` / 缺省导出):发送端是 `fetch-send.ts`(只发 GET、只发往配置的端点);装配好的实例
+ * 按**解析后的配置值**复用(限速是实例内的),不依赖部署环境对象的身份;版本内容与 `tokens` 仍每请求现读。
  */
 import { DEFAULT_LIMITS, MAX_LINE_BYTES, TokenBucket } from '../src/mcp/limits.js';
 import type { Limits } from '../src/mcp/limits.js';
@@ -29,6 +29,7 @@ import { REMOTE_LIMITS, checkReleaseSize } from '../src/remote/resolve.js';
 import type { CorpusClass } from '../src/remote/resolve.js';
 import { createSourceReader } from '../src/remote/source-reader.js';
 import { cloudflareTargetId } from '../src/util/endpoint.js';
+import { sha256Canonical } from '../src/util/hash.js';
 import { WORKER_BINDING_NAMES } from '../src/util/worker-bindings.js';
 import { AUTH_HEADER, authenticate, checkNamespace, parseBearer, parseTokensDoc } from './auth.js';
 import type { NamespaceRecords, WorkerScope } from './auth.js';
@@ -416,26 +417,43 @@ export interface Entry {
 }
 
 /**
+ * 部署入口实例里最多留几份装配好的 Worker。一个部署只有一份配置,多出的位置只给换绑定前后的过渡期;超出时淘汰
+ * 最久未用的一份(被淘汰的配置再来即重新装配,限速计数从头起)。
+ */
+export const ENTRY_CACHE_CAPACITY = 4;
+
+/**
  * 部署入口(6b3-5)。部署环境 -> `workerConfigOf` -> 只读 S3 客户端(发送端 `fetch-send.ts`,绑定到配置的端点)->
- * Worker。同一个环境对象只装配一次并留在实例里(§20.10 第 4 步「限速在实例内」);装配失败不缓存,该请求回 503
- * 固定应答并记一行日志(字段同 `logLine`,鉴权前两字段为 null)。
+ * Worker。限速在实例内(§20.10 第 4 步),所以装配好的 Worker 必须跨请求复用:键是解析后配置的全部字段的摘要,
+ * 不是环境对象的身份(平台可以每个请求给一个新对象)。配置值相同 -> 同一实例;任一字段不同 -> 另一实例。
+ * 键只在内存里当键用,不进日志与错误。装配失败不缓存,该请求回 503 固定应答并记一行日志(字段同 `logLine`,
+ * 鉴权前两字段为 null)。
  */
 export function createEntry(deps: EntryDeps): Entry {
-  const built = new WeakMap<object, Worker>();
+  /** 按最近使用排序(Map 的插入序:最前面是最久未用)。 */
+  const built = new Map<string, Worker>();
   const workerOf = (env: unknown): Worker => {
     if (typeof env !== 'object' || env === null)
       throw new KwError('E_CONFIG_HALF', { key: WORKER_ENV.project });
-    // MUTATION-ANCHOR: M-WK-ENTRY-ONCE
-    const have = built.get(env);
-    if (have !== undefined) return have;
     // MUTATION-ANCHOR: M-WK-ENTRY-SINGLE-PARSE
     const c = workerConfigOf(env as Readonly<Record<string, unknown>>);
-    const w = workerFrom(c, {
-      send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
-      now: deps.now,
-      log: deps.log,
-    });
-    built.set(env, w);
+    // MUTATION-ANCHOR: M-WK-ENTRY-SAME-CONFIG M-WK-ENTRY-KEY-FIELDS
+    const key = sha256Canonical(c);
+    // M-WK-ENTRY-ONCE 的语义:同一份配置值只装配一次(此前是「同一个环境对象只装配一次」)
+    // MUTATION-ANCHOR: M-WK-ENTRY-ONCE
+    const w =
+      built.get(key) ??
+      workerFrom(c, {
+        send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
+        now: deps.now,
+        log: deps.log,
+      });
+    // 先删后插:命中的键挪到最近一端
+    // MUTATION-ANCHOR: M-WK-ENTRY-LRU
+    built.delete(key);
+    built.set(key, w);
+    // MUTATION-ANCHOR: M-WK-ENTRY-CACHE-CAP
+    if (built.size > ENTRY_CACHE_CAPACITY) built.delete(built.keys().next().value as string);
     return w;
   };
   return Object.freeze({

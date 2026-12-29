@@ -2,7 +2,8 @@
  * KW6 6b3-5:Worker 的**部署入口**(`createEntry`,即缺省导出的装配)在 HTTP 层假 R2 上跑整套 WK01–WK13。
  * 链路与生产相同:部署环境(绑定)-> `workerConfigOf` -> 真 `object/s3.ts` 只读客户端与签名 -> `worker/fetch-send.ts`
  * -> 注入的 `fetch`。假 R2 逐个重算签名;读轨迹与故障钩子在 `fetch` 这一层(传输层)。
- * 另有入口自己的用例:部署配置不合 -> 503 固定应答、记一行日志、零请求、不缓存失败;同一环境对象只装配一次。
+ * 另有入口自己的用例:部署配置不合 -> 503 固定应答、记一行日志、零请求、不缓存失败;装配好的实例按解析后的配置值
+ * 复用(限速共用一份计数),不按环境对象身份;任一字段不同即另一实例;超过容量按最久未用淘汰。
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -10,8 +11,8 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import { RATE_CAPACITY } from '../../src/mcp/limits.js';
 import { WORKER_BINDING_NAMES } from '../../src/util/worker-bindings.js';
 import type { FetchLike } from '../../worker/fetch-send.js';
-import { FIXED, WORKER_ENV, createEntry } from '../../worker/index.js';
-import type { Worker } from '../../worker/index.js';
+import { ENTRY_CACHE_CAPACITY, FIXED, WORKER_ENV, createEntry } from '../../worker/index.js';
+import type { Entry, Worker } from '../../worker/index.js';
 import type { WorkerLogLine } from '../../worker/log.js';
 import { holds } from '../helpers/prop.js';
 import { R2_HOST, S3HttpFake, SYN } from '../object/s3-http-fake.js';
@@ -199,13 +200,46 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
     );
   });
 
-  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-ONCE
-  it('属性:任意请求序列(两个环境对象交替),限速按环境对象各自累计,互不影响', async () => {
+  const PING = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+
+  /** 发布一版、登记一个令牌的现场,时钟冻结(限速桶不回填)。 */
+  async function frozenEntry(): Promise<{ entry: Entry; fake: S3HttpFake }> {
     const b = await makeBench(entryLab);
     await b.publish(1);
     await b.setTokens([{ id: 't1', bearer: T1 }]);
     const fake = fakeOf(b.stores);
-    const ping = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+    const entry = createEntry({
+      fetch: fetchVia(fake, () => undefined, []),
+      now: () => START_MS,
+      log: () => undefined,
+    });
+    return { entry, fake };
+  }
+
+  const ping = (entry: Entry, env: unknown) =>
+    send({ fetch: (r) => entry.fetch(r, env) }, { bearer: T1, body: PING });
+
+  /** 把这份配置的限速桶用光:前 `RATE_CAPACITY` 个放行,下一个是固定 429。 */
+  async function exhaust(entry: Entry, env: () => unknown): Promise<void> {
+    for (let n = 0; n < RATE_CAPACITY; n++) expect((await ping(entry, env())).status).toBe(200);
+    const over = await ping(entry, env());
+    expect([over.status, over.text]).toEqual([429, FIXED.rate.body]);
+  }
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-SAME-CONFIG M-WK-ENTRY-ONCE
+  it('每个请求都给新的环境对象(配置值相同),并发超额:放行恰为容量,其余固定 429', async () => {
+    const { entry } = await frozenEntry();
+    const out = await Promise.all(
+      Array.from({ length: RATE_CAPACITY + 50 }, () => ping(entry, envOf('fixture'))),
+    );
+    expect(out.filter((s) => s.status === 200).length).toBe(RATE_CAPACITY);
+    const limited = out.filter((s) => s.status === 429);
+    expect(limited.length).toBe(50);
+    expect(limited.every((s) => s.text === FIXED.rate.body)).toBe(true);
+  });
+
+  it('属性:任意请求序列,配置值相同的两个环境对象交替,限速共用一份计数', async () => {
+    const { fake } = await frozenEntry();
     await holds(
       fc.asyncProperty(
         fc.array(fc.constantFrom(0, 1), { minLength: 1, maxLength: 70 }),
@@ -216,16 +250,92 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
             now: () => START_MS,
             log: () => undefined,
           });
-          const used = [0, 0];
+          let used = 0;
           for (const i of seq) {
-            const env = envs[i] as Record<string, string>;
-            const s = await send({ fetch: (r) => entry.fetch(r, env) }, { bearer: T1, body: ping });
-            used[i] = (used[i] as number) + 1;
-            expect(s.status).toBe((used[i] as number) <= RATE_CAPACITY ? 200 : 429);
+            const s = await ping(entry, envs[i]);
+            used += 1;
+            expect(s.status).toBe(used <= RATE_CAPACITY ? 200 : 429);
           }
         },
       ),
       { numRuns: 15 },
     );
+  });
+
+  it('属性:任意请求序列,配置值不同的两个环境对象交替,限速各自累计,互不影响', async () => {
+    const { fake } = await frozenEntry();
+    // 第二份只改类别:同一批存放对象上鉴权与限速照走,命名空间一步固定 403
+    const passed = [200, 403];
+    await holds(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom(0, 1), { minLength: 1, maxLength: 70 }),
+        async (seq) => {
+          const envs = [envOf('fixture'), envOf('real')];
+          const entry = createEntry({
+            fetch: fetchVia(fake, () => undefined, []),
+            now: () => START_MS,
+            log: () => undefined,
+          });
+          const used = [0, 0];
+          for (const i of seq) {
+            const s = await ping(entry, envs[i]);
+            used[i] = (used[i] as number) + 1;
+            expect(s.status).toBe((used[i] as number) <= RATE_CAPACITY ? passed[i] : 429);
+          }
+        },
+      ),
+      { numRuns: 15 },
+    );
+  });
+
+  /** 每个绑定换一个合形状的别值,以及新装配出来的实例对同一请求的应答。 */
+  const CHANGED: ReadonlyArray<[string, string, number]> = [
+    [WORKER_ENV.project, 'kw-other', 401],
+    [WORKER_ENV.corpusClass, 'real', 403],
+    [WORKER_ENV.endpoint, `${['https', ''].join(':')}//other.example.invalid`, 503],
+    [WORKER_ENV.bucket, 'kw-other', 503],
+    [WORKER_ENV.readId, 'c5'.repeat(16), 503],
+    [WORKER_ENV.readValue, 'e6'.repeat(32), 503],
+  ];
+
+  it('换值表覆盖了 Worker 读的每一个绑定', () => {
+    expect(CHANGED.map(([k]) => k).sort()).toEqual(Object.values(WORKER_ENV).sort());
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-KEY-FIELDS
+  it.each(CHANGED)(
+    '只换绑定 %s:另起实例,旧实例的装配与计数不被复用',
+    async (key, value, status) => {
+      const { entry } = await frozenEntry();
+      await exhaust(entry, () => envOf('fixture'));
+      // 复用了旧实例就还是 429;新实例用新值装配
+      expect((await ping(entry, { ...envOf('fixture'), [key]: value })).status).toBe(status);
+      expect((await ping(entry, envOf('fixture'))).status).toBe(429);
+    },
+  );
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-CACHE-CAP M-WK-ENTRY-LRU
+  it('实例数有上限:按最久未用淘汰,被淘汰的配置重新装配', async () => {
+    expect(ENTRY_CACHE_CAPACITY).toBe(4);
+    const { entry } = await frozenEntry();
+    const a = () => envOf('fixture');
+    let made = 0;
+    /** 另一份没用过的配置(别的端点,假端不认 -> 503,但实例照样装配并占一个位置)。 */
+    const other = async () => {
+      made += 1;
+      const origin = `${['https', ''].join(':')}//other-${made}.example.invalid`;
+      const s = await ping(entry, { ...envOf('fixture'), [WORKER_ENV.endpoint]: origin });
+      expect(s.status).toBe(503);
+    };
+    await exhaust(entry, a);
+    for (let i = 1; i < ENTRY_CACHE_CAPACITY; i++) await other();
+    // 恰好装满:A 还在(这次使用也把它挪到最近一端)
+    expect((await ping(entry, a())).status).toBe(429);
+    // 再来一份:淘汰的是最久未用的那份,不是最早装配的 A
+    await other();
+    expect((await ping(entry, a())).status).toBe(429);
+    // 连续来满一整批别的配置,A 被淘汰,再来是新实例(计数从头起)
+    for (let i = 0; i < ENTRY_CACHE_CAPACITY; i++) await other();
+    expect((await ping(entry, a())).status).toBe(200);
   });
 });
