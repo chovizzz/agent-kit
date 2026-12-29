@@ -22,6 +22,8 @@ describe('全 explicit 的 MANIFEST.json 字节冻结', () => {
     }
     const snap = await w.freeze(3);
     expect(snap.manifest.files).toHaveLength(4);
-    expect(sha256Hex(w.mem.readBytes(`${snap.dir}/MANIFEST.json`))).toBe('PLACEHOLDER');
+    expect(sha256Hex(w.mem.readBytes(`${snap.dir}/MANIFEST.json`))).toBe(
+      'f20f42a3a5349ef55ff7b3cdfd112773ee92d5b25353dca638528e634b51b451',
+    );
   });
 });
