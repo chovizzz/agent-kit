@@ -27,12 +27,14 @@ export type ExpectedSets = {
 export declare function workerProgram(
   tracked: readonly string[],
   readSource: (path: string) => string,
+  parseImports: (fileName: string, text: string) => string[],
 ): Set<string>;
 export declare function expectedSets(input: {
   tracked: readonly string[];
   buildConfig: unknown;
   workerConfig: unknown;
   readSource: (path: string) => string;
+  parseImports: (fileName: string, text: string) => string[];
 }): ExpectedSets;
 export declare function checkPack(input: {
   tgz: Uint8Array;

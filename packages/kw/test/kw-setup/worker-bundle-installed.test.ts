@@ -9,6 +9,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { WORKER_DIST, expectedSets } from '../../scripts/lib/pack-gate.mjs';
 import { TRACKED_DIRS } from '../../scripts/lib/pack-cli.mjs';
+import { moduleSpecifiers } from '../../scripts/lib/pack-imports.mjs';
 import type { CliHost } from '../../src/cli/host.js';
 import { cloudflarePortsOf } from '../../src/cli/setup.js';
 import { WORKER_BUNDLE_DIR } from '../../src/setup/worker-bundle.js';
@@ -33,6 +34,7 @@ function packedWorkerFiles(): string[] {
     buildConfig: JSON.parse(read('tsconfig.build.json')) as unknown,
     workerConfig: JSON.parse(read('tsconfig.worker.json')) as unknown,
     readSource: read,
+    parseImports: moduleSpecifiers,
   });
   return [...e.worker].sort();
 }

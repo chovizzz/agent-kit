@@ -251,20 +251,16 @@ export function scanEntry(rs, path, text) {
 
 // ---------- 期望集合 ----------
 
-/** 源码里的导入写法:`import / export … from`(含 `import type`)、纯副作用导入、类型位置的动态导入写法。 */
-const IMPORT_SPECS = Object.freeze([
-  /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g,
-  /\bimport\s*['"]([^'"]+)['"]/g,
-  /\bimport\s*\(\s*['"]([^'"]+)['"]/g,
-]);
-
 /**
  * `tsc` 按 `tsconfig.worker.json` 从入口编译时写出产物的全部源文件:沿全部相对导入走一遍,类型导入指向的模块
  * 也会写出产物。只认 git 跟踪的 `src/`、`worker/` 下的 `.ts`;别的相对说明符 → 抛(映射关系不明时不猜)。
  * 这份推导与真实构建互相独立:漏读或多读一条导入,门禁就以 `missing:` / `extra:` 判红。
+ * 说明符由注入的 `parseImports` 取(生产装配是 `pack-imports.mjs`);本模块不自己解析,没注入就抛。
  * @param {readonly string[]} tracked @param {(path: string) => string} readSource
+ * @param {(fileName: string, text: string) => string[]} parseImports
  */
-export function workerProgram(tracked, readSource) {
+export function workerProgram(tracked, readSource, parseImports) {
+  if (typeof parseImports !== 'function') throw new PackGateError('expected:no_import_parser');
   const have = new Set(tracked);
   /** @type {Set<string>} */
   const seen = new Set();
@@ -275,17 +271,12 @@ export function workerProgram(tracked, readSource) {
     if (!have.has(f) || !/^(?:src|worker)\/.*(?<!\.d)\.ts$/.test(f))
       throw new PackGateError('expected:worker_closure');
     seen.add(f);
-    const text = readSource(f)
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/^\s*\/\/.*$/gm, '');
-    for (const re of IMPORT_SPECS)
-      for (const m of text.matchAll(re)) {
-        const spec = m[1];
-        if (!spec.startsWith('.')) continue;
-        if (!spec.endsWith('.js')) throw new PackGateError('expected:worker_closure');
-        // MUTATION-ANCHOR: M-DIST-PACK-WORKER-CLOSURE(不沿导入走 -> 期望集合只剩入口,真实产物判 extra)
-        queue.push(posix.join(posix.dirname(f), `${spec.slice(0, -'.js'.length)}.ts`));
-      }
+    for (const spec of parseImports(f, readSource(f))) {
+      if (!spec.startsWith('.')) continue;
+      if (!spec.endsWith('.js')) throw new PackGateError('expected:worker_closure');
+      // MUTATION-ANCHOR: M-DIST-PACK-WORKER-CLOSURE(不沿导入走 -> 期望集合只剩入口,真实产物判 extra)
+      queue.push(posix.join(posix.dirname(f), `${spec.slice(0, -'.js'.length)}.ts`));
+    }
   }
   return seen;
 }
@@ -299,6 +290,7 @@ export function workerProgram(tracked, readSource) {
  *   buildConfig: unknown;
  *   workerConfig: unknown;
  *   readSource: (path: string) => string;
+ *   parseImports: (fileName: string, text: string) => string[];
  * }} input
  */
 export function expectedSets(input) {
@@ -322,7 +314,7 @@ export function expectedSets(input) {
   )
     throw new PackGateError('expected:worker_config');
   const worker = new Set(
-    [...workerProgram(input.tracked, input.readSource)].map(
+    [...workerProgram(input.tracked, input.readSource, input.parseImports)].map(
       (f) => `${WORKER_DIST}/${f.slice(0, -'.ts'.length)}.js`,
     ),
   );

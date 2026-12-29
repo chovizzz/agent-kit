@@ -4,9 +4,11 @@
  * - M-DIST-TAG-ON-MAIN(§21.2 第 3 条 ①):tag 提交不在 origin/main 上 → 发布前置拒绝。
  * 副本只含门禁需要的文件:本包 scripts/(原样复制)、package.json、tsconfig.build.json、tsconfig.worker.json、
  * src/util/versions.ts,外加最小的源文件与 Worker 入口、夹具标记与技能文件;tgz 由测试按白名单构造。git 不读全局与系统配置。
+ * 打包门禁要用 typescript:在副本仓库的上一层软链到本仓库装的那份(放在仓库里会被 `git add -A` 收进去)。
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../../scripts/lib/pack-gate.mjs';
 import { PKG_ROOT } from '../helpers/deps.js';
@@ -71,6 +73,11 @@ beforeAll(async () => {
   mkdirSync(join(pkg, 'examples', 'synthetic'), { recursive: true });
   mkdirSync(join(pkg, 'skill', 'kw'), { recursive: true });
   cpSync(join(PKG_ROOT, 'scripts'), join(pkg, 'scripts'), { recursive: true });
+  mkdirSync(join(base, 'node_modules'), { recursive: true });
+  symlinkSync(
+    dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+    join(base, 'node_modules', 'typescript'),
+  );
   mkdirSync(join(pkg, 'worker'), { recursive: true });
   for (const f of [
     'package.json',

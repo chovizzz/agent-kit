@@ -4,7 +4,7 @@
  * 真 `npm pack` 产物的检查在验证作业里跑(`scripts/pack-check.mjs`),不在本文件。
  */
 import { readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { runPackCheck } from '../../scripts/lib/pack-cli.mjs';
@@ -16,6 +16,7 @@ import {
   sha256Hex,
   workerProgram,
 } from '../../scripts/lib/pack-gate.mjs';
+import { moduleSpecifiers } from '../../scripts/lib/pack-imports.mjs';
 import type { ExpectedSets } from '../../scripts/lib/pack-gate.mjs';
 import { PKG_ROOT, listTs } from '../helpers/deps.js';
 import { makeTgz, paxRecord } from '../helpers/tar-gz.js';
@@ -211,13 +212,13 @@ describe('M-DIST-PACK-WORKER-CLOSURE:期望的部署包 = tsc 按 tsconfig.worke
       .filter((s) => !s.isDeclarationFile)
       .map((s) => rel(s.fileName))
       .sort();
-    const derived = [...workerProgram(tracked, read)].sort();
+    const derived = [...workerProgram(tracked, read, moduleSpecifiers)].sort();
     expect(derived).toEqual(emitted);
     for (const m of WORKER_CLOSURE) expect(derived, m).toContain(m);
   });
   it('指向未跟踪文件、越出 src/ 与 worker/、不带 .js 的相对导入 -> 抛(不猜)', () => {
     const of = (files: Record<string, string>): (() => Set<string>) => {
-      return () => workerProgram(Object.keys(files), (f) => files[f] as string);
+      return () => workerProgram(Object.keys(files), (f) => files[f] as string, moduleSpecifiers);
     };
     const entry = 'worker/index.ts';
     expect(of({ [entry]: "import './gone.js';\n" })).toThrow('expected:worker_closure');
@@ -231,6 +232,97 @@ describe('M-DIST-PACK-WORKER-CLOSURE:期望的部署包 = tsc 按 tsconfig.worke
     expect([...of({ [entry]: "import type { A } from './a.js';\n", 'worker/a.ts': '' })()]).toEqual(
       [entry, 'worker/a.ts'],
     );
+  });
+
+  const closureOf = (source: string): string[] => {
+    const files: Record<string, string> = {
+      'worker/index.ts': source,
+      'worker/a.ts': '',
+      'worker/b.ts': '',
+      'worker/c.ts': '',
+      'worker/d.ts': '',
+    };
+    const read = (f: string): string => files[f] as string;
+    return [...workerProgram(Object.keys(files), read, moduleSpecifiers)].sort();
+  };
+
+  it('字符串、模板字符串、注释、JSDoc 里的 import 文本不算导入', () => {
+    const source = [
+      `const s = "import './ghost.js'";`,
+      "const t = `export * from './ghost.js'; ${s} import('./ghost.js')`;",
+      "/* import './ghost.js'; */",
+      "export const u = 1; // import './ghost.js'",
+      "/** @type {import('./ghost.js').T} */",
+      'export const v = t;',
+    ].join('\n');
+    expect(closureOf(source)).toEqual(['worker/index.ts']);
+  });
+  it.each([
+    ["import './a.js';", 'a'],
+    ["export * from './a.js';", 'a'],
+    ["export type { T } from './a.js';", 'a'],
+    ["export type T = import('./a.js').T;", 'a'],
+    ["export type T = Array<typeof import('./a.js')>;", 'a'],
+    ["export const f = () => import('./a.js');", 'a'],
+    ['export const f = () => import(`./a.js`);', 'a'],
+    ["const s = '/*';\nimport './a.js';\nconst e = '*/';", 'a'],
+  ])('算导入:%s', (source, name) => {
+    expect(closureOf(source)).toEqual(['worker/index.ts', `worker/${name}.ts`].sort());
+  });
+  it.each([
+    'export const f = (x: string) => import(x);',
+    "export const f = (x: string) => import('./' + x);",
+    'export const f = (x: string) => import(`./${x}.js`);',
+    'export type T<S extends string> = import(S);',
+    "import a = require('./a.js');",
+    '/// <reference path="./a.ts" />',
+    "export {};\ndeclare module './a.js' {}",
+  ])('说明符不是字面量,或是不收的写法 -> 抛:%s', (source) => {
+    expect(() => closureOf(source)).toThrow('expected:worker_closure');
+  });
+  it('没有注入解析函数 -> 抛,不退回别的取法', () => {
+    const none = undefined as unknown as typeof moduleSpecifiers;
+    expect(() => workerProgram(tracked, read, none)).toThrow('expected:no_import_parser');
+    expect(() =>
+      expectedSets({
+        tracked,
+        buildConfig: JSON.parse(read('tsconfig.build.json')) as unknown,
+        workerConfig: JSON.parse(read('tsconfig.worker.json')) as unknown,
+        readSource: read,
+        parseImports: none,
+      }),
+    ).toThrow('expected:no_import_parser');
+  });
+});
+
+describe('装依赖之前运行的脚本,静态导入链到不了 typescript', () => {
+  /** 从入口沿相对导入走一遍,返回走到的文件与遇到的裸说明符。 */
+  const reach = (entry: string): { files: Set<string>; bare: Set<string> } => {
+    const files = new Set<string>();
+    const bare = new Set<string>();
+    const queue = [entry];
+    while (queue.length > 0) {
+      const f = queue.pop() as string;
+      if (files.has(f)) continue;
+      files.add(f);
+      for (const spec of moduleSpecifiers(f, readFileSync(join(PKG_ROOT, f), 'utf8')))
+        if (spec.startsWith('.')) queue.push(posix.join(posix.dirname(f), spec));
+        else bare.add(spec);
+    }
+    return { files, bare };
+  };
+
+  it.each(['scripts/check-kw-publish.mjs', 'scripts/lib/publish-gate.mjs'])(
+    '%s:引到 pack-gate,裸说明符只有 node: 内置模块',
+    (entry) => {
+      const r = reach(entry);
+      expect(r.files).toContain('scripts/lib/pack-gate.mjs');
+      expect(r.files).not.toContain('scripts/lib/pack-imports.mjs');
+      expect([...r.bare].filter((s) => !s.startsWith('node:'))).toEqual([]);
+    },
+  );
+  it('对照:同一走法从 pack-check.mjs 出发能到 typescript', () => {
+    expect(reach('scripts/pack-check.mjs').bare).toContain('typescript');
   });
 });
 
@@ -480,7 +572,13 @@ describe('期望集合与命令外壳', () => {
   };
   const readSource = (f: string): string => SOURCES[f] as string;
   const sets = (tracked: string[], buildConfig: unknown, workerConfig: unknown = WORKER) =>
-    expectedSets({ tracked, buildConfig, workerConfig, readSource });
+    expectedSets({
+      tracked,
+      buildConfig,
+      workerConfig,
+      readSource,
+      parseImports: moduleSpecifiers,
+    });
   const TRACKED = [
     'worker/index.ts',
     'src/cli/bin.ts',
