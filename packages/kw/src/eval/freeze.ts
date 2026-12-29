@@ -424,6 +424,9 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   // MUTATION-ANCHOR: M-FREEZE-QUESTIONS-DIGEST
   if (sha256Hex(i.questionsBytes) !== lock.questions_sha256) bad('questions_digest');
   const version = scoringVersionOf(lock.scoring_sha256);
+  // 未知口径先拒:题集怎么解析取决于版本,不能按某一版猜
+  // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
+  if (version === null) bad('scoring_digest');
   const questions = parseQuestions(i.questionsBytes, `${lock.questions_sha256}  questions.json\n`, {
     scope: version === 2,
   });
@@ -446,8 +449,6 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   )
     bad('corpus_mismatch');
   if (sha256Hex(i.controlScriptBytes) !== lock.control_script_sha256) bad('control_script_digest');
-  // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
-  if (version === null) bad('scoring_digest');
   if (version === 2) assertAnswerKeys(questions);
   // 深冻结:验证 / 扫描之后不得再改门槛、种类计数或题目文本(品牌只认 WeakSet,字段必须不可变)
   const frozen = Object.freeze({

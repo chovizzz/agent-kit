@@ -126,6 +126,13 @@ describe('口径选版与题集锁', () => {
     const bad = questionsWith((q) => (q.expect['scope'] = 1));
     expect(reasonOf(() => buildFreeze(buildInputs({ questionsBytes: bad })))).toBe('shape');
   });
+  it('核对入口:未知口径摘要配带 scope 的题集,仍报 scoring_digest', () => {
+    const questionsBytes = questionsWith((q) => (q.expect['scope'] = 'eu'));
+    const forged = relock(inputsOf(buildInputs({ questionsBytes })), (l) => {
+      l['scoring_sha256'] = '0'.repeat(64);
+    });
+    expect(reasonOf(() => verifyFreeze(forged))).toBe('scoring_digest');
+  });
   it('估算入口:未知口径摘要 -> scoring_digest', () => {
     const corpusLockSha256 = 'a'.repeat(64);
     const questionsBytes = questionsWith(() => undefined);
@@ -260,6 +267,50 @@ describe('harness 端到端(口径 v2)', () => {
     const r = await run(frozen2, undefined, { control: mute });
     expect(v2Of(r.control).refused_no_current).toBe(0);
     expect(r.control.score.counts.kind_mismatch).toBeGreaterThanOrEqual(answers);
+  });
+
+  it('臂产出形状不对:即使发布物里没有现行行也不当作拒答,中止', async () => {
+    rel ??= await buildRelease(s);
+    for (const out of [null, undefined, {}, { kind: 'invalid' }, { kind: 'answer', value: 1 }]) {
+      const broken: Arm = {
+        name: 'wiki',
+        model_id: base.lock.arms.model_id,
+        budget: base.lock.arms.budget,
+        run: async () => out as never,
+      };
+      const sides = sidesFor(s, frozen2, rel, { wiki: broken });
+      sides.wiki.judge = {
+        ...sides.wiki.judge,
+        facts: { present: async () => false, current: async () => 'none' },
+      };
+      await expect(runEvaluation(frozen2, sides), JSON.stringify(out)).rejects.toMatchObject({
+        code: 'E_EVAL_ARMS',
+        detail: { reason: 'output:wiki' },
+      });
+    }
+  });
+
+  it('现行端口返回值不在三种状态里 -> E_EVAL_ARMS,两臂都不运行', async () => {
+    rel ??= await buildRelease(s);
+    for (const out of [undefined, null, 'yes', true]) {
+      let runs = 0;
+      const spy = (name: 'wiki' | 'control'): Arm => ({
+        name,
+        model_id: base.lock.arms.model_id,
+        budget: base.lock.arms.budget,
+        run: async () => (runs++, { kind: 'refuse' }),
+      });
+      const sides = sidesFor(s, frozen2, rel, { wiki: spy('wiki'), control: spy('control') });
+      sides.wiki.judge = {
+        ...sides.wiki.judge,
+        facts: { present: async () => true, current: async () => out as never },
+      };
+      await expect(runEvaluation(frozen2, sides), String(out)).rejects.toMatchObject({
+        code: 'E_EVAL_ARMS',
+        detail: { reason: 'current_oracle' },
+      });
+      expect(runs).toBe(0);
+    }
   });
 
   it('wiki 臂判分缺现行端口 -> E_EVAL_ARMS,两臂都不运行', async () => {

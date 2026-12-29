@@ -44,6 +44,20 @@ const armsBad = (reason: string): never => {
   throw new KwError('E_EVAL_ARMS', { reason });
 };
 
+/**
+ * 口径 v2:臂的产出按不可信输入校验并取一次快照。只有显式合法的 `refuse` 才能走到「无现行而拒答」的宽免;
+ * 形状不对一律中止评测,不折成拒答。
+ */
+function checkedAnswer(x: unknown, arm: string): ArmAnswer {
+  const o = typeof x === 'object' && x !== null ? (x as Record<string, unknown>) : {};
+  const kind = o['kind'];
+  if (kind === 'refuse' || kind === 'conflict') return { kind };
+  const value = o['value'];
+  const evidence = o['evidence'];
+  if (kind !== 'answer' || typeof value !== 'string') return armsBad(`output:${arm}`);
+  return { kind, value, evidence: evidence as Extract<ArmAnswer, { kind: 'answer' }>['evidence'] };
+}
+
 /** 同模型同预算:两臂的出厂声明都必须与冻结锁规范串相等。 */
 function checkFair(frozen: Frozen, arms: readonly Arm[]): void {
   const want = canonicalJson(frozen.lock.arms.budget);
@@ -70,7 +84,9 @@ async function runArm(
     let ans: ArmAnswer | null = null;
     let over = false;
     try {
-      ans = await side.arm.run(q, meter);
+      const raw = await side.arm.run(q, meter);
+      // MUTATION-ANCHOR: M-SCORE2-ARM-OUTPUT(非法产出被当成拒答 -> 无现行时白白宽免)
+      ans = version === 2 ? checkedAnswer(raw, side.arm.name) : raw;
     } catch (e) {
       if (!isKwError(e, 'E_EVAL_BUDGET')) throw e; // 其他错误向外传播:不缩小分母
       over = true;
@@ -133,12 +149,16 @@ async function currentStates(
 ): Promise<ReadonlyMap<string, CurrentState>> {
   const oracle = judge.facts;
   // MUTATION-ANCHOR: M-CURRENT-ORACLE-REQUIRED
-  if (oracle.current === undefined) return armsBad('current_oracle');
+  if (typeof oracle.current !== 'function') return armsBad('current_oracle');
   const out = new Map<string, CurrentState>();
   for (const q of frozen.questions) {
     if (q.expect.kind !== 'answer') continue;
     // verifyFreeze 已保证 v2 应答题带三段键
-    out.set(q.id, await oracle.current(q.expect.fact_key as string, q.expect.scope));
+    const state: unknown = await oracle.current(q.expect.fact_key as string, q.expect.scope);
+    // MUTATION-ANCHOR: M-CURRENT-STATE-CHECKED
+    if (state !== 'current' && state !== 'conflict' && state !== 'none')
+      return armsBad('current_oracle');
+    out.set(q.id, state);
   }
   return out;
 }

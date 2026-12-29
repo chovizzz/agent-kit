@@ -154,7 +154,11 @@ describe('口径 v2:门槛', () => {
     for (const k of ['answer_rate_min', 'citation_support_min'])
       for (const x of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, -1, 2, '0.5'])
         bad.push({ ...TH, [k]: x });
-    for (const th of bad) expect(judge(half, th).passed, JSON.stringify(th)).toBe(false);
+    // 直接调判定函数:经辅助函数传 undefined 会换成缺省门槛
+    for (const th of bad)
+      expect(judgeGatesV2(th, scoreArmV2(half), half.length).passed, JSON.stringify(th)).toBe(
+        false,
+      );
   });
 });
 
