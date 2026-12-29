@@ -36,7 +36,7 @@ function rewritesPath(/** @type {string} */ seg) {
  */
 export function sceneAllowed(at, req) {
   const { method, origin, path } = req;
-  if (path.includes('..') || path.includes('#') || path.includes('\\')) return false;
+  if (path.includes('#') || path.includes('\\')) return false;
   // MUTATION-ANCHOR: M-DIST-WALK-CF-SCENE-SEGMENTS(不解码看段 -> `%2e%2e` 之类经规范化指向别的桶)
   if (path.split('?', 1)[0]?.split('/').some(rewritesPath) === true) return false;
   if (origin === API_ORIGIN) {

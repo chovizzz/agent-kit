@@ -3,8 +3,7 @@
  * `worker_bundle_missing`。包里的文件清单取打包门禁的期望集合(门禁对真实 tgz 逐项核它),内容由 typescript
  * 现编,放进内存里的安装布局 `<前缀>/node_modules/@chovizzz/kw/`;读取走生产端口 `cloudflarePortsOf`。
  */
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -20,12 +19,15 @@ import { WORKER_CLOSURE } from '../worker/closure.js';
 const read = (rel: string): string => readFileSync(join(PKG_ROOT, rel), 'utf8');
 const INSTALLED = '/prefix/lib/node_modules/@chovizzz/kw';
 
-/** tgz 里 `dist-worker/` 下应有的文件(与打包门禁同一份推导)。 */
+/** `dir`(相对包目录)下的全部文件,相对路径用 `/`。 */
+const listFiles = (dir: string): string[] =>
+  readdirSync(join(PKG_ROOT, dir), { withFileTypes: true }).flatMap((n) =>
+    n.isDirectory() ? listFiles(`${dir}/${n.name}`) : [`${dir}/${n.name}`],
+  );
+
+/** tgz 里 `dist-worker/` 下应有的文件(与打包门禁同一份推导;文件清单从磁盘走,不起 git)。 */
 function packedWorkerFiles(): string[] {
-  const tracked = execFileSync('git', ['-C', PKG_ROOT, 'ls-files', '-z', '--', ...TRACKED_DIRS])
-    .toString('utf8')
-    .split('\0')
-    .filter((f) => f !== '');
+  const tracked = TRACKED_DIRS.flatMap(listFiles);
   const e = expectedSets({
     tracked,
     buildConfig: JSON.parse(read('tsconfig.build.json')) as unknown,

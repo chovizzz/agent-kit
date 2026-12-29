@@ -26,6 +26,10 @@ case "$SCEN" in
     ;;
 esac
 
+# cf 会把凭据装进变量:跟踪开着(bash -x,或从环境继承的 SHELLOPTS)会把展开值打到扫描之外,先关掉
+# MUTATION-ANCHOR: M-DIST-WALK-CF-XTRACE
+if [ "$SCEN" = cf ]; then { set +x; } 2>/dev/null; fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(cd "$HERE/../../.." && pwd)"
 DOCKER="${KW_WALK_DOCKER:-docker}"
@@ -412,10 +416,11 @@ $KW_CF_ACCOUNT"
 
   # 凭据与查询令牌不得落进成员 HOME 或 /tmp(账号标识按文档写在 kw.yaml 里,这里不查它);日志里连账号标识一起查
   local hits=0
-  # 命中时扫描输出里是文件路径(文件名本身可能带值):只在通过时显示,失败只给固定一行
-  KW_WALK_NEEDLES="$secrets" "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES "$C" node /opt/kw-walk/walk-scan.mjs needles \
-    --root /kwhome --root /tmp >"$WORK/scan-cf-home.txt" 2>&1 || hits=1
-  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/walk-scan.mjs" needles --root "$LOGS" >"$WORK/scan-logs.txt" 2>&1 || hits=1
+  # 路径与内容一起查,输出只有计数或固定错误码(文件名本身可能带值);派生的对象签名值由扫描进程从管理令牌算出
+  # MUTATION-ANCHOR: M-DIST-WALK-CF-PATHSCAN
+  KW_WALK_NEEDLES="$secrets" "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES -e KW_OBJ_REAL_ADMIN "$C" \
+    node /opt/kw-walk/walk-scan.mjs cfneedles --root /kwhome --root /tmp >"$WORK/scan-cf-home.txt" 2>&1 || hits=1
+  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/walk-scan.mjs" cfneedles --root "$LOGS" >"$WORK/scan-logs.txt" 2>&1 || hits=1
   if [ "$hits" = 0 ]; then
     show scan "$WORK/scan-cf-home.txt"
     show scan "$WORK/scan-logs.txt"

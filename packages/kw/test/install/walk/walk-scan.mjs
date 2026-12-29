@@ -2,6 +2,9 @@
 // KW7 7b 走通的三项检查(CONTRACT §21.9):纯判定供 vitest 用,命令行供 run.sh 在宿主或容器里跑。
 //   needles  --root <目录> [--root …] [--exclude <目录> …]   合成凭据值零命中(M-DIST-WALK-NO-SECRET)。
 //            待查的值从环境变量 KW_WALK_NEEDLES 读(多个值以换行分隔),不经参数、不打印;只打印命中数与命中文件路径。
+//   cfneedles --root <目录> [--root …]
+//            cf 场景的收尾扫描(§21.14 第 2 条):路径、链接目标与文件内容都查,待查值另加由 KW_OBJ_REAL_ADMIN
+//            派生的对象签名值;只打印计数,出错只打印固定一行。
 //   newfiles --list <文件> --allow <目录> [--allow …] [--ignore <路径> …]
 //            起点标记之后新增的文件只落在许可目录下(M-DIST-WALK-HOME-DIFF);列表是 find 的输出,一行一个路径。
 //   remote   --list <文件>   存放目录第一层只有发布产物与 setup 的三份记录。
@@ -13,7 +16,8 @@
 //            列出 ctime 晚于标记文件的常规文件与符号链接,一行一个(newfiles 的输入)。不用容器里的 find:
 //            busybox find 没有按 ctime 与文件比较的谓词,而 npm 解包把 mtime 设成 tgz 里的固定时间。
 // 退出码:0 通过;1 有命中或违例;2 用法或读不到输入(读不到 = 拒,不当作零命中)。
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +35,40 @@ export function countNeedles(bytes, needles) {
     for (let at = hay.indexOf(nb); at >= 0; at = hay.indexOf(nb, at + 1)) n++;
   }
   return n;
+}
+
+/**
+ * cf 场景的待查值再加上现场清理与 setup 实际使用的对象签名值 = 管理令牌值的 SHA-256(与
+ * `object/cf-credentials.ts` 的派生同一口径)。只在本进程内存里算:不经 shell 变量、参数或文件。
+ * 没有管理令牌 = 抛(扫不全 = 拒)。
+ * @param {readonly string[]} needles @param {string | undefined} adminValue
+ */
+export function withDerivedNeedles(needles, adminValue) {
+  if (adminValue === undefined || adminValue === '') throw new Error('walk-scan: derive');
+  // MUTATION-ANCHOR: M-DIST-WALK-CF-DERIVED
+  return [...needles, createHash('sha256').update(adminValue, 'utf8').digest('hex')];
+}
+
+/**
+ * 目录树里的路径名、链接目标与常规文件内容里各待查值出现的总次数(不跟随链接)。读不全一律抛。
+ * @param {string} root @param {readonly string[]} needles
+ */
+export function countInTree(root, needles) {
+  let files = 0;
+  let hits = 0;
+  const walk = (/** @type {string} */ p) => {
+    const st = lstatSync(p);
+    hits += countNeedles(Buffer.from(p, 'utf8'), needles);
+    if (st.isDirectory()) {
+      for (const n of readdirSync(p)) walk(join(p, n));
+      return;
+    }
+    files++;
+    if (st.isSymbolicLink()) hits += countNeedles(Buffer.from(readlinkSync(p), 'utf8'), needles);
+    else if (st.isFile()) hits += countNeedles(readFileSync(p), needles);
+  };
+  walk(root);
+  return { files, hits };
 }
 
 const under = (/** @type {string} */ p, /** @type {string} */ dir) =>
@@ -238,6 +276,26 @@ function main(argv) {
       }
     process.stdout.write(`walk-scan: needles files=${files} hits=${hits}\n`);
     return hits === 0 ? 0 : 1;
+  }
+  if (verb === 'cfneedles') {
+    try {
+      const given = (process.env['KW_WALK_NEEDLES'] ?? '').split('\n').filter((s) => s !== '');
+      if (given.length === 0 || flags['--root'].length === 0) throw new Error('walk-scan: usage');
+      const needles = withDerivedNeedles(given, process.env['KW_OBJ_REAL_ADMIN']);
+      let files = 0;
+      let hits = 0;
+      for (const r of flags['--root']) {
+        const c = countInTree(r, needles);
+        files += c.files;
+        hits += c.hits;
+      }
+      process.stdout.write(`walk-scan: cfneedles files=${files} hits=${hits}\n`);
+      return hits === 0 ? 0 : 1;
+    } catch {
+      // 错误原文带路径,路径里可能就是待查值:只给固定一行
+      process.stderr.write('walk-scan: cfneedles error\n');
+      return 2;
+    }
   }
   if (verb === 'since') {
     if (flags['--mark'].length !== 1 || flags['--root'].length === 0) {

@@ -251,7 +251,7 @@ export function scanEntry(rs, path, text) {
 
 // ---------- 期望集合 ----------
 
-/** 源码里的导入写法:`import / export … from`(含 `import type`)、纯副作用导入、类型位置的 `import('…')`。 */
+/** 源码里的导入写法:`import / export … from`(含 `import type`)、纯副作用导入、类型位置的动态导入写法。 */
 const IMPORT_SPECS = Object.freeze([
   /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g,
   /\bimport\s*['"]([^'"]+)['"]/g,
