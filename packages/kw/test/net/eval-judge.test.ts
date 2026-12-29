@@ -120,7 +120,11 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     expect(codeOf(r.err)).toBe('E_EVAL_JUDGE_FAIL');
     expect(r.code).toBe(5);
     expect(A.requests).toHaveLength(pairs.length);
-    const { r: rep } = await reportOf(w.cli);
+    const { path, r: rep } = await reportOf(w.cli);
+    // M-JUDGE-REPORT-RELPATH:输出只给相对 data_dir 的路径,不带本机目录
+    const D = (await w.cli.cfg()).paths.data_dir;
+    expect(r.out).toContain(`report_file: ${path.slice(D.length + 1)}\n`);
+    expect(r.out).not.toContain(D);
     expect(rep).toMatchObject({
       adapter: kind,
       model: 'm-v',

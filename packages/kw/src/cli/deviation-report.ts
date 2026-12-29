@@ -18,7 +18,7 @@ export async function writeDeviationReport(
   buildId: string,
   est: Estimate,
   cacheHits: number,
-): Promise<{ path: string; report: Deviation } | null> {
+): Promise<{ file: string; report: Deviation } | null> {
   try {
     const D = cfg.paths.data_dir;
     const bytes = await readSmallFile(host.fs, `${D}/ledger/usage.jsonl`);
@@ -26,11 +26,14 @@ export async function writeDeviationReport(
     const report = deviationOf(rows, buildId, est, cacheHits);
     const guard = guardOf(cfg, host);
     await guard.createPrivateDir(`${D}/eval`);
-    const path = `${D}/eval/estimate-deviation-${buildId}.json`;
+    const file = `eval/estimate-deviation-${buildId}.json`;
+    const path = `${D}/${file}`;
     const tmp = `${path}.tmp-${host.proc.newNonce()}`;
     await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
     await host.fs.rename(tmp, path);
-    return { path, report };
+    // 只回相对 data_dir 的路径:绝对路径带本机目录名,进 stdout 会被真语料运行的泄漏扫描判命中(§19.26-dp)
+    // MUTATION-ANCHOR: M-DEV-REPORT-RELPATH
+    return { file, report };
   } catch {
     return null;
   }
