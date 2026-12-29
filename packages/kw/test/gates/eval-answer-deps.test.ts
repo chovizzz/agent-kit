@@ -79,7 +79,27 @@ describe('real 路径不可达的结构闸', () => {
       /createModelPipeline|approveForEval|adapterFactory|createProvenance|host\./.test(body),
     ).toBe(false);
   });
-  it('真适配器文件都在 answer 用途上先拒 比较出现在取密钥 / 编码之前', () => {
+  it('生产装配都不给适配器答题模型(§19.26-c6):`answerModel` 只出现在适配器自己的两个文件与不构造适配器的读取处,组合根里没有', () => {
+    const strip = (t: string): string =>
+      t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    const users = files.filter((f) => /\banswerModel\b/.test(strip(f.text))).map((f) => f.rel);
+    // MUTATION-ANCHOR: M-C6-PROD-NO-ANSWER-MODEL(`constructHttp` 给工厂传 `answerModel` -> build / 合成批装配能发 answer,且上界多一个名字,此处红)
+    expect([...users].sort()).toEqual([
+      'adapters/http-adapter.ts',
+      'adapters/registry.ts',
+      'adapters/wire-bound.ts',
+      'cli/eval-run.ts',
+      'cli/real-eval-estimate.ts',
+      'setup/gateway.ts',
+    ]);
+    // 后三个只读配置里的名字,不构造 HTTP 适配器
+    for (const rel of ['cli/eval-run.ts', 'cli/real-eval-estimate.ts', 'setup/gateway.ts'])
+      expect(
+        /\b(?:httpAdapterFactories|createHttpModelAdapter)\b/.test(strip(textOf(rel))),
+        rel,
+      ).toBe(false);
+  });
+  it('真适配器文件都在 answer 用途上先判 比较出现在取密钥 / 编码之前;HTTP 缺答题模型即拒的那一行也在编码之前', () => {
     for (const rel of ['adapters/http-adapter.ts', 'adapters/claude-cli.ts']) {
       const t = textOf(rel);
       const at = t.indexOf("req.purpose === 'answer'");
@@ -89,6 +109,13 @@ describe('real 路径不可达的结构闸', () => {
         if (i >= 0) expect(at, `${rel} ${later}`).toBeLessThan(i);
       }
     }
+    const http = textOf('adapters/http-adapter.ts');
+    const gate = http.indexOf(
+      "if (model === undefined) return protocolError('answer_not_supported')",
+    );
+    expect(gate).toBeGreaterThan(0);
+    for (const later of ['d.secret()', 'd.codec.encode(', 'd.transport.post('])
+      expect(gate, later).toBeLessThan(http.indexOf(later));
   });
   it('答题提示常量里不出现 fact_key 字样 模型臂不知道判分键', () => {
     expect(

@@ -17,6 +17,8 @@ export type { GatewayProtocol, HttpAdapterId };
 export type HttpAdapterDeps = {
   protocol?: GatewayProtocol;
   models: Readonly<Record<ModelPurpose, string>>;
+  /** 给了才支持 `answer` 用途(CONTRACT §19.26-c6);build / 合成批的装配不给。 */
+  answerModel?: string;
   temperature: number;
   verifier: AuthVerifier;
   vouchers: VoucherClaimer;

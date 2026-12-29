@@ -2354,6 +2354,16 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 5. 不在本节:成功输出(stdout)里的路径(如 `kw init` 的 `written`)不变。
 6. 锚点:M-ERRLINE-MAIN、M-ERRLINE-VERSION、M-ERRLINE-SEEN、M-ERRLINE-SCRUB、M-ERRLINE-KEYS、M-ERRLINE-TAIL、M-ERRLINE-DOTDOT、M-ERRLINE-DOT、M-ERRLINE-CRASH。
 
+### 19.26-c6 真适配器接 `answer`:显式答题模型、上界同源与题面折算(只增;§0–§19.26-dp 的既有条文不改,本节**订正** §19.16 第 34 条 (c) 对 HTTP 适配器的取值、§19.26-wa1 第 1 条「eval 估算在其后追加」的取表处与 §19.22 第 4 条 `question_max_chars` 的取值;节号是占位,以合并序重排)
+
+1. **显式答题模型**:`createHttpModelAdapter`(与 `httpAdapterFactories` 的入参)增可选 `answerModel`。给了才支持 `answer` 用途:请求体的模型名取它,不回退到任何角色名;派发前检查、编码、协议选择、发送、响应校验与错误归类和 `extract` / `verify` 是同一条代码路径。没给 = 仍恒回 `protocol_error{answer_not_supported}`,零编码、零读密钥、零连接。空串 / 非字符串 -> 构造即抛 `E_CONFIG_HALF{model.models.answer}`。claude-cli 没有这个入口,仍恒拒。
+2. **真路径仍不可达**:今天没有任何生产装配给 `answerModel`(`constructHttp` 不从 `model.answer_model` 取;依赖闸钉住)。生产额度端口对 `eval` 恒拒、`realEvalUnreachable`、`eval_adapter_not_fake` 都不变;接线与换线各是单独的块。
+3. **上界同源**:`adapters/wire-bound.ts` 增 `answerModelNames(models, answerModel)` = 三个角色名 + 答题模型名。配了答题模型的适配器与 eval 估算(`evalPlanFromEstimate`)都只从它取表,不得手写追加。build 估算与合成批仍只用 `roleModelNames`,而它们的装配不给 `answerModel`,所以加入答题后 build 计划摘要、合成批计划摘要与预算身份不变。**装配约束**:同一个适配器实例若既答题又服务 build,答题名更长时 build 的运行期预留会超出 build 估算,不得这样装配。
+4. **题面折算**:题面在载荷里先 `JSON.stringify` 一次,请求体编码再转义一次,控制字符与孤立代理项一个码元占 7 字节,超出估算的「每码元 6 字节」。`question_max_chars` 改为每题「UTF-16 码元数」与「两次编码后的字节数 / 6(向上取整)」的较大者,再取全题集最大值。两次编码后不超过每码元 6 字节的题面(含引号 / 反斜杠 / 换行 / 中文)取值不变,eval 计划摘要不变;只有以控制字符 / 孤立代理项为主的题集数值变大(此前偏小)。
+5. **不变量**:任意模型名、题面、读入内容与重试次数下,eval 估算 >= 答题账本的预留 >= 实际请求体字节。供应商侧另计的 token 不在内(§16.4 订正:余量是经验值,超出照旧走 `overrun`)。
+6. **没有授权或额度 = 零请求**:缺凭证 / 伪造凭证 -> `no_voucher`;缺授权 / 授权用途不是 `answer` -> `no_authorization`;凭证额度小于请求 -> `voucher_mismatch`;重复使用 -> `voucher_reused`;审批或答题额度不过 -> 管线 `denied`。都在读密钥与连接之前。`approval/*` 不需要改:用途枚举早已含 `answer`,判定与签发对用途一视同仁。
+7. **锚点**:M-C6-ANSWER-MODEL-NAME、M-C6-ANSWER-BOUND-NAMES、M-C6-QUESTION-DOUBLE-ENCODE、M-C6-PROD-NO-ANSWER-MODEL、M-C6-ANSWER-NAMES-USERS;M-S53B3B-ADAPTER-NO-ANSWER 移到「答题模型缺失即拒」那一行。
+
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§19 的任何原文。拆块与文件范围见 `KW6-PLAN.md`。需要项目负责人拍板的项在该文件「待定清单」,本节按**缺省的严格取值**书写;放宽须先订正本节。

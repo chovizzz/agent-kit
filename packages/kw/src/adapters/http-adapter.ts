@@ -18,7 +18,13 @@ import type {
 import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
-import { WIRE_OVERHEAD_BYTES, envelopeBound, maxModelBytes, roleModelNames } from './wire-bound.js';
+import {
+  WIRE_OVERHEAD_BYTES,
+  answerModelNames,
+  envelopeBound,
+  maxModelBytes,
+  roleModelNames,
+} from './wire-bound.js';
 import { NOT_SENT, UNKNOWN, protocolError } from './wire-common.js';
 
 /**
@@ -35,6 +41,11 @@ export type HttpModelAdapterDeps = {
   transport: HttpTransport;
   secret: SecFn;
   models: Readonly<Record<ModelPurpose, string>>;
+  /**
+   * 答题模型名(CONTRACT §19.26-c6):**给了才支持 `answer` 用途**;缺省 = 对 `answer` 恒拒 `answer_not_supported`(零编码、零密钥、零连接)。
+   * 给了之后上界的模型名表也随之多一个名字(与 eval 估算同源),所以 build / 合成批的装配不得给它。空串 / 非字符串 -> 构造即抛 `E_CONFIG_HALF`。
+   */
+  answerModel?: string;
   temperature: number;
   verifier: AuthVerifier;
   vouchers: VoucherClaimer;
@@ -42,19 +53,25 @@ export type HttpModelAdapterDeps = {
 };
 
 export function createHttpModelAdapter(d: HttpModelAdapterDeps): ModelAdapter {
-  const maxModel = maxModelBytes(roleModelNames(d.models));
+  // 构造时取一次:上界用的名字与请求体里写的名字是同一份值
+  const answerModel = d.answerModel;
+  const maxModel = maxModelBytes(
+    answerModel === undefined ? roleModelNames(d.models) : answerModelNames(d.models, answerModel),
+  );
   // 公式本体在 wire-bound.ts(`envelopeBound`;变异锚点 M-ADAPTER-OVERHEAD 在那一行)
   const inputUpperBound = (r: Pick<ModelRequest, 'system' | 'user'>): number =>
     envelopeBound(maxModel, r);
   const timeout: ModelResult = { kind: 'retryable', cause: 'timeout', usage: UNKNOWN };
 
   const send = async (req: ModelRequest, signal: AbortSignal): Promise<ModelResult> => {
-    // 真适配器对 `answer` 用途恒拒(S5.3b-3b:评测答题只许 fake / 回放适配器;real 路径不新增任何可达的真调用)。
-    // 比较在取模型名、编码与读密钥之前,零 IO
-    // MUTATION-ANCHOR: M-S53B3B-ADAPTER-NO-ANSWER(放行 answer -> 真适配器可被评测答题请求驱动)
-    if (req.purpose === 'answer') return protocolError('answer_not_supported');
+    // 答题模型只认显式给的那一个,不回退到任何角色名
+    // MUTATION-ANCHOR: M-C6-ANSWER-MODEL-NAME(改取 verify 等角色名 -> 答题请求用错模型,与冻结锁 / 账本身份不符)
+    const model = req.purpose === 'answer' ? answerModel : d.models[req.purpose];
+    // 没配答题模型的装配(build / 合成批 / 今天的全部生产装配)对 `answer` 恒拒;比较在编码与读密钥之前,零 IO
+    // MUTATION-ANCHOR: M-S53B3B-ADAPTER-NO-ANSWER(缺答题模型仍放行 -> 未接答题的装配可被评测答题请求驱动)
+    if (model === undefined) return protocolError('answer_not_supported');
     const wire = d.codec.encode(req, {
-      model: d.models[req.purpose],
+      model,
       temperature: d.temperature,
     });
     // MUTATION-ANCHOR: M-ADAPTER-CALLID

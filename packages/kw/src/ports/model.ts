@@ -10,7 +10,8 @@ export type Destination = { adapter: string; endpoint: string; account: string }
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
 /**
  * 管线可见的用途 = 账本用途 + `answer`(S5.3b-3b)。`answer` **不是** `ModelPurpose`:主账本的 `purposes` 封闭集合与 `model.models` 三键都不变;
- * 答题请求只经带来源的发送规格进入管线、只走答题账本(`answerBudget`),真适配器对它一律拒(`answer_not_supported`)。
+ * 答题请求只经带来源的发送规格进入管线、只走答题账本(`answerBudget`)。
+ * HTTP 适配器只有显式配了答题模型才发它(§19.26-c6),否则与 claude-cli 一样回 `answer_not_supported`。
  */
 export type PipelinePurpose = ModelPurpose | 'answer';
 
