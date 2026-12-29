@@ -11,17 +11,9 @@ import type { CliEnv } from '../helpers/cli-env.js';
 import { codeOf } from '../helpers/cfg-env.js';
 
 /**
- * KW5-CUR C1(CONTRACT §24 第 4、6、7 条):重建沿用封存口径并计漂移;未接线时重建入口拒;回滚到旧读取集合的两种行为。
- * 两个替身只在本文件存在:`wired.open` 放开解除点;`old.on` 把清单读取集合换回旧工具的 {1,2,3}。
+ * KW5-CUR C1(CONTRACT §24 第 4、6、7 条):重建沿用封存口径并计漂移;配置与重建两处都接通;回滚到旧读取集合的两种行为。
+ * 替身只在本文件存在:`old.on` 把清单读取集合换回旧工具的 {1,2,3}。
  */
-const wired = vi.hoisted(() => ({ open: false }));
-vi.mock('../../src/source/currency-wired.js', async (orig) => {
-  const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
-  return {
-    assertCurrencyWired: (...a: Parameters<typeof actual.assertCurrencyWired>) =>
-      wired.open ? undefined : actual.assertCurrencyWired(...a),
-  };
-});
 const old = vi.hoisted(() => ({ on: false }));
 vi.mock('../../src/util/versions.js', async (orig) => {
   const actual = await orig<typeof import('../../src/util/versions.js')>();
@@ -32,7 +24,6 @@ vi.mock('../../src/util/versions.js', async (orig) => {
   };
 });
 afterEach(() => {
-  wired.open = false;
   old.on = false;
 });
 
@@ -65,8 +56,6 @@ const manifestText = async (e: CliEnv, snap: string): Promise<string> =>
   e.mem.readText(`${await DATA(e)}/staged/${snap}/MANIFEST.json`);
 const contractOf = (text: string): unknown =>
   (JSON.parse(text) as { kw_contract: unknown }).kw_contract;
-const tree = (e: CliEnv, dir: string): string[] =>
-  e.mem.walk(dir).map((p) => (p.endsWith('/') ? p : `${p}=${e.mem.readText(`${dir}/${p}`)}`));
 
 async function fresh(stated: boolean): Promise<CliEnv> {
   const e = cliEnv();
@@ -77,7 +66,6 @@ async function fresh(stated: boolean): Promise<CliEnv> {
 
 describe('重建只认封存口径,漂移只计数', () => {
   it('封存为 stated、配置改回 explicit:重建成功,清单不变(版本 4),输出 currency_drift = 1', async () => {
-    wired.open = true;
     const e = await fresh(true);
     const first = await okBuild(e);
     expect(first).not.toHaveProperty('currency_drift');
@@ -91,7 +79,6 @@ describe('重建只认封存口径,漂移只计数', () => {
     expect(await manifestText(e, snap)).toBe(before);
   });
   it('封存为 explicit、配置改成 stated:重建仍按版本 3 的清单,currency_drift = 1;无漂移时不出键', async () => {
-    wired.open = true;
     const e = await fresh(false);
     const snap = snapOf(await okBuild(e));
     expect(contractOf(await manifestText(e, snap))).toBe(3);
@@ -101,7 +88,6 @@ describe('重建只认封存口径,漂移只计数', () => {
     expect(contractOf(await manifestText(e, snap))).toBe(3);
   });
   it('发布物的版本不随清单变:版本 4 的快照渲染出的 RELEASE.json 仍为 3', async () => {
-    wired.open = true;
     const e = await fresh(true);
     const id = String((await okBuild(e))['release_id']);
     const root = (await e.cfg()).storage.local.root;
@@ -109,33 +95,47 @@ describe('重建只认封存口径,漂移只计数', () => {
   });
 });
 
-describe('未接线:配置与重建两处都拒', () => {
-  it('配置写 stated -> E_CONFIG{not_wired},零写入', async () => {
+describe('配置与重建两处都已接通', () => {
+  /** 首次构建一份脚本里没有明示生效标记的 stated 来源。 */
+  const stated = async (): Promise<CliEnv> => {
     const e = await fresh(true);
-    const before = tree(e, '/home/u');
-    const r = await build(e);
-    expect(r.code).toBe(2);
-    expect(r.err).toBe('error: E_CONFIG {"path":"sources[0].currency","reason":"not_wired"}\n');
-    expect(tree(e, '/home/u')).toEqual(before);
+    const f = `${FIXTURE_ROOT}/fake-script.json`;
+    const text = e.mem.readText(f);
+    // 只有 stated 来源的 Alpha 去掉明示标记:没有口径分支时它只会是 unconfirmed
+    const j = JSON.parse(text) as { responses: Array<{ steps: Array<{ ok?: { text: string } }> }> };
+    for (const r of j.responses)
+      for (const s of r.steps)
+        if (s.ok)
+          s.ok.text = s.ok.text.replace(
+            /"effective_claimed":\s*true/g,
+            '"effective_claimed":false',
+          );
+    expect(JSON.stringify(j)).not.toBe(JSON.stringify(JSON.parse(text)));
+    e.mem.overwrite(f, JSON.stringify(j));
+    return e;
+  };
+  const factsOf = async (e: CliEnv): Promise<unknown> =>
+    (
+      JSON.parse((await (await (await e.reader()).open()).readPage('facts.json')).text) as {
+        facts: Record<string, FactRecord>;
+      }
+    ).facts;
+
+  it('配置写 stated:构建成功,清单是版本 4,输出带 current_stated 且大于零', async () => {
+    const e = await stated();
+    const out = await okBuild(e);
+    expect(contractOf(await manifestText(e, snapOf(out)))).toBe(4);
+    expect(out['current_stated']).toBeGreaterThan(0);
   });
-  it('重建含 stated 的快照(当前配置是 explicit)-> E_CONFIG{rebuild,not_wired},存储与封存快照不变,没有新的额度预留', async () => {
-    wired.open = true;
-    const e = await fresh(true);
-    const snap = snapOf(await okBuild(e));
+  it('重建含 stated 的快照(当前配置是 explicit):仍按封存口径派生,行与条数同首次构建', async () => {
+    const e = await stated();
+    const first = await okBuild(e);
+    expect(first['current_stated']).toBeGreaterThan(0);
+    const before = await factsOf(e);
     setExplicit(e);
-    wired.open = false;
-    const cfg = await e.cfg();
-    const watch = [cfg.storage.local.root, `${cfg.paths.data_dir}/staged`];
-    const reserves = (): number =>
-      tree(e, `${cfg.paths.data_dir}/ledger`).join('\n').split('"t":"reserve"').length - 1;
-    const before = watch.map((d) => tree(e, d));
-    const reserved = reserves();
-    expect(reserved).toBeGreaterThan(0);
-    const r = await build(e, '--rebuild', snap);
-    expect(r.code).toBe(2);
-    expect(r.err).toBe('error: E_CONFIG {"path":"rebuild","reason":"not_wired"}\n');
-    expect(watch.map((d) => tree(e, d))).toEqual(before);
-    expect(reserves()).toBe(reserved);
+    const again = await okBuild(e, '--rebuild', snapOf(first));
+    expect(again['current_stated']).toBe(first['current_stated']);
+    expect(await factsOf(e)).toEqual(before);
   });
 });
 
@@ -201,17 +201,28 @@ describe('流水线对实际使用的封存清单再核一次(assertSealed)', ()
   });
 });
 
-describe('普通构建也核实际封存清单的接线', () => {
-  it('装配之后封存出 stated 的清单 -> E_CONFIG{sources,not_wired},零修订零抽取', async () => {
+describe('普通构建也把实际封存的清单交给复核', () => {
+  it('封存出 stated 的清单:复核拿到的就是它,拒绝即停,零修订零抽取;放行则构建成功', async () => {
     const e = await fresh(true);
-    wired.open = true; // 只为绕过配置闸,造出「配置闸没拦到」的情形
     const w = await wireOf(e);
-    wired.open = false;
-    expect(await codeOf(w.run({}))).toEqual({
-      code: 'E_CONFIG',
-      detail: { path: 'sources', reason: 'not_wired' },
+    const seen: Manifest[] = [];
+    const refused = await codeOf(
+      w.run({
+        assertSealed: (m) => {
+          seen.push(m);
+          throw new KwError('E_REAL_CORPUS_GATE', { reason: 'sources_currency' });
+        },
+      }),
+    );
+    expect(refused).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'sources_currency' },
     });
+    expect(seen.map((m) => m.kw_contract)).toEqual([4]);
     expect(w.spy).toEqual({ extracts: 0, revisions: 0 });
+    const ok = await wireOf(e);
+    expect((await codeOf(ok.run({ assertSealed: () => undefined }))).code).toBe('NO_ERROR');
+    expect(ok.spy.extracts).toBeGreaterThan(0);
   });
   it('assertSealed 异步拒绝同样停下:零修订零抽取', async () => {
     const e = await fresh(false);
@@ -274,7 +285,6 @@ describe('回滚:旧读取集合 {1,2,3} 遇到版本 4 的快照', () => {
   };
   /** 新工具先发布一版(快照版本 4),两份来源支持同一事实;随后删掉一份、把另一份改名,配置去掉 currency。 */
   async function published(): Promise<{ e: CliEnv; snap: string }> {
-    wired.open = true;
     const e = await fresh(true);
     const f = `${FIXTURE_ROOT}/fake-script.json`;
     e.mem.overwrite(f, script(e.mem.readText(f)));

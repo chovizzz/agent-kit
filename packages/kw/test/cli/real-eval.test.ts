@@ -37,15 +37,6 @@ import type { Base, BaseOpts, Ran, RunOpts } from '../helpers/real-eval-env.js';
  * KW5 C7(CONTRACT §25):`kw eval` 真装配。全部离线:录制传输、内存文件系统、合成值。
  * 生产入口不可达由 `test/gates/eval-answer-deps.test.ts` 与 `real-build-wiring.test.ts` 的 runCli 用例证明,这里直接驱动 `cmdEvalReal`。
  */
-// §24 第 7 条的解除点:只在造「含 stated 的发布版」与「解除之后」的用例里放开
-const wired = vi.hoisted(() => ({ open: false }));
-vi.mock('../../src/source/currency-wired.js', async (orig) => {
-  const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
-  return {
-    assertCurrencyWired: (...a: Parameters<typeof actual.assertCurrencyWired>) =>
-      wired.open ? undefined : actual.assertCurrencyWired(...a),
-  };
-});
 // 被测版本的句柄:只在「句柄自报与信任锚对不上」的用例里改写,平时原样转发
 const handle = vi.hoisted(() => ({ over: null as object | null }));
 vi.mock('../../src/publish/reader.js', async (orig) => {
@@ -64,7 +55,6 @@ vi.mock('../../src/publish/reader.js', async (orig) => {
   };
 });
 afterEach(() => {
-  wired.open = false;
   handle.over = null;
 });
 
@@ -407,28 +397,18 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
     expect(`${r.result}|${r.log.join(' ')}`).toBe('E_LEDGER_CONFLICT:ident_mismatch|');
   });
 
-  it('含 stated 的发布版:未接线 -> not_wired;接线后验收记录缺键 -> sources_currency,带对的键 -> 通过', async () => {
+  it('含 stated 的发布版:验收记录缺键 -> sources_currency,带对的键 -> 通过', async () => {
     const stated = sourcesCurrencySha256([
       { id: 'repo-docs', format: 'markdown', currency: 'stated' },
     ]);
-    wired.open = true;
     const b = await world({ currency: 'stated', acceptance: { sources_currency_sha256: stated } });
     const noKey = await b.passWith({});
     const seen: string[] = [];
-    for (const [open, pass] of [
-      [false, b.pass],
-      [true, noKey],
-      [true, b.pass],
-    ] as const) {
-      wired.open = open;
+    for (const pass of [noKey, b.pass]) {
       const r = await runEval(b, { pass });
       seen.push(`${r.result}|${r.log[0] ?? ''}`);
     }
-    expect(seen).toEqual([
-      'E_CONFIG:not_wired|',
-      'E_REAL_CORPUS_GATE:sources_currency|',
-      'exit 0|register',
-    ]);
+    expect(seen).toEqual(['E_REAL_CORPUS_GATE:sources_currency|', 'exit 0|register']);
   });
 
   it('属性:上面任意几处改动叠加,请求、预留、登记次数恒为 0', async () => {

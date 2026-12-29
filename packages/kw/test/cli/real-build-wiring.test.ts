@@ -96,15 +96,6 @@ vi.mock('../../src/cli/compose.js', async (orig) => {
   };
 });
 
-// KW5-CUR(§24):放开 `stated` 的解除点(只在用例里;平时原样转发)
-const currencyWired = vi.hoisted(() => ({ open: false }));
-vi.mock('../../src/source/currency-wired.js', async (orig) => {
-  const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
-  return {
-    assertCurrencyWired: (...a: Parameters<typeof actual.assertCurrencyWired>) =>
-      currencyWired.open ? undefined : actual.assertCurrencyWired(...a),
-  };
-});
 // KW5-CUR(§24):`stop` 为真时记录 `runBuild` 的选项并停住(不进入真构建);平时原样转发
 const runSpy = vi.hoisted(() => ({ stop: false, opts: [] as unknown[] }));
 vi.mock('../../src/pipeline/pipeline.js', async (orig) => {
@@ -1354,7 +1345,6 @@ describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径'
     expect(w.t.adapterCalls, name).toBe(0);
   };
   afterEach(() => {
-    currencyWired.open = false;
     runSpy.stop = false;
     runSpy.opts.length = 0;
   });
@@ -1404,7 +1394,6 @@ describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径'
   const rebuildOf = (w: W9, id: string) => settle9(w.run(() => Promise.resolve(), W9_RUN, id));
 
   it('--rebuild 核快照清单而不是当前配置:封存为 stated 而记录缺键 -> 拒;记录与封存相符 -> 登记(当前配置是 explicit)', async () => {
-    currencyWired.open = true;
     const missing = await world('explicit');
     expect(await rebuildOf(missing, await sealAs(missing, 'stated'))).toEqual(REFUSED);
     expectUntouched(missing, 'missing');
@@ -1413,21 +1402,19 @@ describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径'
     expect(match.s.mem.exists(startPathOf())).toBe(true);
   });
   it('--rebuild:封存为 explicit 而记录带 stated 的摘要 -> 拒,即使当前配置与记录相符', async () => {
-    currencyWired.open = true;
     const w = await world('stated', 'stated');
     expect(await rebuildOf(w, await sealAs(w, 'explicit'))).toEqual(REFUSED);
     expectUntouched(w, 'explicit snapshot');
   });
-  it('未接线时重建含 stated 的快照:登记之前以 not_wired 拒,记录相符也一样;id 形状错 -> E_CONFIG{snapshot_id}', async () => {
+  it('--rebuild 的 id 形状错 -> 登记之前 E_CONFIG{snapshot_id},记录与封存相符也一样', async () => {
     const w = await world('explicit', 'stated');
-    const id = await sealAs(w, 'stated');
-    expect(await rebuildOf(w, id)).toEqual({ ok: false, code: 'E_CONFIG', reason: 'not_wired' });
+    await sealAs(w, 'stated');
     expect(await rebuildOf(w, '../../x')).toEqual({
       ok: false,
       code: 'E_CONFIG',
       reason: 'snapshot_id',
     });
-    expectUntouched(w, 'not wired');
+    expectUntouched(w, 'bad id');
   });
   it('流水线拿到同一核对:传给 runBuild 的 assertSealed 按记录判清单', async () => {
     const w = await world('explicit');

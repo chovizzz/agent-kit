@@ -243,6 +243,44 @@ export type IssuedRecord = {
   mac: string;
 };
 
+/** 派生资格之后仍可直接读的部分:生效、含糊、权威、日期一律读 `RecordView` 的派生值。 */
+export type EvidencedRecord = Omit<
+  IssuedRecord,
+  | 'authority'
+  | 'hedged'
+  | 'has_effective_statement'
+  | 'stated_current'
+  | 'stated_reject'
+  | 'stated_blocks'
+  | 'claim'
+> & { claim: Omit<IssuedRecord['claim'], 'effective_date'> };
+
+/** 一条签发记录的派生资格(§24 第 17 条)。`rec` 是已签的原对象,不改写。 */
+export type RecordView = {
+  readonly rec: EvidencedRecord;
+  readonly authority: number;
+  readonly hedged: boolean;
+  /** 已核的明示生效语句(不合格时为假)。 */
+  readonly effective: boolean;
+  /** 合格的陈述(不合格时为假)。 */
+  readonly stated: boolean;
+  /** 不合格:带 `stated_blocks`,或同 id 的各份不一致。 */
+  readonly rejected: boolean;
+  /** 同 id 的各份不一致:所在事实不得现行(§24 第 18 条)。 */
+  readonly mismatch: boolean;
+  readonly blocks: readonly StatedBlock[];
+  readonly date: string | undefined;
+};
+
+export type Eligibility = {
+  /** 丢源检查用:严格来源的同 id 多份全部保留,`stated` 来源的每个 id 一条。 */
+  readonly issued: readonly RecordView[];
+  /** 合并用:每个 `record_id` 恰一条,按 id 升序。 */
+  readonly unique: readonly RecordView[];
+  /** 各份不一致的 id 数。 */
+  readonly mismatched: number;
+};
+
 export interface RecordAuthenticator {
   sign(r: Omit<IssuedRecord, 'mac'>): IssuedRecord;
   verify(r: IssuedRecord): boolean;
@@ -273,6 +311,8 @@ export type LostReason = {
 export type FactId = string;
 export type ReasonCode =
   | 'current'
+  /** §24:现行,依据是「来源这样写且已核对」,没有明示生效语句。 */
+  | 'current_stated'
   | 'superseded'
   | 'outranked'
   | 'supersede_cycle'
@@ -314,6 +354,10 @@ export type MergeInput = {
   records: IssuedRecord[];
   lost: Map<FactId, LostReason[]>;
   hints: RejectedHint[];
+  /** §24 第 13 条的阻断提示。必填:漏传等于放宽。 */
+  holds: readonly StatedHold[];
+  /** 同一批 `records` 经本 Merger 的 `resolve` 得到的派生资格;缺席时合并自己算。 */
+  eligibility?: Eligibility;
   snapshot_date: string;
   rules_version: string;
   /** fact_id 派生所需的项目名(契约 §9.1 `fact_id` 含 project)。 */
@@ -327,6 +371,8 @@ export type MergeResult = {
 };
 
 export interface Merger {
+  /** 逐条验签(任一不符 -> `E_RECORD_UNSIGNED`),再算派生资格;丢源检查与 `merge` 共用返回值。 */
+  resolve(records: readonly IssuedRecord[]): Eligibility;
   merge(input: MergeInput): MergeResult;
 }
 

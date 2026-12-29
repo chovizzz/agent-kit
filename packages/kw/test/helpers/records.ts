@@ -8,6 +8,9 @@ import type {
   MergeResult,
   RecordAuthenticator,
   RejectedHint,
+  StatedBlock,
+  StatedHold,
+  StatedReject,
 } from '../../src/ports/types.js';
 import { normalizeText } from '../../src/util/norm.js';
 import { sha256Canonical, sha256Hex } from '../../src/util/hash.js';
@@ -30,6 +33,12 @@ export type RecSpec = {
   block?: string;
   /** 区分内容相同的记录(进 record_id) */
   n?: number;
+  /** §24:合格陈述(`stated_current`);此时 `eff` 缺省 false。 */
+  stated?: true;
+  /** §24:被护栏拒绝的陈述的阻断效果(`stated_blocks`);此时 `eff` 缺省 false。 */
+  blocks?: readonly StatedBlock[];
+  /** 诊断主原因(`stated_reject`),缺省 `date`;只在给了 `blocks` 时写。 */
+  reject?: StatedReject;
 };
 
 export type Kit = {
@@ -123,6 +132,7 @@ export function makeKit(opts: { cacheFrozenVerify?: boolean } = {}): Kit {
       source_block_id: pure.source_block_id,
       evidence_id: pure.evidence_id,
     };
+    const eff = s.eff ?? (s.stated === undefined && s.blocks === undefined);
     const claim: IssuedRecord['claim'] = {
       entity_type: 'task',
       entity_key: `k:${key}`,
@@ -145,10 +155,12 @@ export function makeKit(opts: { cacheFrozenVerify?: boolean } = {}): Kit {
       attribute: claim.attribute,
       scope: claim.scope,
       a: s.authority ?? 50,
-      e: s.eff ?? true,
+      e: eff,
       d: s.date ?? null,
       h: s.hedged ?? false,
       s: s.supersedes ?? null,
+      ...(s.stated !== undefined ? { c: true } : {}),
+      ...(s.blocks !== undefined ? { b: s.blocks } : {}),
     }).slice(0, 32);
     return auth.sign({
       v: 1,
@@ -158,8 +170,12 @@ export function makeKit(opts: { cacheFrozenVerify?: boolean } = {}): Kit {
       claim,
       authority: s.authority ?? 50,
       hedged: s.hedged ?? false,
-      has_effective_statement: s.eff ?? true,
+      has_effective_statement: eff,
       verdicts: { entity: 'supported', attribute: 'supported' },
+      ...(s.stated !== undefined ? { stated_current: true as const } : {}),
+      ...(s.blocks !== undefined
+        ? { stated_reject: s.reject ?? 'date', stated_blocks: s.blocks }
+        : {}),
     });
   };
   const merger = createMerger(opts.cacheFrozenVerify === true ? cachedFrozenVerify(auth) : auth);
@@ -168,6 +184,7 @@ export function makeKit(opts: { cacheFrozenVerify?: boolean } = {}): Kit {
       records,
       lost: new Map(),
       hints: [],
+      holds: [],
       snapshot_date: SNAPSHOT_DATE,
       rules_version: MERGER_RULES_VERSION,
       project: PROJECT,
@@ -210,6 +227,36 @@ export function hintFor(r: IssuedRecord, over: Partial<RejectedHint> = {}): Reje
     reason: 'quote_not_found',
     ...over,
   };
+}
+
+/** §24 的阻断提示;落在 `r` 所在的事实上。 */
+export function holdFor(r: IssuedRecord, over: Partial<StatedHold> = {}): StatedHold {
+  return {
+    fact_id: factIdFor(PROJECT, r),
+    authority: 90,
+    value_norm: 'zzz',
+    reason: 'negated',
+    blocks: ['other_value', 'same_value'],
+    ...over,
+  };
+}
+
+/** 同 `record_id` 的另一份:只改给出的字段,重新签名。 */
+export function copyOf(
+  kit: Pick<Kit, 'auth'>,
+  r: IssuedRecord,
+  over: Partial<Omit<IssuedRecord, 'mac' | 'record_id' | 'claim'>> & { date?: string | null },
+): IssuedRecord {
+  const { mac: _mac, claim, ...rest } = r;
+  void _mac;
+  const { date, ...fields } = over;
+  const { effective_date: old, ...c } = claim;
+  const next = date === undefined ? old : (date ?? undefined);
+  return kit.auth.sign({
+    ...rest,
+    ...fields,
+    claim: { ...c, ...(next !== undefined ? { effective_date: next } : {}) },
+  });
 }
 
 /** 行 -> `status/reason`,按值取。 */

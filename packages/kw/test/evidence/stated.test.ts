@@ -475,6 +475,7 @@ describe('不提升:原因与阻断效果', () => {
       records: [r],
       lost: new Map(),
       hints: [],
+      holds: [],
       snapshot_date: SNAP_DATE,
       rules_version: MERGER_RULES_VERSION,
       project: 'demo',

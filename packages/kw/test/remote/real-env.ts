@@ -104,6 +104,8 @@ export type WorldOpts = {
   editPending?: (p: Pending) => Pending;
   /** 封存之前对文件系统的改动(例如往快照或暂存目录多放一个文件)。 */
   beforeSeal?: (fs: DurableFs) => void;
+  /** 来源的现行口径(进快照清单;缺省 = explicit)。 */
+  currency?: 'explicit' | 'stated';
   /** 目标(内存远端)。 */
   mem?: RemoteMem;
 };
@@ -114,6 +116,9 @@ export async function realWorld(o: WorldOpts = {}) {
   // 1. 真语料快照与渲染产物(发布侧只关心字节与清单)
   const e = makePubEnv();
   e.world.cfg.project.corpus = 'real';
+  const { currency } = o;
+  if (currency !== undefined)
+    e.world.cfg.sources = e.world.cfg.sources.map((s) => ({ ...s, currency }));
   const snap = await e.snap(1);
   const manifest: Manifest = snap.manifest;
   expect(manifest.corpus).toBe('real');
@@ -285,6 +290,7 @@ export async function realWorld(o: WorldOpts = {}) {
     corpus_lock_sha256: CORPUS_LOCK,
     lock_files: new Map(manifest.files.map((f) => [f.path, f.frozen_sha256] as const)),
     registry_root_sha256: sha256Hex(REGR),
+    sources_currency_sha256: null,
     grant_eval_lock_sha256: EVAL_LOCK,
     current_eval_lock_sha256: EVAL_LOCK,
   });

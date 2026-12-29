@@ -9,6 +9,7 @@ import { createRemotePublisher, remoteGates, remotePull } from '../../src/remote
 import { replayText } from '../../src/budget/ledger-core.js';
 import { realBuildId } from '../../src/budget/quota-id.js';
 import type { Manifest } from '../../src/ports/types.js';
+import { sourcesCurrencySha256 } from '../../src/realcorpus/currency-pin.js';
 import { utf8 } from '../../src/util/hash.js';
 import { makeBudgetEnv, type BudgetEnv } from '../helpers/budget-env.js';
 import { outcome } from '../helpers/outcome.js';
@@ -380,6 +381,50 @@ describe('RC05 grant(M-RC-GRANT / M-RC-LOCK-EXACT)', () => {
     for (const k of Object.keys(variants)) expect([k, got[k]]).toEqual([k, gate('grant')]);
     expect(untouched(w)).toEqual(UNTOUCHED);
     expect(w.mem.calls).toEqual([]);
+  });
+});
+
+describe('来源口径核对(§24 第 21 条,M-CUR-PUBLISH-PIN)', () => {
+  type Facts = ReturnType<RealWorld['grantFacts']>;
+  /** 用给定的依据发布一次;`undefined` = 组合根没有给出依据(整个键都没有)。 */
+  const publish = (w: RealWorld, pin: string | null | undefined) =>
+    outcome(
+      w.publish({
+        grant: {
+          verify: async () => {
+            const { sources_currency_sha256: _drop, ...rest } = w.grantFacts();
+            void _drop;
+            return (pin === undefined ? rest : { ...rest, sources_currency_sha256: pin }) as Facts;
+          },
+        },
+      }),
+    );
+  const pinOf = (w: RealWorld, currency?: 'explicit') =>
+    sourcesCurrencySha256(
+      w.manifest.sources.map((s) => (currency === undefined ? s : { ...s, currency })),
+    );
+
+  it('含 stated 的快照:没给依据 / 记录缺键 / 摘要不符 -> sources_currency,零连接零写;相符 -> 发布', async () => {
+    const w = await realWorld({ currency: 'stated' });
+    expect(w.manifest.sources.map((s) => s.currency)).toEqual(['stated']);
+    const got: unknown[] = [];
+    for (const pin of [undefined, null, pinOf(w, 'explicit'), h64('other'), 'not-hex'])
+      got.push(await publish(w, pin));
+    expect(got).toEqual(Array.from({ length: 5 }, () => gate('sources_currency')));
+    expect(untouched(w)).toEqual(UNTOUCHED);
+    expect(w.mem.calls).toEqual([]);
+    expect(await publish(w, pinOf(w))).toMatchObject({ ok: true });
+    expect(w.mem.view().pointer?.release_id).toBe(w.rendered.release.release_id);
+  });
+  it('全部 explicit 的快照:没给依据 / 记录带着别的摘要 -> 拒;缺键或相符 -> 发布', async () => {
+    const w = await realWorld();
+    expect(await publish(w, undefined)).toEqual(gate('sources_currency'));
+    expect(await publish(w, h64('other'))).toEqual(gate('sources_currency'));
+    expect(untouched(w)).toEqual(UNTOUCHED);
+    expect(w.mem.calls).toEqual([]);
+    expect(await publish(w, null)).toMatchObject({ ok: true });
+    const pinned = await realWorld();
+    expect(await publish(pinned, pinOf(pinned))).toMatchObject({ ok: true });
   });
 });
 

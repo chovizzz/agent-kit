@@ -82,6 +82,39 @@ describe('确定性(§10.1)', () => {
   });
 });
 
+describe('凭陈述现行的行(§24 第 20 条)', () => {
+  it('页面与 facts.json 都写明原因,两种语言;明示现行的行文字不变;RELEASE.json 键集不变', () => {
+    const facts = factsOf([
+      { value: 'done', key: 'alpha', stated: true },
+      { value: 'todo', key: 'beta' },
+    ]);
+    for (const [language, said, explicit] of [
+      ['zh', '来源这样写且已核对', '有明确生效语句且无更高权威异议'],
+      ['en', 'stated by the source and verified', 'explicit effective statement, no higher'],
+    ] as const) {
+      const r = render(facts, ctxOf({ language }));
+      const page = (key: string): string =>
+        text(r, paths(r).find((p) => p.startsWith('entities/') && p.includes(key)) ?? '');
+      expect(page('alpha')).toContain(said);
+      expect(page('alpha')).not.toContain(explicit);
+      expect(page('beta')).toContain(explicit);
+      expect(page('beta')).not.toContain(said);
+      const json = JSON.parse(text(r, 'facts.json')) as {
+        facts: Record<string, { entity: { key: string }; rows: Array<{ reason: string }> }>;
+      };
+      expect(
+        Object.fromEntries(
+          Object.values(json.facts).map((f) => [f.entity.key, f.rows.map((x) => x.reason)]),
+        ),
+      ).toEqual({ 'k:alpha': ['current_stated'], 'k:beta': ['current'] });
+      const only = render(factsOf([{ value: 'todo', key: 'beta' }]), ctxOf({ language }));
+      expect(Object.keys(r.release)).toEqual(Object.keys(only.release));
+      expect(r.release).toMatchObject({ merger_version: 'kw-merge-2', kw_contract: 3 });
+      expect(r.release.renderer_version).toBe('kw-render-2');
+    }
+  });
+});
+
 describe('RELEASE.json(§10.2)', () => {
   it('files 列出除自身外全部文件、按 path 排序;摘要与 release_sha256 可复算', () => {
     const r = render(factsOf([{ value: 'done' }]), ctxOf());

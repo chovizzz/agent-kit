@@ -789,6 +789,8 @@ type ChunkStatus = 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted';
 - **`RejectedHint`**（同构建内、不依赖 prev）：任一候选通过键校验（实体类型、键、属性、作用域可确定）但**被出处校验拒收（`quote_not_found`/`quote_ambiguous`）或被语义判定丢弃（`entity`/`attribute`/`statement`/`value` 非支持）**时，产生 `{fact_id, authority, effective_date?, value_norm, reason}`；用于「最新权威证据不可见」。
 - `lost` 与 `hint` 只会**降级**（不出现行），不会升级任何东西。取舍：墓碑使「文件被有意删除」也会让该键停在 `unconfirmed(lost_source)`，直到 (b) 新证据或 (c) 人工确认——这是 DESIGN §4.6「被删也不得出现行」的字面执行，owner 若要放宽，改为只对 `rejected/failed/refused/deleted→extract_dropped` 保留墓碑须走契约修订（REVIEW-S1「问题」Q2）。
 
+（指向：`stated` 来源的记录对解除条件 (a)、(b) 的效力，见 §24 第 19 条。）
+
 ---
 
 ## 9. Merger 判定表
@@ -849,6 +851,8 @@ type Fact = {
 - **P5 环**：在有效边构成的组图上求强连通分量；大小 ≥ 2 的分量为**环组**，**环组发出的全部边失效**。
 - **P6 被取代集** `S` = 有效且不由环组发出的边的目标组。
 
+（指向：含 `stated` 来源时 P0 改为合成最弱，见 §24 第 17 条；`sta(g)` 见 §24 第 18 条。）
+
 ### 9.3 行判定表（对 F 桶的每个组 `g`，**自上而下取第一条命中的规则**；H 桶见 H1）
 
 记 `Pool` = F 组中不在 `S` 的组（含环组）；`Rk` = `Pool` 中不在环组的组；`A* = max A(g), g ∈ Pool`（Pool 空则无 `A*`）；`T = {g ∈ Pool: A(g)=A*}`；`lost` = 该键的 `LostReason`（含墓碑，§8.4）非空；`shadow(g)` = 存在 `RejectedHint h` 满足 `h.value_norm ≠ g.value_norm ∧ h.authority ≥ A(g) ∧ ¬(h.date 与 D(g) 都存在 ∧ h.date < D(g))`。
@@ -877,6 +881,8 @@ type Fact = {
 - **低权威异议**：R2 的行保留并置 `flags.dissent=true`。
 - **丢源规则小结**：`lost ≠ ∅` → R7，键**不得出 current**；`shadow`（更高或同权威且不更旧的候选被校验拒收）→ R8；二者只降级，不改变 R1–R4 的行。
 
+（指向：`kw-merge-2` 对 R5–R9 与 `shadow(g)` 的增补，以及新原因 `current_stated`，见 §24 第 18 条。）
+
 ### 9.4 性质测试（fast-check，生成器：记录集 ≤ 12 条，值域小以制造碰撞；权威 ∈ {10,50,90}；日期含缺省；`lost` / `hints` 随机）
 
 | 性质                        | 断言                                                                                                                                                                                                          |
@@ -895,6 +901,8 @@ type Fact = {
 | PM12 未签发拒收             | 任一 `mac` 被改动的记录 ⇒ `E_RECORD_UNSIGNED`（负例）                                                                                                                                                         |
 | PM14 组权威由已生效记录承载 | 任一 `current` 行的 `A(g)` 等于其某条 `eff` 记录的权威；构造「权威 90 未生效 + 权威 10 已生效」的组，`A(g)=10`，不得越过权威 50 的已生效他值                                                                  |
 | PM13 环                     | 构造 A↔B（同权威）互相取代 ⇒ 两行 conflict(`supersede_cycle`)，且其发出边不使第三组被取代；再加一个更高权威、已生效、无丢源的 C ⇒ C 为 current，A/B 为 `unconfirmed(outranked)` 且 `dissent=true`，PM4 仍成立 |
+
+（指向：PM5、PM14 只描述 `explicit(g)` 的现行行；含陈述的性质见 §24 第 18、19 条。）
 
 ---
 
@@ -925,6 +933,8 @@ type Fact = {
 - 块格式：标题行（属性、作用域、键级 outcome）+ 表（值 / 状态 / reason / 出处）+ 每行出处列表：`文件 · 字节 start–end（或 记录#i 字段 pointer/列 c）· 快照 id · 文件摘要前 12 位`；引文用围栏代码块（围栏反引号数 = 引文中最长反引号序列 + 1，且 ≥ 3），作为**数据**呈现。`superseded` 行写「已取代 → `#f-…`（行 id）」；`unconfirmed` 写 reason 的中文释义。
 - **输出转义**：表格单元与标题中的值 / 键 / 文件名统一转义：`|`、`\`、`` ` ``、`<`、`>`、`[`、`]`、`(`、`)`、`*`、`_`、`#` 前加反斜杠，换行换成空格并以 `⏎` 标记（原值在 `facts.json`）；引文只出现在围栏块内；链接只由 Renderer 的链接构造器生成。测试用含 `](x)`、`<a id="f-…">`、`|` 的合成文本断言页面**不产生额外锚点或链接**。链接核对（下条）针对**最终页面文本**重新解析一遍，而非仅核对自己收集的链接。
 - **链接核对（L2）**：Renderer 在生成时收集全部内部链接；渲染完成后核对每个链接的目标页面存在、锚点存在于目标页；不存在 → `E_RENDER_DANGLING_LINK`（构建失败，退出码 5）。
+
+（指向：新增原因 `current_stated` 的显示，见 §24 第 20 条。）
 
 ### 10.4 单页 ≤ 100 KB 的拆分
 
@@ -1416,6 +1426,8 @@ export interface ReleaseReader {
   /* §11.7 */
 }
 ```
+
+（指向：`Merger` 另有 `resolve`，`MergeInput` 另有 `holds` 与 `eligibility`，见 §24 第 17、18 条。）
 
 ### 14.2 依赖方向（允许 → 禁止）
 
@@ -2713,6 +2725,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **5. 发布前置(§19 各闸不旁路)**。下列在任何版本内容写之前全部成立,不成立 → `E_REMOTE_REAL_GATE{reason}`(新码,退出码 3,`reason` 为封闭枚举 `build_record | not_sealed | identity | grant | upload_set | judged_missing`,`identity` 见第 2 条)。证据分阶段装载,后一阶段的输入取自前一阶段,按此次序报第一个不成立者、其后不执行:① `build_record`(只读登记链,缺 `scan`、缺 `result`、两者都缺均报它);② `not_sealed`(`loadPass`、`authorizeReference`,取得封存输入;登记链完好而 PASS 记录缺失报它);③ `identity`;④ `grant`;⑤ `upload_set`;⑥ `judged_missing`。下列条目按内容排列,不代表次序:
 
+（指向：`reason` 另增 `sources_currency`，排在 ④ 与 ⑤ 之间，见 §24 第 21 条。）
+
 - `grant`:按 §19.2 G1 / G2(含 G1b)重验语料锁、`OwnerGrant`、验收核对记录及其带外摘要;`pending.json` 的 `grant_sha256` / `corpus_lock_sha256` 与之相等;快照清单的 `(path, frozen_sha256)` 集合与锁 `files` 按 §19.16 前置 a 的映射精确相等。
 - `build_record`:**封存 PASS 不等于运行 PASS**(§19.20 第 6 条)。该 `run_id` 的登记链须 `kind = build`、`start` / `result` / `scan` 三者齐且链完整、终态 `completed`、重算 `run_verdict = pass`,且 `scan.leak_scan` 的 `seal_id` / `pass_sha256` 与本次使用的封存逐字相等,`start.corpus_lock_sha256` 与 `pending` 相等。只有 `pass.json` 不算。
 - `not_sealed`:§19.18 的 `loadPass` 成功、`authorizeReference` 通过。上传字节**只许**来自 `openSealed` 读 `data_dir` 频道下 `pending/<run_id>/`;禁止按路径重读、禁止重渲染。依赖闸随之只放行发布模块导入 §19.18 的读取与引用入口,`seal.ts` 仍不放行。错误映射:已有作废记录、面不符、记录或字节不符 → `not_sealed`;本次引用扫描新发现命中 → `E_LEAK_SCAN_HIT`(作废记录由 §19.18 第 9 条写)。现有入口对这几种情形都抛 `reference_void`,故 `leakscan/reference.ts` 只增一个内部判别结果 `already_void | new_hit | prefix_changed`(`new_hit` 以本次调用成功原子写入作废记录为准,不事后读 `void.json` 推断),§19 既有公开错误不变;历史命中作废、首次命中、并发作废各一例。(注记:另一进程的发布拿不到采集凭据,事后引用入口见 §20.13a 的 B。)
@@ -3428,7 +3442,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
 ## 24. 来源级现行口径 `currency`(KW5-CUR;只增)
 
-本节含 C1(配置键、快照清单字段、验收记录绑定,第 1 至 8 条)与 C2(签发护栏,第 9 至 16 条)。合并规则(C3)另行增补,第 14 条先写明它的义务。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
+本节含 C1(配置键、快照清单字段、验收记录绑定,第 1 至 8 条)、C2(签发护栏,第 9 至 16 条)与 C3(合并、丢源、可见性、远端发布核对,第 17 至 22 条;第 14 条是它的义务)。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
 
 1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)与空字符串 → `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
 2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
@@ -3442,12 +3456,13 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次;真语料构建没有接上这道核对 → `E_INTERNAL{reason:'sealed_wiring'}`,先于开账、冻结与任何请求。
    - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
    - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键;本节第 7 条的 `not_wired` 解除之后普通构建就能产出含 `stated` 的快照,所以两处须在解除之前接好核对,或在入口显式拒绝含 `stated` 的产物。
-   （指向：`kw eval` 真装配已核本键，见 §25 第 4 条；`kw publish` 仍未核。）
+   （指向：`kw eval` 真装配已核本键，见 §25 第 4 条；`kw publish` 见本节第 21 条。）
 6. **回滚**(已发布的旧工具遇到版本 4 的快照):
    - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
    - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
    - 当前版本来自版本 4 的快照时,若旧工具的其余闸都通过(配置去掉 `currency`;真语料另需不带本键的验收记录),再做一次普通构建**会成功**,写出版本 3 的清单。它读不了上一版快照,所以改名按「删除加新增」处理。本机存放下这不是保守方向:改名后的块会被当作新证据,可能清掉同键其他来源的丢源墓碑,使本应停在 `lost_source` 的值重新现行。因此回滚后**不得**在同一存储根上用旧工具续建;要么留在新工具,要么换新的空存储根并写明未验丢源。远端存放在这种情形停用新证据解除(§20.1),不受影响。
 7. **未接线**:C3 合入之前(C2 已合入也一样),`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。普通构建冻结之后对实际清单也核一次(`E_CONFIG{path:'sources'}`),防配置闸没拦到。各处调用同一函数,没有配置、环境变量或装配参数能绕过。
+   （状态：C3 已合入，第 14 条的义务与第 21 条的核对接完，本条的三处拒绝与唯一解除点一并删除，没有留下开关；第 1、5 条照旧。）
 8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FORMAT、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-SEALED-REQUIRED、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED、M-CUR-SEALED-WIRED、M-CUR-V4-UNIQUE-PATH。
 9. **签发的先后**(订正 §5.4,只对清单里为 `stated` 的来源):绑定 → 前置否定(第 12 条)→ 判定器 → §5.4 第 1、2 行 → 护栏 → 签发。**既有签发前置条件(含四项语义判定)全部通过之后,才允许产生带拒绝标记的签发记录**;判定不通过的候选照旧不签发。判定请求与判定提示词不变。`explicit` 来源走原路径:签发记录、判定请求与返回结果逐字节不变,不带下述任何新键。
 10. **护栏窗口**:由代码从整份冻结文件算出,不用模型给的边界,不按抽取块截断,不看候选的 `statement`。组成 = 引文触及的整个结构单元(段落、列表项、表格行、围栏代码块)、同一标题节内紧邻的前一个单元、同一标题节内、列表项 / 表格行 / 代码块之前最近的段落、各级上级列表项、表头行、标题路径,以及回指前文的后一段:引文单元之后(表格行、列表项越过同类的后续行、项)的第一个段落,或紧接的直接下级列表项,开头 200 个 UTF-16 单元内以注记标签(「注」「备注」「Note」等)开头或出现回指词(「以上」「上述」「above」等)才算。其余后文不看,例如另起一段、不回指的更正。引文触及多个单元时各自展开后取并集。另看文件开头:文件头元数据全文与其后前 10 个非空行(到第二个标题为止;`text` 格式与代码块里的 `#` 不算标题)。定位与引文不一致、文件不是合法 UTF-8、窗口连同文件开头超过 200000 个 UTF-16 单元、或值在引文里合格的逐字出现超过 32 处 → 取不到窗口(后一种另按命中 `stale_value` 处理,没查到的部分可能正是旧值)。文件开头总是单独检查,扫描是线性的。除「逐字见于引文」按码位比对外,各词表与日期写法都先统一写法再查:NFKC、小写、去掉不可见字符与 `*`、反引号。
@@ -3482,6 +3497,30 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - 仅凭 `stated_current` 不产生取代边、不清丢源墓碑;同一条记录另有已核明示生效证据(`has_effective_statement`)的,保留原效力。
 15. **计数**:没有提升的签发记录另记 `stated_reject` 与 `stated_reject.<原因>` 各一次,各原因之和等于总数;前置否定记 `value_negated`。键只由封闭枚举拼成,不含引文、候选值或判定器文本。
 16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-REJECT-ORDER、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-HOLD-BLOCKS、M-CUR-HEAD-MAY、M-CUR-VALUE-INVISIBLE、M-CUR-GOVERNING-LABEL、M-CUR-TRAILING-NOTE、M-CUR-EXPLICIT-BYTES、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。
+17. **派生资格**:验签之后、丢源检查之前由纯函数 `resolveEligibility(records)`(`merge/eligibility.ts`)算一次,丢源检查与合并共用同一份。不改写已签记录,与输入次序、重复无关。
+    - 同 `record_id` 的各份都来自 `explicit` 来源:原样通过。丢源检查仍看到全部,合并仍取规范 JSON 最小的一份(§9.2 P0)。
+    - 任一份来自 `stated` 来源(带 `stated_current` 或 `stated_blocks`):合成最弱的一条。`hedged` 取或,`stated_blocks` 取并集,日期取最晚,权威取最高;任一份带 `stated_blocks` 即不合格,两个生效标志都视为假。
+    - **不一致**:各份的 `hedged`、任一生效标志、日期或权威不同;或一份带 `stated_blocks`、另一份不带,而其中有任一生效标志。不一致即不合格,并补上 `other_value`;计入缺口 `stated_dup_mismatch`(每个 id 一次,大于 0 才出键)。只有阻断集合不同不算。
+    - 合并可以接收算好的资格,但只认本合并器为同一批记录算出的那一份,否则 `E_INTERNAL{reason:'eligibility'}`;记录仍逐条再验签。
+18. **合并规则 `kw-merge-2`**(订正 §9.2、§9.3;`A(g)`、`D(g)`、`explicit(g)`、E1–E5、环与 `S` 不变,其中的标志与日期一律读派生值):
+    - `sta(g)` = `¬explicit(g)`,且组内有一条合格陈述,日期缺失或不晚于 `snapshot_date`,权威等于 `A(g)`。合格陈述不进 `A(g)` 的承载记录,所以同组更高权威的未确认提及会让 `sta(g)` 不成立。
+    - 阻断方 = 事实内带 `stated_blocks` 的记录(F、H 两桶)与 `StatedHold`,只算权威不低于 `A(g)` 的。
+    - R5:`¬explicit(g)` 时,组内有日期未到的合格陈述,或有同值且带 `future` 的阻断方,也归 `future_effective`。
+    - R6 只在 `¬sta(g)` 时命中。R7、R8 对 `sta(g)` 同样适用。R9:`explicit(g)` → `current`;`sta(g)` → 状态 `current`、原因 `current_stated`。
+    - R8 另增两种情形,对 `explicit(g)` 也生效:同值且带 `same_value` 的阻断方;不同值、带 `other_value` 且该值没有被免除的阻断方。
+    - **免除**:阻断方的值在 `S` 里才可能免除。还要求指向该值的有效取代边中,发出记录的最高权威不低于阻断方(组里有明示记录时 `A(g)` 不含不合格的记录,E3 没有比过它们)。`StatedHold` 与 H 桶记录另要求那个组里有合格记录:少了这一条,补一条同值的不合格记录就能凑出一个组、让边成立,原本被压住的值反而现行。
+    - **不一致的事实不现行**:事实里有第 17 条所说不一致的记录时,本来能到 R9 的行归 R8。只降级那一条还不够:明示记录降级后,组权威与取代边跟着变,别的值会上位。
+    - `RejectedHint` 与 `sta(g)` 的组比新旧时,日期取承载组权威的合格陈述中最晚的,不取 `D(g)`;`explicit(g)` 照旧用 `D(g)`。
+    - 证据与展示值:现行行不列不合格的记录,也不从中选展示值;`current_stated` 的行只列日期已到的合格陈述。`record_ids` 仍列出组内全部 F 桶记录,`latest_date` 仍是 `D(g)`(可能来自不合格的记录,不作现行依据)。
+    - 由此得到:加入任意不合格记录、`StatedHold` 或 `RejectedHint`,现行的行只会变少。
+19. **丢源**(订正 §8.4):
+    - 解除条件 (b)「新证据」只认派生后仍有明示生效语句的记录,仅凭陈述不算。
+    - 解除条件 (a)「原块恢复」不认不合格的记录。该块仍算在产出,不因此新立墓碑;它的贡献块照记。
+    - 提示不影响墓碑。
+    - 没有 `stated` 来源时,丢源与合并的结果和 `kw-merge-1` 逐字节相同,只有版本字段不同(由冻结的旧实现作对照)。
+20. **可见性**:`current_stated` 行在 `facts.json` 与 `kw_fact` 中原样给出原因,在页面上显示对应的说明文字。封存清单含 `stated` 来源时,`kw build` 的输出与构建日志另有 `current_stated`(行数,可为 0);不含时不出键。`RELEASE.json` 键集不变,`merger_version` 为 `kw-merge-2`,`renderer_version` 为 `kw-render-2`。
+21. **远端发布**(补第 5 条,§20.13 第 5 条的 `reason` 增 `sources_currency`):`kw publish` 在 ④ `grant` 全部通过之后、⑤ `upload_set` 之前,用验收记录的 `sources_currency_sha256` 核**封存快照清单**的 `sources[]`,规则同第 5 条,不看当前配置。依据是与 `grant` 同一次重验带出的验收记录;组合根没有给出依据(`undefined`)时恒拒,全部为 `explicit` 也一样,不当作缺键。不成立 → `E_REMOTE_REAL_GATE{reason:'sources_currency'}`,零连接零写。生产的 `kw publish` 仍恒拒(§20.13a),本条不改变它。
+22. **锚点(C3)**:M-CUR-ELIGIBLE-BLOCKS、M-CUR-DEDUP-WEAKEST、M-CUR-DEDUP-UNION、M-CUR-EXPLICIT-PASS、M-CUR-ELIGIBILITY-ONCE、M-CUR-ELIGIBILITY-BOUND、M-CUR-NO-RANK、M-CUR-STA-AUTHORITY、M-CUR-HINT-FRESHNESS、M-CUR-NO-SUPERSEDE、M-CUR-FUTURE-BLOCK、M-CUR-CONTESTED、M-CUR-SAME-VALUE、M-CUR-NEGATES-SHADOW、M-CUR-SUPERSEDED-EXEMPT、M-CUR-EXEMPT-AUTHORITY、M-CUR-EXEMPT-GROUPED、M-CUR-STATED-R6、M-CUR-REASON-VISIBLE、M-CUR-VALUE-QUALIFIED、M-CUR-EVIDENCE-QUALIFIED、M-CUR-BLOCK-HEDGED、M-CUR-HOLDS-USED、M-CUR-HOLDS-WIRE、M-CUR-NO-REJECT-RECOVER、M-CUR-NO-TOMB-CLEAR、M-CUR-STATED-COUNT、M-CUR-PUBLISH-PIN。第 8 条的 M-CUR-NOT-WIRED 与 M-CUR-SEALED-WIRED 随解除点一并退役。
 
 ## 25. `kw eval` 真语料装配(KW5 C7;只增)
 
@@ -3508,6 +3547,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 再核中止信号并认领凭证 → 请求 → 结算。等待预留期间收到中止信号的那一笔不发送,按预留全额结算。
 3. **被测发布版**:id 必须显式给出,不取「当前」。`ReleaseHandle` 增只读可选成员 `snapshot_id`,取自已验签的发布版;读取端没给时真装配拒,不从 id 推断。
 4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照;登记之前全部核过摘要并取齐,运行期不再读快照文件,也不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
+   （状态：§24 第 7 条已随 C3 解除，打开快照不再因 `stated` 拒；含 `stated` 的快照由第 2 条第 8 步核验收记录里的来源口径，缺依据或不符即拒。）
 5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。`run_id` 在登记之前按「数据目录 × 额度身份」原子认领(`<data_dir>/eval/answer-runs/` 下建一个目录,登记之前落盘,只增不删),所以换登记根交错运行时后到的一次在登记前就拒;认领之后登记失败,该 `run_id` 作废,换一个即可。
 6. **登记与终态**:`start` 的 `kind` 为 `eval`,`gates` 在 build 的键之外加 `eval_lock`、`release`、`snapshot`、`sources_currency`、`plan`;`release_sha256` 必带,取自信任锚。终态按下列次序取第一个成立的:
    - 收到中止信号 → `aborted`;

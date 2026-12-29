@@ -4,7 +4,7 @@ import type { ReleaseFileEntry, ReleaseJson, RenderedRelease } from '../ports/re
 
 export type { ReleaseFileEntry, ReleaseJson, RenderedRelease };
 
-export const RENDERER_VERSION = 'kw-render-1';
+export const RENDERER_VERSION = 'kw-render-2';
 export const MAX_PAGE_BYTES = 102_400;
 export const NAV_RESERVE = 2_048;
 export const EVIDENCE_PER_ROW_MAX = 20;
