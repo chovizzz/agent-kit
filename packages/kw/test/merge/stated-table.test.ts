@@ -186,8 +186,9 @@ describe('被有效取代的值不再阻断', () => {
     const before = new Set<boolean>();
     for (let n = 4; n < 12; n++) {
       const strong = kit.rec({ value: '7', supersedes: '5', authority: 90, n });
-      before.add(strong.record_id < next.record_id);
-      expect(row([strong, next, clean], '7', { holds: hold(90) })).toEqual(CURRENT);
+      const weak = kit.rec({ value: '7', supersedes: '5', authority: 50, n });
+      before.add(strong.record_id < weak.record_id);
+      expect(row([strong, weak, clean], '7', { holds: hold(90) })).toEqual(CURRENT);
     }
     expect(before.size).toBe(2);
   });
