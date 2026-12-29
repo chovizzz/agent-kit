@@ -126,15 +126,16 @@ describe('未接线:配置与重建两处都拒', () => {
     wired.open = false;
     const cfg = await e.cfg();
     const watch = [cfg.storage.local.root, `${cfg.paths.data_dir}/staged`];
-    const ledger = (): string[] =>
-      tree(e, `${cfg.paths.data_dir}/ledger`).filter((l) => l.includes('"reserve"'));
+    const reserves = (): number =>
+      tree(e, `${cfg.paths.data_dir}/ledger`).join('\n').split('"t":"reserve"').length - 1;
     const before = watch.map((d) => tree(e, d));
-    const reserved = ledger();
+    const reserved = reserves();
+    expect(reserved).toBeGreaterThan(0);
     const r = await build(e, '--rebuild', snap);
     expect(r.code).toBe(2);
     expect(r.err).toBe('error: E_CONFIG {"path":"rebuild","reason":"not_wired"}\n');
     expect(watch.map((d) => tree(e, d))).toEqual(before);
-    expect(ledger()).toEqual(reserved);
+    expect(reserves()).toBe(reserved);
   });
 });
 

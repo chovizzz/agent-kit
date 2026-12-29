@@ -51,6 +51,13 @@ describe('四种组合', () => {
     expect(sourcesCurrencyPinned(sourcesCurrencySha256(strict), stated)).toBe(false);
     expect(sourcesCurrencyPinned('nothex', strict)).toBe(false);
   });
+  it('取值不认识:缺键与带键都不算相符(不当作 explicit)', () => {
+    for (const bad of ['STATED', true, null, '']) {
+      const list = [{ ...src('a'), currency: bad } as never];
+      expect(sourcesCurrencyPinned(undefined, list)).toBe(false);
+      expect(sourcesCurrencyPinned(sourcesCurrencySha256(list), list)).toBe(false);
+    }
+  });
   it('属性:一份口径的摘要只放行同一份口径;有 stated 时缺键恒拒', async () => {
     const arb = fc.uniqueArray(
       fc.record({

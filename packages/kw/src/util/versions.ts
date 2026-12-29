@@ -5,7 +5,7 @@
  * - 快照清单另有自己的读取集合 `READ_MANIFEST_VERSIONS`(再加 4):含 `stated` 来源的清单写 `MANIFEST_VERSION_STATED`(4),
  *   其余清单仍写 `CONTRACT_VERSION`(§22);`RELEASE.json` 的读写口径不变;
  * - 配置文件只接受 `CONFIG_VERSION`(2),旧 1 拒绝并给迁移提示(配置 `version` 不随 `kw_contract` 变)。
- * 其余值(0 / 4 / 字符串 "3" / 2.5 / null / 缺失 / 数组 …)一律 fail-closed。
+ * 各集合之外的值(0 / 5 / 字符串 "3" / 2.5 / null / 缺失 / 数组 …)一律 fail-closed;4 只在快照清单里可读,在 `RELEASE.json` 与配置里照拒。
  */
 import type { ContractVersion } from '../ports/release.js';
 

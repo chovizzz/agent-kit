@@ -13,6 +13,9 @@ export type CurrencySource = {
   readonly currency?: SourceCurrency;
 };
 
+/** 只认三种运行时取值(缺键、`explicit`、`stated`);其余不当作 `explicit`。 */
+const known = (s: CurrencySource): boolean =>
+  s.currency === undefined || s.currency === 'explicit' || s.currency === 'stated';
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** 规范 JSON `{"kw_sources_currency":1,"sources":[{"currency","format","id"}…按 id 升序]}` 的 sha256。 */
@@ -31,12 +34,13 @@ export function sourcesCurrencySha256(sources: readonly CurrencySource[]): strin
 
 /**
  * 记录缺键:只有全部来源都是 `explicit` 才算相符(行为与本键出现之前相同);
- * 记录带键:一律核摘要相等,含全 `explicit` 的情形。
+ * 记录带键:一律核摘要相等,含全 `explicit` 的情形。有来源的取值不认识 -> 两种情形都不算相符。
  */
 export function sourcesCurrencyPinned(
   pin: string | null | undefined,
   sources: readonly CurrencySource[],
 ): boolean {
+  if (!sources.every(known)) return false;
   // MUTATION-ANCHOR: M-CUR-ACCEPT-PIN(缺键恒放行 / 带键不核 -> 真语料可以不经验收方打开 stated)
   if (pin === undefined || pin === null) return !sources.some((s) => s.currency === 'stated');
   return isHex(pin) && sourcesCurrencySha256(sources) === pin;

@@ -9,7 +9,7 @@ import {
   wirePipeline,
 } from '../../src/cli/compose.js';
 import { BUILD_GATES } from '../../src/cli/attempt-wire.js';
-import { sealedCurrencyGuardOf } from '../../src/cli/currency-approval.js';
+import { assertCurrencyApproved, sealedCurrencyGuardOf } from '../../src/cli/currency-approval.js';
 import { cmdBuild, runCli } from '../../src/cli/main.js';
 import { parseResult, parseStart } from '../../src/registry/records.js';
 import type { CliHost } from '../../src/cli/host.js';
@@ -1445,10 +1445,14 @@ describe('KW5-CUR(§22 第 5 条):验收记录约束将要使用的封存口径'
     expect(gateReason(() => o.assertSealed?.(m('stated')))).toBe('sources_currency');
     expect(gateReason(() => o.assertSealed?.(m()))).toBe('NO_ERROR');
   });
-  it('只收闸签发的通过物', () => {
+  it('只收闸签发的通过物;登记前的核对先认通过物,不先读来源、不先打开快照', async () => {
     expect(gateReason(() => sealedCurrencyGuardOf({} as never)({ sources: [] } as never))).toBe(
       'pass',
     );
+    for (const rebuild of [undefined, `s-${'0'.repeat(12)}`])
+      await expect(
+        assertCurrencyApproved({} as never, {} as never, {} as never, rebuild),
+      ).rejects.toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'pass' } });
   });
 });
 

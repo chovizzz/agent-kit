@@ -3297,13 +3297,13 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
    - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
    - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致。不符 → `currency_shape`。
-4. **判定只读清单**:唯一读取点 `currencyOf(manifest, source_id)`,不读当前配置。`--rebuild` 沿用封存值;当前配置与之不同只计数 `currency_drift`(进构建日志;大于 0 时也进命令输出),配置里已没有的来源不计。
+4. **判定只读清单**:唯一读取点 `currencyOf(manifest, source_id)`,不读当前配置;清单里没有这个来源 → `E_INTERNAL{reason:'unknown_source'}`,不当作 `explicit`。`--rebuild` 沿用封存值;当前配置与之不同只计数 `currency_drift`(进构建日志;大于 0 时也进命令输出),配置里已没有的来源不计。
 5. **验收记录绑定**:§19.2 的 `acceptance_record` 新增可选键 `sources_currency_sha256`,64 位小写十六进制。
-   - 取值 = 规范 JSON `{"kw_sources_currency":1,"sources":[…]}`(无末尾换行)的 sha256;`sources` 每项恰为 `currency`、`format`、`id` 三键,`explicit` 显式写出,按 `id` 升序。它不盖 `authority`、`scope`、`category` 与根路径。向量:`{"kw_sources_currency":1,"sources":[{"currency":"stated","format":"markdown","id":"docs"}]}` → `f79b49e7cce8a038f8c066f56fd1607299f1f9ed02c02b775e76f5425fb940c8`。
+   - 取值 = 规范 JSON `{"kw_sources_currency":1,"sources":[…]}`(无末尾换行)的 sha256;`sources` 每项恰为 `currency`、`format`、`id` 三键,`explicit` 显式写出,按 `id` 升序(UTF-16 码元序,不用区域设置)。它不盖 `authority`、`scope`、`category` 与根路径。向量:`{"kw_sources_currency":1,"sources":[{"currency":"stated","format":"markdown","id":"docs"}]}` → `f79b49e7cce8a038f8c066f56fd1607299f1f9ed02c02b775e76f5425fb940c8`。
    - 核的是**将要使用的封存口径**:普通构建取通过物里的来源(封存读取器只用它),`--rebuild` 取快照清单,与当前配置无关。
    - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次。
    - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
-   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键,由各自的接线块补。
+   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键,由各自的接线块补;两处都是第 7 条解除 `not_wired` 之后才可能遇到 `stated`,发布一侧须与解除同块或更早接上。
 6. **回滚**(已发布的旧工具遇到版本 4 的快照):
    - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
    - 已发布的版本照常可读(`RELEASE.json` 仍为 3);

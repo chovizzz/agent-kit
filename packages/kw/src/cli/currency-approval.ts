@@ -14,8 +14,11 @@ import type { CurrencySource } from '../realcorpus/currency-pin.js';
 import { isRealCorpusPass } from '../realcorpus/gate.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 
-function check(pass: RealCorpusPass, sources: readonly CurrencySource[]): void {
+function assertPass(pass: RealCorpusPass): void {
   if (!isRealCorpusPass(pass)) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+}
+function check(pass: RealCorpusPass, sources: readonly CurrencySource[]): void {
+  assertPass(pass);
   if (!sourcesCurrencyPinned(pass.sources_currency_sha256, sources))
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'sources_currency' });
 }
@@ -26,6 +29,7 @@ export async function assertCurrencyApproved(
   pass: RealCorpusPass,
   rebuildSnapshotId: string | undefined,
 ): Promise<void> {
+  assertPass(pass); // 先认通过物,再读它的来源或打开快照
   // MUTATION-ANCHOR: M-CUR-ACCEPT-SEALED(重建改核当前配置 / 通过物来源 -> 旧快照的 stated 不受验收记录约束)
   const sources =
     rebuildSnapshotId === undefined
