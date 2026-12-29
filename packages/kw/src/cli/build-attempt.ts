@@ -29,7 +29,7 @@ export const buildIdOfRun = (quota_id: string, run_id: string): string =>
   realBuildId(quota_id, run_id);
 
 /** 被预算层(整次构建 / 当日 / 单笔)拒绝的层名:与合成批同一张表。 */
-const BUDGET_LAYERS: readonly DenyLayer[] = ['build', 'daily', 'call'];
+export const BUDGET_LAYERS: readonly DenyLayer[] = ['build', 'daily', 'call'];
 
 export type BuildTerminal = {
   readonly terminal: Terminal;
@@ -55,14 +55,28 @@ export function buildTerminalOf(i: {
   return done(i.denied.some((l) => BUDGET_LAYERS.includes(l)) ? 'budget_exhausted' : 'failed');
 }
 
-/** 装配好的一次构建:`run` 跑完(成功返回摘要 / 失败抛错);`denied` 取各阶段被拒的层并集;`charged` 取本次已计 token。 */
-export type WiredBuild<S> = {
+/** 按种类给的终态口径:运行结束后的映射,与任何非正常结束时写的 outcome(一律不算通过)。 */
+export type AttemptPolicy<S> = {
+  readonly settle: (i: {
+    /** 运行正常返回的摘要;`null` = 运行抛了错(见 `error`)。 */
+    readonly done: { readonly summary: S } | null;
+    readonly error: unknown;
+    readonly aborted: boolean;
+    readonly denied: readonly DenyLayer[];
+  }) => { readonly terminal: Terminal; readonly outcome: ResultInput['outcome'] };
+  readonly failedOutcome: ResultInput['outcome'];
+};
+
+/** 装配好的一次运行:`run` 跑完(成功返回摘要 / 失败抛错);`denied` 取各阶段被拒的层并集;`charged` 取本次已计 token。 */
+export type WiredAttempt<S> = {
   readonly run: () => Promise<S>;
   readonly denied: () => readonly DenyLayer[];
   readonly charged: () => Promise<number>;
 };
 
-export type BuildAttemptInput<S> = {
+export type WiredBuild<S> = WiredAttempt<S>;
+
+export type AttemptInput<S> = {
   readonly registry: BuildRegistry;
   readonly start: StartInput;
   readonly now: () => Date;
@@ -70,12 +84,23 @@ export type BuildAttemptInput<S> = {
   readonly warn: (line: string) => void;
   readonly signal?: AbortSignal;
   /** 用登记库签发的能力装配管线(同步;抛错 -> 终态 failed 后上抛)。 */
-  readonly wire: (cap: AttemptStarted) => WiredBuild<S>;
+  readonly wire: (cap: AttemptStarted) => WiredAttempt<S>;
 };
+export type BuildAttemptInput<S> = AttemptInput<S>;
 
 const RESULT_IO = 'error: E_REGISTRY {"reason":"result_io"}\n';
 
-export async function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
+/** build 的口径:`buildTerminalOf`(不看摘要)。 */
+export function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
+  return runAttempt(i, {
+    settle: ({ done, aborted, denied }) =>
+      buildTerminalOf({ failed: done === null, aborted, denied }),
+    failedOutcome: { published: false, failed_ratio_ok: false },
+  });
+}
+
+/** 一次 attempt 的固定顺序(文件头第 1 到 5 步);build 与 eval 共用,差别只在 `policy`。 */
+export async function runAttempt<S>(i: AttemptInput<S>, policy: AttemptPolicy<S>): Promise<S> {
   const registry = i.registry;
   const runId = i.start.run_id;
   const signal = i.signal;
@@ -93,22 +118,22 @@ export async function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
       return false;
     }
   };
-  let wired: WiredBuild<S>;
+  let wired: WiredAttempt<S>;
   try {
     wired = i.wire(cap);
   } catch (e) {
     await writeResult({
       terminal: 'failed',
       tokens_charged: 0,
-      outcome: { published: false, failed_ratio_ok: false },
+      outcome: policy.failedOutcome,
       ended_at: i.now().toISOString(),
     });
     throw e;
   }
-  let summary: S | undefined;
+  let done: { summary: S } | null = null;
   let primary: { e: unknown } | null = null;
   try {
-    summary = await wired.run();
+    done = { summary: await wired.run() };
   } catch (e) {
     primary = { e };
   }
@@ -118,8 +143,9 @@ export async function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
   } catch {
     /* 取不到被拒层:按空集映射(出错时落 failed,不冒充预算耗尽) */
   }
-  let { terminal, outcome } = buildTerminalOf({
-    failed: primary !== null,
+  let { terminal, outcome } = policy.settle({
+    done,
+    error: primary?.e,
     aborted: signal?.aborted === true,
     denied,
   });
@@ -130,7 +156,7 @@ export async function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
     // 用量读不到:正常结束也不能记 completed(fail-closed;与合成批同口径)
     if (terminal === 'completed') {
       terminal = 'failed';
-      outcome = { published: false, failed_ratio_ok: false };
+      outcome = policy.failedOutcome;
     }
   }
   // MUTATION-ANCHOR: M-WIRE-BUILD-RESULT-ALWAYS(不在收尾路径写终态 / 失败路径跳过 -> 失败 / 中止 / 预算耗尽用例里登记缺 result.json,聚合按失联)
@@ -140,7 +166,7 @@ export async function runBuildAttempt<S>(i: BuildAttemptInput<S>): Promise<S> {
     outcome,
     ended_at: i.now().toISOString(),
   });
-  if (primary !== null) throw primary.e;
+  if (done === null) throw primary?.e;
   if (!written) throw new KwError('E_REGISTRY', { reason: 'io' });
-  return summary as S;
+  return done.summary;
 }

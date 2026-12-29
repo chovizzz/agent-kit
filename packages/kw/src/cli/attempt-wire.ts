@@ -15,6 +15,7 @@ import {
 import type { AttemptStarted } from '../registry/attempt.js';
 import { parseRegistryFlags } from '../registry/flags.js';
 import type {
+  EvalOutcome,
   ResultInput,
   StartInput,
   SynthKind,
@@ -25,7 +26,7 @@ import type { RegistryDeps } from '../registry/store.js';
 import { TOOL_VERSION } from '../util/versions.js';
 import type { CliHost } from './host.js';
 // 登记库的类型出口:受闸入口的其它模块只经本文件取登记类型(依赖闸:registry/ 的导入者只有本文件与 leak-scan 外壳)
-export type { AttemptStarted, ResultInput, StartInput, SynthKind, Terminal };
+export type { AttemptStarted, EvalOutcome, ResultInput, StartInput, SynthKind, Terminal };
 
 /** 真装配的 attempt 绑定:能力 + 本次期望的 run_id(与能力自带的 run_id 独立传入,核对才有意义)。 */
 export type RealWire = {
@@ -269,6 +270,57 @@ export function buildStartInputOf(f: BuildStartFacts): StartInput {
     gates: BUILD_GATES,
     tool_version: TOOL_VERSION,
     tool_commit_sha: f.tool_commit_sha,
+  };
+}
+
+// ---------------------------------------------------------------- eval 真装配的 start(CONTRACT §25)
+
+/** eval 装配实际通过的闸名(固定表;取值只增不改):build 的全部,加题集锁、被测版本、封存快照、来源口径与计划重算。 */
+export const EVAL_GATES: Readonly<Record<string, 'passed'>> = Object.freeze({
+  ...BUILD_GATES,
+  eval_lock: 'passed',
+  release: 'passed',
+  snapshot: 'passed',
+  sources_currency: 'passed',
+  plan: 'passed',
+});
+
+export type EvalStartFacts = Omit<
+  BuildStartFacts,
+  'extract_prompt_version' | 'judge_prompt_version'
+> & {
+  readonly answer_prompt_version: string;
+  readonly eval_lock_sha256: string;
+  /** 被测版本摘要:取自已核验读取端的信任锚,不收调用方自报(§20.13a 第 5 条)。 */
+  readonly release_sha256: string;
+};
+
+/** eval 真装配 `start` 的输入:`model` = 答题模型名;`release_sha256` 必带(换版重跑不会混进同一组 attempt)。 */
+export function evalStartInputOf(f: EvalStartFacts): StartInput {
+  return {
+    run_id: f.run_id,
+    kind: 'eval',
+    run_location: 'local',
+    model: f.model,
+    adapter: f.adapter,
+    protocol: f.protocol,
+    wire_version: f.wire_version,
+    endpoint_origin_sha256: f.endpoint_origin_sha256,
+    corpus_commit_sha: f.corpus_commit_sha,
+    corpus_lock_sha256: f.corpus_lock_sha256,
+    eval_lock_sha256: f.eval_lock_sha256,
+    prompt_versions: { answer: registryTokenOf(f.answer_prompt_version) },
+    started_at: f.started_at,
+    budget_confirmation_ref: {
+      quota_id: f.quota_id,
+      plan_sha256: f.plan_sha256,
+      confirmation_sha256: f.confirmation_sha256,
+    },
+    gates: EVAL_GATES,
+    tool_version: TOOL_VERSION,
+    tool_commit_sha: f.tool_commit_sha,
+    // MUTATION-ANCHOR: M-EVALREAL-START-RELEASE(不写被测版本 -> 换了库重跑混在同一题集锁下)
+    release_sha256: f.release_sha256,
   };
 }
 

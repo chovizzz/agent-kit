@@ -34,6 +34,7 @@ import { createAnswerSender } from '../model/answer-send.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { createProvenance } from '../model/provenance.js';
 import { overlaps } from '../paths/guard.js';
+import type { PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
@@ -172,6 +173,51 @@ async function existsAt(host: CliHost, p: string): Promise<boolean> {
   }
 }
 
+/**
+ * 报告路径的位置检查(夹具与真装配共用),先于任何写动作:与语料根重叠 / 工具仓库内 / git 树内 -> 拒;不得与本工具自己的状态目录
+ * (数据目录 / 存储根,真装配另有登记根)重叠——最终提交会覆盖账本或发布物(字面与解析后各比一次);目标已存在也拒。
+ */
+export async function assertReportPath(
+  host: CliHost,
+  guard: PathGuard,
+  out: string,
+  corpusRoots: readonly string[],
+  ownRoots: readonly string[],
+): Promise<void> {
+  const outReal = await guard.checkOutput(out);
+  for (const root of corpusRoots)
+    if (overlaps(out, root) || overlaps(outReal, await guard.resolveTarget(root)))
+      throw new KwError('E_PATH_OVERLAP', { what: 'eval_report' });
+  for (const own of ownRoots)
+    if (overlaps(out, own) || overlaps(outReal, await guard.resolveTarget(own)))
+      throw new KwError('E_PATH_OVERLAP', { what: 'eval_report_state' });
+
+  // 目标已存在(文件 / 目录 / 链接)一律拒:最终改名会替换它,而它可能就是刚读过的配置 / 题集 / 锁 / 脚本(含大小写或链接别名)
+  // MUTATION-ANCHOR: M-S53B3B-OUT-NO-CLOBBER(去掉 -> 报告覆盖评测输入或旧报告)
+  if (await existsAt(host, out)) throw refuse('eval_out_exists');
+}
+
+/** 原子提交报告;返回临时文件是否已清掉(清理失败不影响提交结果)。 */
+export async function commitReport(host: CliHost, out: string, report: object): Promise<boolean> {
+  const tmp = `${out}.tmp-${host.proc.newNonce()}`;
+  await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
+  // 原子「不替换」提交:开头的存在检查只为早拒,运行期间才出现的目标(另一次并发运行)也不能被覆盖
+  // MUTATION-ANCHOR: M-S53B3B-OUT-COMMIT-EXCL(改回 rename -> 后完成的运行静默替换先完成的报告)
+  // 提交与清理分开:清理失败既不盖掉提交的错误,也不把已经发布的报告说成失败(只在输出里如实标出残留)
+  const cleanup = (): Promise<boolean> =>
+    host.fs.unlink(tmp).then(
+      () => true,
+      () => false,
+    );
+  try {
+    await host.fs.link(tmp, out);
+  } catch (e) {
+    await cleanup();
+    throw e instanceof FsExistsError ? refuse('eval_out_exists') : e;
+  }
+  return cleanup();
+}
+
 const FAKE_WIRE_VERSION = 'fake-replay-1';
 const FAKE_ENDPOINT = 'none:';
 
@@ -222,19 +268,13 @@ export async function cmdEvalFake(
     sleep: sysEnv.sleep,
     newNonce: sysEnv.newNonce,
   };
-  // 输出路径先过位置检查(与语料根重叠 / 工具仓库内 / git 树内 -> 拒),再有任何写动作
-  const outReal = await guard.checkOutput(a.out);
-  for (const s of cfg.sources)
-    if (overlaps(a.out, s.root) || overlaps(outReal, await guard.resolveTarget(s.root)))
-      throw new KwError('E_PATH_OVERLAP', { what: 'eval_report' });
-  // 报告路径也不得与本工具自己的状态目录(数据目录 / 发布存储根)重叠:最终改名会覆盖账本或发布物(字面与解析后各比一次)
-  for (const own of [cfg.paths.data_dir, cfg.storage.local.root])
-    if (overlaps(a.out, own) || overlaps(outReal, await guard.resolveTarget(own)))
-      throw new KwError('E_PATH_OVERLAP', { what: 'eval_report_state' });
-
-  // 目标已存在(文件 / 目录 / 链接)一律拒:最终改名会替换它,而它可能就是刚读过的配置 / 题集 / 锁 / 脚本(含大小写或链接别名)
-  // MUTATION-ANCHOR: M-S53B3B-OUT-NO-CLOBBER(去掉 -> 报告覆盖评测输入或旧报告)
-  if (await existsAt(host, a.out)) throw refuse('eval_out_exists');
+  await assertReportPath(
+    host,
+    guard,
+    a.out,
+    cfg.sources.map((x) => x.root),
+    [cfg.paths.data_dir, cfg.storage.local.root],
+  );
 
   await guard.createPrivateDir(D);
   await guard.createPrivateDir(cfg.storage.local.root);
@@ -409,23 +449,7 @@ export async function cmdEvalFake(
       daily_max: usage.daily_max,
     },
   };
-  const tmp = `${a.out}.tmp-${host.proc.newNonce()}`;
-  await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
-  // 原子「不替换」提交:开头的存在检查只为早拒,运行期间才出现的目标(另一次并发运行)也不能被覆盖
-  // MUTATION-ANCHOR: M-S53B3B-OUT-COMMIT-EXCL(改回 rename -> 后完成的运行静默替换先完成的报告)
-  // 提交与清理分开:清理失败既不盖掉提交的错误,也不把已经发布的报告说成失败(只在输出里如实标出残留)
-  const cleanup = (): Promise<boolean> =>
-    host.fs.unlink(tmp).then(
-      () => true,
-      () => false,
-    );
-  try {
-    await host.fs.link(tmp, a.out);
-  } catch (e) {
-    await cleanup();
-    throw e instanceof FsExistsError ? refuse('eval_out_exists') : e;
-  }
-  const cleaned = await cleanup();
+  const cleaned = await commitReport(host, a.out, report);
   emit({
     report_file: a.out,
     run_id: runId,
