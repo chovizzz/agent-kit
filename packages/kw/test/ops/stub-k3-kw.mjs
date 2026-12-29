@@ -11,10 +11,12 @@ if (mode === 'hang')
     appendFileSync(join(dir, 'k3-events.log'), `term ${run_id}\n`);
     process.exit(1);
   });
+const cred = process.env[credEnv] ?? '';
+const leaked = cred !== '' && argv.some((a) => a.includes(cred));
 // 处理器装好之后才记 start:测试看到它再发信号
 appendFileSync(
   join(dir, 'k3-events.log'),
-  `start ${run_id} cred=${String((process.env[credEnv] ?? '') !== '')} argv0=${argv.slice(0, 2).join('+')}\n`,
+  `start ${run_id} cred=${String(cred !== '')} in_argv=${String(leaked)} argv0=${argv.slice(0, 2).join('+')}\n`,
 );
 if (mode === 'hang') setInterval(() => {}, 1000);
 else {
