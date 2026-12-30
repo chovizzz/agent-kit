@@ -350,7 +350,7 @@ describe('括号配不上时,重接前后两种读法都查', () => {
   // MUTATION-ANCHOR: M-CURN-MISPAIR
   it.each<Block>([
     ['标题', under('Do not (even in tests] continue'), L, '24', NU],
-    ['同句', en(`The ${E}, spares were never (even in tests] mentioned.`), E, '64', NU],
+    ['同句', en(`The ${E}, spares are never (even in tests] mentioned.`), E, '64', NU],
     ['先错配,后面又有配得上的', under('Do not (even] ever (in tests) continue'), L, '24', NU],
     ['内层错配', under('Do not (even [in tests) here] continue'), L, '24', NU],
     ['内层错配,外层配得上', under('Do not (even [in tests} here) continue'), L, '24', NU],
@@ -463,13 +463,13 @@ describe('统领文字里作定语的否定', () => {
     ...['Both remain invalid regardless', 'Invalid regardless', 'All became invalid archives'],
   ])('谓语、来源、范围限定与分不清的,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
   it.each([
-    ['逗号后', `${L},${'+'.repeat(100_000)}备用机房没有跟进。`],
-    ['数之后', `${L},32${'+'.repeat(100_000)}备用机房没有跟进。`],
-    ['「非」后的数带很长的点', `${L},非 32${'.'.repeat(100_000)}x`],
-    ['「not」后的数带很长的点', `${L},not 32${'.'.repeat(100_000)}x`],
+    ['逗号后', `${'+'.repeat(100_000)}备用机房没有跟进。`],
+    ['数之后', `32${'+'.repeat(100_000)}备用机房没有跟进。`],
+    ['「非」后的数带很长的点', `非 32${'.'.repeat(100_000)}x`],
+    ['「not」后的数带很长的点', `not 32${'.'.repeat(100_000)}x`],
   ])('很长的符号串不会拖垮判断:%s', (_n, s) => {
     const t0 = performance.now();
-    guard(zh(s), L, '24');
+    guard(zh(`${L},${s}`), L, '24');
     guard(under(s), L, '24');
     expect(performance.now() - t0).toBeLessThan(2_000);
   });
