@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createAuthenticator } from '../../src/evidence/auth.js';
 import type { BoundEvidence } from '../../src/evidence/bind.js';
 import { issue } from '../../src/evidence/issue.js';
+import { guardStated } from '../../src/evidence/stated.js';
 import type { IssueOutcome } from '../../src/evidence/issue.js';
 import type {
   FieldName,
@@ -257,7 +258,7 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
   }
 
   it('任意位置、任意数量:提升结果只能不变或变成不提升', async () => {
-    const seen = { kept: 0, never: 0, draft: 0, neg: 0, date: 0 };
+    const seen = { kept: 0, never: 0, draft: 0, neg: 0, date: 0, clause: 0 };
     await holds(
       fc.asyncProperty(
         base,
@@ -270,6 +271,12 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
           if (after) expect(before).toBe(true);
           // 草案与存疑日期:加在窗口任何一处都致拒
           if (more.some((i) => i.kind !== 'neg')) expect(after).toBe(false);
+          // 值所在分句(片段间隙 1 到 4)里加否定:必不提升
+          if (more.some((i) => i.kind === 'neg' && i.where === 'own' && i.gap >= 1 && i.gap <= 4)) {
+            // MUTATION-ANCHOR: M-CURN-OWN-CLAUSE
+            expect(after).toBe(false);
+            if (before && more.every((i) => i.kind === 'neg')) seen.clause++;
+          }
           if (before && after) seen.kept++;
           if (!before) seen.never++;
           // 只在单一信号时计数:混着加证明不了每类护栏各自有效
@@ -287,6 +294,109 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
         expect(await promoted(b, [])).toBe(true);
       }),
       { numRuns: 100, seed: 20261231 },
+    );
+  });
+});
+
+describe('PC4 统领文字:加否定效力词必不提升,加说别的事的否定分句不受影响(契约 §28)', () => {
+  const EFFECTS = [
+    ...['不支持', '不可用', '不允许', '不再', '无效', '禁止', '勿用', '未经确认'],
+    ...['unsupported', 'invalid', 'not supported', 'do not use'],
+  ];
+  const NEUTRAL = [',无通配写法', ',没有浮动写法', '(不用类型检查)', ', no wildcards'];
+  const HEADING = ['取值', '一览'];
+  const LEAD = ['组件清单如下', ',均为固定版本', ':'];
+  const place = fc.record({
+    where: fc.constantFrom('heading' as const, 'lead' as const, 'header' as const),
+    gap: fc.nat({ max: 3 }),
+    table: fc.boolean(),
+  });
+  type Place = typeof place extends fc.Arbitrary<infer T> ? T : never;
+  function hitsWith(p: Place, extra: string): string[] {
+    const put = (where: Place['where'], parts: readonly string[], max: number): string =>
+      parts
+        .concat('')
+        .map((x, g) => (p.where === where && Math.min(p.gap, max) === g ? extra : '') + x)
+        .join('');
+    // 说别的事的分句只能接在完整的片段后面,效力词可以在任何间隙
+    const body = p.table
+      ? `| ${put('header', ['组件'], 1)} | 上限 |\n| --- | --- |\n| 检索 | 24 |`
+      : '- 并发上限为 24';
+    const text = `# 检索\n\n甲。\n\n## ${put('heading', HEADING, 2)}\n\n${put('lead', LEAD, 3)}\n\n${body}\n`;
+    const quote = p.table ? '| 检索 | 24 |' : '并发上限为 24';
+    return [...guardStated(boundIn(text, quote, '24'), statedCtx(text)).hits];
+  }
+  const applies = (p: Place): boolean => p.where !== 'header' || p.table;
+  it('效力词:任意位置都拦', async () => {
+    const seen: Record<string, number> = {};
+    await holds(
+      fc.asyncProperty(place.filter(applies), fc.constantFrom(...EFFECTS), async (p, w) => {
+        // MUTATION-ANCHOR: M-CURN-GOVERNING
+        expect(hitsWith(p, ` ${w} `)).toContain('negation_unclear');
+        seen[p.where] = (seen[p.where] ?? 0) + 1;
+        return Promise.resolve();
+      }),
+      { numRuns: 400, seed: 20261232 },
+    );
+    for (const k of ['heading', 'lead', 'header']) expect(seen[k] ?? 0, k).toBeGreaterThan(40);
+  });
+  it('说别的事的否定分句:照常提升', async () => {
+    await holds(
+      fc.asyncProperty(place.filter(applies), fc.constantFrom(...NEUTRAL), async (p, w) => {
+        const gap = { heading: 2, lead: p.gap % 2 === 0 ? 1 : 2, header: 1 }[p.where];
+        expect(hitsWith({ ...p, gap }, w)).toEqual([]);
+        return Promise.resolve();
+      }),
+      { numRuns: 200, seed: 20261233 },
+    );
+  });
+  it('效力词被括注拆开:照样拦', async () => {
+    const SPLIT = [
+      ...[
+        ['不', '支持'],
+        ['无法', '采用'],
+        ['未', '批准'],
+        ['不会', '生效'],
+      ],
+      ...[
+        ['do not', 'use'],
+        ['is not', 'supported'],
+        ['must never', 'be used'],
+      ],
+    ] as Array<[string, string]>;
+    const ASIDE = ['(任何情况)', '（甲(乙)丙）', ' (under any circumstances) ', '(甲)(乙)'];
+    await holds(
+      fc.asyncProperty(
+        place.filter(applies),
+        fc.constantFrom(...SPLIT),
+        fc.constantFrom(...ASIDE),
+        async (p, [a, b], aside) => {
+          // MUTATION-ANCHOR: M-CURN-ASIDE
+          expect(hitsWith(p, ` ${a}${aside}${b} `)).toContain('negation_unclear');
+          return Promise.resolve();
+        },
+      ),
+      { numRuns: 400, seed: 20261234 },
+    );
+  });
+  it('「不…的」接名词:值的统称必拦,别的名词不受影响', async () => {
+    const PRED = ['不合格', '未核实', '不支持', '无效', '未授权'];
+    const OTHER = ['归档文件', '工单', '访客'];
+    const VALUE = ['值', '取值', '参数', '配置', '版本', '选项', '写法', '用法', '做法', '方案'];
+    const at = fc.record({
+      pred: fc.constantFrom(...PRED),
+      noun: fc.constantFrom(...OTHER, ...VALUE),
+      where: fc.constantFrom('heading' as const, 'lead' as const),
+    });
+    await holds(
+      fc.asyncProperty(at, async ({ pred, noun, where }) => {
+        // MUTATION-ANCHOR: M-CURN-VALUE-NOUN
+        const extra = where === 'heading' ? `、${pred}的${noun}` : `,另有${pred}的${noun}`;
+        const hits = hitsWith({ where, gap: 2, table: false }, extra);
+        expect(hits).toEqual(VALUE.includes(noun) ? ['negation_unclear'] : []);
+        return Promise.resolve();
+      }),
+      { numRuns: 400, seed: 20261235 },
     );
   });
 });

@@ -8,6 +8,7 @@ import {
   HEAD_DRAFT,
   HEAD_STALE,
   hitsLexicon,
+  maskCodeNames,
   STALE,
   STALE_WEAK,
 } from './hedge.js';
@@ -177,7 +178,10 @@ export function guardStated(b: BoundEvidence, ctx: StatedContext): StatedGuard {
   const boolean = isBooleanValue(b.value);
   // MUTATION-ANCHOR: M-CUR-DRAFT-WINDOW(只看引文 -> 前一单元、标题、引导段里的草案声明漏掉)
   // MUTATION-ANCHOR: M-CUR-HEAD-DRAFT(不看文件开头 -> `status: proposed` 的文件照常提升)
-  const draft = texts.some((t) => hitsLexicon(t, DRAFT)) || hitsLexicon(w.head, HEAD_DRAFT);
+  // MUTATION-ANCHOR: M-CURN-CODE-MASK(不先遮住代码名 -> 反引号里的 `drafts/*.yaml` 被当成草案声明)
+  const draft =
+    texts.some((t) => hitsLexicon(maskCodeNames(t), DRAFT)) ||
+    hitsLexicon(maskCodeNames(w.head), HEAD_DRAFT);
   const lateClaim = b.effective_date !== undefined && b.effective_date > ctx.snapshot_date;
   const checks: Partial<Record<StatedReject, boolean>> = {
     window: !w.complete || signals.truncated,
