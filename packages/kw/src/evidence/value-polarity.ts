@@ -517,7 +517,7 @@ function governingNegates(text: string): boolean {
       // MUTATION-ANCHOR: M-CURN-GOVERNING(去掉 -> 「勿用的参数」标题、「以下取值禁止采用」下面的值照常提升)
       if (!negatesEffect(t, true)) return false;
       const more = coordinates(cs, i);
-      return more === null || !negatesOtherNoun(t + more);
+      return more === null || !negatesOtherNoun(t, more);
     });
     if (c.ends) turned = false;
     return bad;

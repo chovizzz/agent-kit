@@ -719,11 +719,11 @@ const ATTRIBUTIVE_EN_RE = new RegExp(
   `(?<!(?<![a-z])(?:is|are|was|were|be|been|as|from|by|per|using) (?:(?:the|an?|all|still|also) )*)(?<![a-z0-9])(?:unsupported|invalid|incorrect|wrong|forbidden|prohibited|disallowed|banned|denied|non[- ](?:compliant|conforming|conformant|functional|existent))(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
   'gu',
 );
-/** 统领文字里的否定都只是别的名词的定语:整段没有值的统称,去掉这些定语后也不再有效力否定。 */
-export function negatesOtherNoun(phrase: string): boolean {
+/** 统领文字里的否定都只是别的名词的定语:连同后文 `more` 都没有值的统称,去掉这些定语后也不再有效力否定。 */
+export function negatesOtherNoun(phrase: string, more: string): boolean {
   const t = foldText(phrase);
   // MUTATION-ANCHOR: M-CURN-VALUE-NOUN(去掉 -> 「不支持的版本」「unsupported versions」标题下的值照常提升)
-  if (VALUE_NOUN_RE.test(t)) return false;
+  if (VALUE_NOUN_RE.test(t) || VALUE_NOUN_RE.test(foldText(more))) return false;
   // MUTATION-ANCHOR: M-CURN-ATTRIBUTIVE(不去掉定语 -> 标题「等待中的任务与不合格的归档文件」下面的值被拦)
   const rest = t.replace(ATTRIBUTIVE_ZH_RE, '\u0001').replace(ATTRIBUTIVE_EN_RE, '\u0001');
   return !negatesEffect(rest, true);
