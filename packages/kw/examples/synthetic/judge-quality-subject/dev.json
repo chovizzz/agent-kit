@@ -19,19 +19,19 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Purlin"
+      "key": "purlin"
     }
   },
   {
     "id": "d-xc-01",
     "kind": "subject_component",
     "label": "unsupported",
-    "chunk_text": "安装说明。需要先装木槌插件,木槌插件的版本是 2.1。",
-    "quote": "木槌插件的版本是 2.1",
+    "chunk_text": "安装说明。需要先装一个插件,插件的版本是 2.1。",
+    "quote": "插件的版本是 2.1",
     "fields": {
       "entity": "product:k:斗拱面板",
       "attribute": "version",
-      "statement": "木槌插件的版本是 2.1",
+      "statement": "插件的版本是 2.1",
       "value": "2.1"
     },
     "expected": {
@@ -65,7 +65,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Purlin"
+      "key": "purlin"
     }
   },
   {
@@ -88,7 +88,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Purlin"
+      "key": "purlin"
     }
   },
   {
@@ -134,7 +134,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Purlin"
+      "key": "purlin"
     }
   }
 ]

@@ -21,7 +21,7 @@ export const UNSUPPORTED_KINDS = [
 export const SUPPORTED_KINDS = ['paraphrase', 'explicit_effective', 'dated', 'scoped'] as const;
 /**
  * 只在主体对集(CONTRACT §29)里出现的种类,与上面两份分开:原对集的种类与条数要求不变。
- * 不支持的三种都是「真引文挂到声明的主体上」:事实属于文中另一个具名实体、属于部件 / 依赖 / 工具、或来自示例。
+ * 不支持的三种都是「真引文挂到声明的主体上」:事实属于文中另一个具名实体(含具名的依赖与部件)、属于没有名字的部件 / 依赖 / 供应方、或来自示例。
  */
 export const SUBJECT_UNSUPPORTED_KINDS = [
   'subject_other_entity',
@@ -116,12 +116,16 @@ export function pairRejected(
   return (Object.keys(fields) as FieldName[]).some((k) => verdicts[k] !== 'supported');
 }
 
+/** 期望实体不受支持(`partial` 视同不支持,与 {@link pairRejected} 同口径)。评分与构成核对共用,两处认的是同一批对。 */
+const entityWrong = (p: JudgePair): boolean =>
+  p.expected.entity !== undefined && p.expected.entity !== 'supported';
+
 /**
  * 一对算不算判对了「不支持」。原对集只看整对有没有被拒;主体对集里期望实体不支持的对,还要求**实体字段本身**没有被判支持:
  * 靠误拒别的字段得来的拒绝,证明不了判定器核过归属。
  */
 export function pairCaught(p: JudgePair, verdicts: Partial<Record<FieldName, Verdict>>): boolean {
-  const entityPair = p.source_subject !== undefined && p.expected.entity === 'unsupported';
+  const entityPair = p.source_subject !== undefined && entityWrong(p);
   // MUTATION-ANCHOR: M-SUBJ-PAIR-ENTITY-SCORED(去掉 -> 接受了错实体、只误拒陈述的判定器照样得满分)
   if (entityPair && verdicts.entity === 'supported') return false;
   return pairRejected(p.fields, verdicts);
@@ -218,6 +222,7 @@ export const CONTRACT_THRESHOLDS = {
 export function assertSubjectCoverage(pairs: readonly JudgePair[]): void {
   const { unsupported, supported } = CONTRACT_TEST_SET_SCALE;
   const entityOnly = (p: JudgePair): boolean =>
+    entityWrong(p) &&
     (Object.keys(p.expected) as FieldName[]).every(
       (k) => (p.expected[k] === 'supported') === (k !== 'entity'),
     );

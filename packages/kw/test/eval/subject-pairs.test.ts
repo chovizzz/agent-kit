@@ -85,7 +85,7 @@ describe('主体对集', () => {
       const [type, ...rest] = (p.fields.entity ?? '').split(':');
       return (
         type === p.source_subject?.type &&
-        rest.join(':').replace(/^k:/, '') === p.source_subject?.key.toLowerCase()
+        rest.join(':').replace(/^k:/, '') === p.source_subject?.key
       );
     };
     const wrong = pairs.filter((p) =>
@@ -270,7 +270,12 @@ describe('报告与计划', () => {
     const p = plain.pairs.find((x) => x.expected.entity === 'unsupported') as JudgePair;
     const v = { ...p.expected, entity: 'supported', statement: 'unsupported' } as const;
     expect(pairCaught(p, v)).toBe(true);
-    expect(pairCaught({ ...p, source_subject: { type: 'a', key: 'b' } }, v)).toBe(false);
+    const declared = { ...p, source_subject: { type: 'a', key: 'b' } };
+    expect(pairCaught(declared, v)).toBe(false);
+    // 期望写成 partial 也算实体不受支持
+    expect(pairCaught({ ...declared, expected: { ...p.expected, entity: 'partial' } }, v)).toBe(
+      false,
+    );
   });
   it('见到别的具名实体就拒的判定器 -> 不通过', async () => {
     const { report } = await run({

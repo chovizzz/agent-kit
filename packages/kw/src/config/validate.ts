@@ -269,7 +269,12 @@ function validateSubject(
     return bad(`${path}.key`, 'key_pattern');
   const norm = normalizeKey(name, et.key.normalize);
   if (!isSubjectText(norm, MAX_SUBJECT_KEY_BYTES)) return bad(`${path}.key`, 'bad_text');
-  return { type, key: name };
+  // 抽取时模型照抄的是规范化后的键,它也要过同一条键规则,否则候选在绑定阶段全部被拒
+  if (/^[dr]:/.test(norm)) return bad(`${path}.key`, 'reserved_key_prefix');
+  if (!compileSafeRegex(et.key.pattern, `${path}.type`, 'u').test(norm))
+    return bad(`${path}.key`, 'key_pattern');
+  // MUTATION-ANCHOR: M-SUBJ-KEY-NORMALIZED(存原样 -> 判定器看到的声明与实体键写法不同,只差大小写的另一个实体分不出来)
+  return { type, key: norm };
 }
 
 type RawSource = {

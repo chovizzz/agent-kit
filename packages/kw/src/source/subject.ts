@@ -56,7 +56,7 @@ export function subjectOf(manifest: Manifest, sourceId: string): SourceSubject |
  */
 export function assertSubjectsCurrent(
   manifest: Manifest,
-  cfgSources: ReadonlyArray<{ id: string; subject?: SourceSubject }>,
+  cfgSources: ReadonlyArray<{ id: string; allowed?: boolean; subject?: SourceSubject }>,
 ): void {
   const drift = (): never => {
     throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'subject_drift' });
@@ -67,6 +67,12 @@ export function assertSubjectsCurrent(
     if (!sameSubject(subjectOf(manifest, s.id), c?.subject)) drift();
   }
   // MUTATION-ANCHOR: M-SUBJ-REBUILD-NEW-SOURCE(去掉 -> 新增的带声明来源换掉提示词版本,旧快照的请求却没有声明)
+  // 类别没获准的来源从不封存(配置只标 `allowed: false`),它不在清单里不算改动
   for (const c of cfgSources)
-    if (c.subject !== undefined && !manifest.sources.some((s) => s.id === c.id)) drift();
+    if (
+      c.allowed !== false &&
+      c.subject !== undefined &&
+      !manifest.sources.some((s) => s.id === c.id)
+    )
+      drift();
 }

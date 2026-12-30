@@ -153,10 +153,13 @@ describe('重建时封存的声明必须等于当前配置', () => {
   });
   it('配置里新增的来源带声明而旧快照没有它 -> 拒;新增的来源不带声明则不管', async () => {
     const m = (await worldWith().freeze(1)).manifest;
-    const at = (extra: { id: string; subject?: SourceSubject }) =>
+    const at = (extra: { id: string; allowed?: boolean; subject?: SourceSubject }) =>
       codeOf((async () => assertSubjectsCurrent(m, [{ id: 's0' }, { id: 's1' }, extra]))());
     expect(await at({ id: 'new', subject: CRANE })).toEqual(DRIFT);
+    expect(await at({ id: 'new', allowed: true, subject: CRANE })).toEqual(DRIFT);
     expect((await at({ id: 'new' })).code).toBe('NO_ERROR');
+    // 类别没获准的来源本来就不封存:配置没变也不在清单里
+    expect((await at({ id: 'new', allowed: false, subject: CRANE })).code).toBe('NO_ERROR');
   });
   it('配置里已没有这个来源:封存有声明则拒,没有则不管', async () => {
     expect(await check(CRANE, undefined, 'gone')).toEqual(DRIFT);

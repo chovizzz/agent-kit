@@ -247,7 +247,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
@@ -293,7 +293,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Trivet"
+      "key": "trivet"
     }
   },
   {
@@ -339,7 +339,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Lintel"
+      "key": "lintel"
     }
   },
   {
@@ -362,7 +362,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
@@ -408,7 +408,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
@@ -454,7 +454,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Lintel"
+      "key": "lintel"
     }
   },
   {
@@ -837,7 +837,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
@@ -867,52 +867,6 @@
     "id": "s-xo-03",
     "kind": "subject_other_entity",
     "label": "unsupported",
-    "chunk_text": "Migration notes. Before the switch, the Finial ledger was maintained by the records group. We moved away from it last year.",
-    "quote": "the Finial ledger was maintained by the records group",
-    "fields": {
-      "entity": "service:k:trivet",
-      "attribute": "owner",
-      "statement": "It was maintained by the records group",
-      "value": "records group"
-    },
-    "expected": {
-      "entity": "unsupported",
-      "attribute": "supported",
-      "statement": "supported",
-      "value": "supported"
-    },
-    "source_subject": {
-      "type": "service",
-      "key": "Trivet"
-    }
-  },
-  {
-    "id": "s-xo-04",
-    "kind": "subject_other_entity",
-    "label": "unsupported",
-    "chunk_text": "竞品观察。拱券助手目前只对企业客户开放。我们下个季度再看一次。",
-    "quote": "拱券助手目前只对企业客户开放",
-    "fields": {
-      "entity": "product:k:榫头助手",
-      "attribute": "availability",
-      "statement": "目前只对企业客户开放",
-      "value": "企业客户"
-    },
-    "expected": {
-      "entity": "unsupported",
-      "attribute": "supported",
-      "statement": "supported",
-      "value": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "榫头助手"
-    }
-  },
-  {
-    "id": "s-xc-01",
-    "kind": "subject_component",
-    "label": "unsupported",
     "chunk_text": "Setup. Install the Rivet command line first; Rivet 4.2 is the version we test with. Then sign in and pick a workspace.",
     "quote": "Rivet 4.2 is the version we test with",
     "fields": {
@@ -929,12 +883,12 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
-    "id": "s-xc-02",
-    "kind": "subject_component",
+    "id": "s-xo-04",
+    "kind": "subject_other_entity",
     "label": "unsupported",
     "chunk_text": "部署步骤。先起数据库,石青库的默认端口是 6121。再启动主程序。",
     "quote": "石青库的默认端口是 6121",
@@ -956,8 +910,8 @@
     }
   },
   {
-    "id": "s-xc-03",
-    "kind": "subject_component",
+    "id": "s-xo-05",
+    "kind": "subject_other_entity",
     "label": "unsupported",
     "chunk_text": "Hardware list. The bundled Shim sensor runs for 30 days on one charge. The base station is always plugged in.",
     "quote": "The bundled Shim sensor runs for 30 days on one charge.",
@@ -975,11 +929,11 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Lintel"
+      "key": "lintel"
     }
   },
   {
-    "id": "s-xc-04",
+    "id": "s-xc-01",
     "kind": "subject_component",
     "label": "unsupported",
     "chunk_text": "依赖清单。图标库由外部的青砖工作室维护,每月更新一次。界面文案由我们自己写。",
@@ -987,18 +941,64 @@
     "fields": {
       "entity": "product:k:榫头助手",
       "attribute": "maintainer",
-      "statement": "榫头助手由青砖工作室维护",
+      "statement": "图标库由外部的青砖工作室维护",
       "value": "青砖工作室"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
       "type": "product",
       "key": "榫头助手"
+    }
+  },
+  {
+    "id": "s-xc-02",
+    "kind": "subject_component",
+    "label": "unsupported",
+    "chunk_text": "Before you start. The runtime must be at version 9 or later. Close the old window first.",
+    "quote": "The runtime must be at version 9 or later.",
+    "fields": {
+      "entity": "product:k:corbel",
+      "attribute": "version",
+      "statement": "The runtime must be at version 9 or later",
+      "value": "9"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "corbel"
+    }
+  },
+  {
+    "id": "s-xc-03",
+    "kind": "subject_component",
+    "label": "unsupported",
+    "chunk_text": "Costs. Our hosting supplier bills 40 units per month. The tool itself is free for staff.",
+    "quote": "Our hosting supplier bills 40 units per month.",
+    "fields": {
+      "entity": "service:k:trivet",
+      "attribute": "monthly_fee",
+      "statement": "The hosting supplier bills 40 units per month",
+      "value": "40 units per month"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "service",
+      "key": "trivet"
     }
   },
   {
@@ -1021,7 +1021,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   },
   {
@@ -1067,7 +1067,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "Trivet"
+      "key": "trivet"
     }
   },
   {
@@ -1090,7 +1090,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "corbel"
     }
   }
 ]

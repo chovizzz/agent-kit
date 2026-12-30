@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildPlanFromEstimate } from '../../src/cli/real-estimate.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
+import { planDigest } from '../../src/realcorpus/run-plan.js';
 import type { FactRecord } from '../../src/render/types.js';
 import { BASE_YAML, cfgEnv, patch } from '../helpers/cfg-env.js';
 import { cliEnv, CONFIG, FIXTURE_ROOT } from '../helpers/cli-env.js';
@@ -31,7 +32,7 @@ async function fresh(subject?: string): Promise<CliEnv> {
     });
     j.responses.unshift(
       respond(
-        'file: docs/unnamed.md\nformat: markdown\nsource_subject: {"key":"Paper Crane","type":"task"}\n---\n',
+        'file: docs/unnamed.md\nformat: markdown\nsource_subject: {"key":"paper crane","type":"task"}\n---\n',
         [
           {
             quote: QUOTE,
@@ -144,12 +145,13 @@ describe('运行计划', () => {
       EST,
     );
   };
-  it('声明主体后两个提示词版本与两份模板摘要都换;旧计划的额度不能沿用', async () => {
+  it('声明主体后两个提示词版本、两份模板摘要与计划摘要都换(确认按计划摘要核,旧确认对不上)', async () => {
     const off = await planOf(BASE_YAML);
     const on = await planOf(patch(FORMAT, FORMAT + line('Paper Crane')));
     expect(off.prompt_versions).toEqual({ extract: 'kw-extract-3', verify: 'kw verify v1' });
     expect(on.prompt_versions).toEqual({ extract: 'kw-extract-4', verify: 'kw verify v2' });
     expect(on.templates_sha256.extract).not.toBe(off.templates_sha256.extract);
     expect(on.templates_sha256.verify).not.toBe(off.templates_sha256.verify);
+    expect(planDigest(on)).not.toBe(planDigest(off));
   });
 });
