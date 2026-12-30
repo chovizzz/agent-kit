@@ -30,10 +30,11 @@ export function createChunker(deps: {
 }): Chunker {
   return {
     async *chunk(snap: SealedSnapshot): AsyncGenerator<Chunk | FileRejection> {
-      const onDisk = await verifySnapshot(snap.dir, deps.fs);
-      const m = snap.manifest;
+      // 文件归属、解析参数与主体声明都取刚从磁盘核对过的这份,不取句柄:句柄只比了摘要字段
+      const m = await verifySnapshot(snap.dir, deps.fs);
+      const handle = snap.manifest;
       // 传入的快照对象必须就是磁盘上通过核对的那一份(清单摘要一致),否则 fail closed
-      if (onDisk.manifest_sha256 !== m.manifest_sha256 || onDisk.snapshot_id !== m.snapshot_id) {
+      if (m.manifest_sha256 !== handle.manifest_sha256 || m.snapshot_id !== handle.snapshot_id) {
         throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'handle_manifest' });
       }
       for (const f of m.files) {
@@ -47,9 +48,8 @@ export function createChunker(deps: {
             f.format,
             bytes,
             src,
-            // 声明会进模型请求:取刚从磁盘核对过的清单,不取句柄(上面只比了摘要字段)
             // MUTATION-ANCHOR: M-SUBJ-CHUNK(不带 -> 抽取请求里没有声明)
-            subjectOf(onDisk, f.source_id),
+            subjectOf(m, f.source_id),
           ))
             yield c;
         } catch (e) {

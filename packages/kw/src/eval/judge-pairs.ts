@@ -227,9 +227,9 @@ export function assertSubjectCoverage(pairs: readonly JudgePair[]): void {
     (Object.keys(p.expected) as FieldName[]).every(
       (k) => (p.expected[k] === 'supported') === (k !== 'entity'),
     );
-  // 绑定给键加一层 `k:`;大小写照原样比
+  // 候选的实体总是绑定过的写法(键前加一层 `k:`),与判定提示词的比较口径相同;大小写照原样比
   const isDeclared = ({ fields, source_subject: s }: JudgePair): boolean =>
-    s !== undefined && [`${s.type}:k:${s.key}`, `${s.type}:${s.key}`].includes(fields.entity ?? '');
+    s !== undefined && fields.entity === `${s.type}:k:${s.key}`;
   const bare = (label: PairLabel) => (p: JudgePair) =>
     p.source_subject === undefined && p.label === label;
   const needU = (name: string, f: (p: JudgePair) => boolean): void => {

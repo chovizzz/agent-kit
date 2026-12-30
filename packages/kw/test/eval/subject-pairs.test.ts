@@ -188,6 +188,15 @@ describe('加载核对', () => {
       expect(await reasonOf(load(rewritten(off)))).toBe(`subject_coverage:${kind}`);
     }
   });
+  it('实体没有绑定那层 `k:`:与判定提示词的比较口径不同,不计入覆盖', async () => {
+    const raw = JSON.parse(text('pairs.json')) as JudgePair[];
+    const off = raw.map((p) => {
+      if (p.kind !== 'subject_component' || p.source_subject === undefined) return p;
+      const { type, key } = p.source_subject;
+      return { ...p, source_subject: { type, key: `k:${key}` } };
+    });
+    expect(await reasonOf(load(rewritten(off)))).toBe('subject_coverage:subject_component');
+  });
   it('支持的专项对不问实体:不计入覆盖', async () => {
     const raw = JSON.parse(text('pairs.json')) as JudgePair[];
     for (const kind of SUBJECT_SUPPORTED_KINDS) {

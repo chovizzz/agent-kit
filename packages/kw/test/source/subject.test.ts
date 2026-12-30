@@ -122,7 +122,8 @@ describe('读回核对(摘要自洽,只有形状或版本不对)', () => {
       assertManifestSubjects({ kw_contract: 5, sources: m.sources, files });
     expect(check(m.files)).not.toThrow();
     const swapped = m.files.map((f) => ({ ...f, source_id: f.source_id === 's0' ? 's1' : 's0' }));
-    for (const files of [swapped, [swapped[0], ...m.files.slice(1)], [null], undefined])
+    const bare = m.files.map((f) => ({ ...f, path: f.source_id }));
+    for (const files of [swapped, [swapped[0], ...m.files.slice(1)], bare, [null], undefined])
       expect(check(files)).toThrow(/E_SNAPSHOT_MISMATCH/);
   });
   it('版本 5 同样执行现行口径的加核:非法取值、文件挂到不存在的来源 -> currency_shape', async () => {
@@ -154,6 +155,19 @@ describe('切块', () => {
     const strip = ({ source_subject: _s, chunk_id: _c, ...rest }: Chunk) => (void [_s, _c], rest);
     expect(on.map(strip)).toEqual(off.map(strip));
     expect(off.every((c) => !Object.hasOwn(c, 'source_subject'))).toBe(true);
+  });
+  it('句柄里的文件归属被换掉而摘要字段没变:块仍按封存的归属带声明', async () => {
+    const w = worldWith(CRANE);
+    const snap = await w.freeze(1);
+    const manifest = structuredClone(snap.manifest);
+    for (const f of manifest.files) f.source_id = f.source_id === 's0' ? 's1' : 's0';
+    const got: Array<[string, SourceSubject | undefined]> = [];
+    for await (const c of createChunker({ fs: w.rec }).chunk({ ...snap, manifest }))
+      if (!('kind' in c)) got.push([c.file, c.source_subject]);
+    expect(got).toEqual([
+      ['s0/a.md', CRANE],
+      ['s1/b.md', undefined],
+    ]);
   });
   it('句柄里的声明被换掉而摘要字段没变:块里仍是封存的那份', async () => {
     const w = worldWith(CRANE);

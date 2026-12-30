@@ -49,7 +49,9 @@ export function assertManifestSubjects(m: {
   // MUTATION-ANCHOR: M-SUBJ-FILE-OWNER(去掉 -> 文件改挂到另一个同格式来源,正文带上别人的主体声明)
   const owned = (f: unknown): boolean => {
     const o = (f ?? {}) as { path?: unknown; source_id?: unknown };
-    return typeof o.path === 'string' && o.path.split('/')[0] === o.source_id;
+    if (typeof o.path !== 'string') return false;
+    const [id, ...rel] = o.path.split('/');
+    return id === o.source_id && rel.join('/') !== '';
   };
   if (!Array.isArray(m.files) || !m.files.every(owned)) fail('subject_shape');
 }
