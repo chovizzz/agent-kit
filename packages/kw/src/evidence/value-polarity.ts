@@ -346,14 +346,14 @@ function clausesOf(
 
 /** 值后面至多还有一个短词:量词、单位列不全,按长度认(「24 批(」「24 requests (」)。 */
 const isUnitOnly = (t: string): boolean =>
-  /^[^\p{L}\p{N}]*(?:\p{Script=Han}{1,4}|[a-z]{1,16})?[^\p{L}\p{N}]*$/u.test(foldText(t));
+  /^[^\p{L}\p{N}]*(?:(?:\p{Script=Han}{1,4}|[a-z]+)[^\p{L}\p{N}]*)?$/u.test(foldText(t));
 
 const NUMBER_HEAD = /^(?:\p{Nd}[\p{Nd}.,:]*|[〇零一二两三四五六七八九十百千万亿半]+)/u;
 /** 值是一个数,可带单位。 */
 const isNumeric = (value: string): boolean =>
   NUMBER_HEAD.test(value) && isUnitOnly(value.replace(NUMBER_HEAD, ''));
 
-const SHORT_UNIT = /^(?:\p{Script=Han}{1,2}|[a-z]{1,16})$/u;
+const SHORT_UNIT = /^(?:\p{Script=Han}{1,2}|[a-z]+)$/u;
 /** 只是枚举里的一项(「6」「6 批」「or 6」):自己没有谓语,要连着前后的分句看。数与紧跟着的单位不计,其余(含值)至多一个词。 */
 function isListItem({ text, numeric }: Clause): boolean {
   return foldText(text)
@@ -372,7 +372,7 @@ function isListItem({ text, numeric }: Clause): boolean {
       return words.length <= 1;
     });
 }
-const LEADING_NUMBER = /^[^\p{L}\p{N}\0]*第?[^\p{L}\p{N}\0]*(?:\0|\p{Nd}[\p{Nd}.]*)/u;
+const LEADING_NUMBER = /^[^\p{L}\p{N}\0]*(?:第[^\p{L}\p{N}\0]*)?(?:\0|\p{Nd}[\p{Nd}.]*)/u;
 /** 逗号两边是并列的数:后一个只是「数 + 单位」,或两个数后面跟着同样的词(「16 批, 24 批都没有」)。 */
 function sameSeries(a: Clause, b: Clause): boolean {
   if (!a.numeric || !/[,;\uff0c\uff1b]/u.test(a.cut)) return false;
@@ -438,9 +438,14 @@ function closeOf(cs: readonly Clause[], from: number): number {
   }
   return i;
 }
-/** 括注不切断它前后的文字:去掉成对括注后重新接上的整段,按起头分句的下标存。 */
-function rejoined(cs: readonly Clause[]): Map<number, string> {
-  const out = new Map<number, string>();
+/** 左右括号是不是同一类;全角半角混用算同类。 */
+const isPair = (open: string, close: string): boolean =>
+  ['()', '[]', '{}', '\u3010\u3011'].includes((open + close).normalize('NFKC'));
+/** `sure`:括号都配得上。配不上时说不清哪段是括注,重接前后两种读法都要查。 */
+type Rejoined = { text: string; sure: boolean };
+/** 括注不切断它前后的文字:去掉括注后重新接上的整段,按起头分句的下标存。 */
+function rejoined(cs: readonly Clause[]): Map<number, Rejoined> {
+  const out = new Map<number, Rejoined>();
   const headOf = new Map<number, number>();
   let opens: number[] = [];
   cs.forEach(({ cut, ends }, i) => {
@@ -452,7 +457,10 @@ function rejoined(cs: readonly Clause[]): Map<number, string> {
       if (open === undefined || next === undefined) return;
       const head = headOf.get(open) ?? open;
       headOf.set(i + 1, head);
-      out.set(head, `${out.get(head) ?? (cs[head] as Clause).text} ${next.text}`);
+      const before = out.get(head) ?? { text: (cs[head] as Clause).text, sure: true };
+      // MUTATION-ANCHOR: M-CURN-MISPAIR(一律当作配得上 -> 标题「Do not (even in tests] continue」不拦)
+      const sure = before.sure && isPair((cs[open] as Clause).cut, cut);
+      out.set(head, { text: `${before.text} ${next.text}`, sure });
     }
   });
   return out;
@@ -473,7 +481,8 @@ function sentenceNegates(cs: readonly Clause[]): boolean {
   return cs.some((c, i) => {
     // MUTATION-ANCHOR: M-CURN-ASIDE(去掉 -> 「24 个(按请求统计)并没有保留」「不(再)支持」照常提升)
     const whole = joined.get(i);
-    const texts = whole === undefined ? [c.text] : [c.text, whole];
+    const texts = whole === undefined ? [c.text] : [c.text, whole.text];
+    const last = (t: string): boolean => t === texts.at(-1) || whole?.sure === false;
     // MUTATION-ANCHOR: M-CURN-OWN-CLAUSE(去掉 -> 值所在分句里对象不明的否定被放过)
     if (texts.some((t) => (own.has(i) || t.includes('\u0000')) && hasNegation(t))) return true;
     // 从第一处值往后看:引文多带一处同样的值,不能让它前面的「但」不算
@@ -484,7 +493,7 @@ function sentenceNegates(cs: readonly Clause[]): boolean {
     const bad =
       !own.has(i) &&
       // MUTATION-ANCHOR: M-CURN-REST-EFFECT(去掉 -> 「为 5,但不要使用」「为 5,尚无人确认」照常提升)
-      (texts.some((t) => negatesEffect(t, open && t === texts.at(-1)) || negatesBackward(t)) ||
+      (texts.some((t) => negatesEffect(t, open && last(t)) || negatesBackward(t)) ||
         // MUTATION-ANCHOR: M-CURN-LIMITED(去掉 -> 「为 5,但重启后没有保留」照常提升)
         (limited && hasNegation(c.text)));
     if (c.ends || c.cut === '|') after = limited = false;
@@ -510,10 +519,10 @@ function governingNegates(text: string): boolean {
   return cs.some((c, i) => {
     turned ||= turnsBack(c.text);
     const whole = joined.get(i);
-    const bad = (whole === undefined ? [c.text] : [c.text, whole]).some((t) => {
+    const bad = (whole === undefined ? [c.text] : [c.text, whole.text]).some((t) => {
       if (negatesForward(t) || (turned && hasNegation(t))) return true;
       // MUTATION-ANCHOR: M-CURN-GOVERNING(去掉 -> 「勿用的参数」标题、「以下取值禁止采用」下面的值照常提升)
-      if (!negatesEffect(t, t === (whole ?? c.text))) return false;
+      if (!negatesEffect(t, t === (whole?.text ?? c.text) || whole?.sure === false)) return false;
       const more = restOf(cs, i);
       return more === null || !negatesOtherNoun(t, more);
     });

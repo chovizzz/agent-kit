@@ -150,6 +150,7 @@ describe('对抗样例:一律不提升', () => {
     ['括注前的量词不在表里', zh('最大批量为 24 批(不含备用)。'), '24 批', '24', NU],
     ['英文括注', en('The rate is 64 requests (retries do not count).'), '64 requests', '64', NU],
     ['括注里隔着逗号', zh(`${L}(按请求统计,不含备用节点)。`), L, '24', NU],
+    ['括注第一段不止一个词', zh(`${L}(按 API 请求统计,不含备用节点)。`), L, '24', NU],
     ['值所在分句', zh(`${L}且没有备用。`), L, '24', NU],
     ['被直接否定', zh('并发上限不是 24 个。'), '并发上限不是 24 个', '24', ['negated', ...NU]],
   ])('限定后否定:%s', (_n, text, quote, value, hits) =>
@@ -251,6 +252,20 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
     ['值与单位自成一段', zh('没有写进配置,24 批。'), '24 批', '24', NU],
     ['带「第」', zh('文档里没有第 16 批, 第 24 批。'), '第 24 批', '24', NU],
     ['英文', en('There are no 16 shards, 64 shards or 128 shards.'), '64 shards', '64', NU],
+    [
+      '英文单位很长',
+      en('There are no 16 shards, 24 microtransactions.'),
+      '24 microtransactions',
+      '24',
+      NU,
+    ],
+    [
+      '英文单位很长,值是第一项',
+      en('Neither 16 microtransactions, 24 shards exist.'),
+      '16 microtransactions',
+      '16',
+      NU,
+    ],
   ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
   it.each<Pass>([
     ['值前面有自己的主语', zh('没有重试机制,批量上限为 24 批。'), '批量上限为 24 批', '24'],
@@ -300,6 +315,19 @@ describe('括注不切断它前后的文字', () => {
     ['括注后接的不是效力', under('The service has never (even in tests) failed'), L, '24'],
     ['标题里的括注说别的事', under('取值(不用类型检查)一览'), L, '24'],
   ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
+});
+
+describe('括号配不上时,重接前后两种读法都查', () => {
+  // MUTATION-ANCHOR: M-CURN-MISPAIR
+  it.each<Block>([
+    ['标题', under('Do not (even in tests] continue'), L, '24', NU],
+    ['同句', en(`The ${E}, never (even in tests] mind.`), E, '64', NU],
+    ['先错配,后面又有配得上的', under('Do not (even] ever (in tests) continue'), L, '24', NU],
+    ['内层错配', under('Do not (even [in tests) here] continue'), L, '24', NU],
+    ['重接后才有值和否定', zh(`${L}(按请求统计]并没有保留。`), L, '24', NU],
+  ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+  it('全角半角混用算配得上', () =>
+    expect(hitsOf(under('Do not \uff08even in tests) continue'), L, '24')).toEqual([]));
 });
 
 describe('只有真正的行内代码才豁免草案词', () => {
@@ -398,9 +426,23 @@ describe('统领文字里作定语的否定', () => {
     ...['均为未核实的归档文件', '摘自未核实的会议纪要', '不合格的', '都成了未核实的归档文件'],
     ...['请勿使用未核实的归档文件', '以下未核实的归档文件', '非华东的机房'],
     ...['Archives are non-compliant', 'Unsupported in all regions', 'Do not use invalid archives'],
-    ...['Taken from invalid archives', 'Non-production clusters'],
+    ...['Taken from invalid archives', 'Extracted out of invalid archives'],
+    ...['List of invalid archives', 'Non-production clusters'],
     ...['Both remain invalid regardless', 'Invalid regardless', 'All became invalid archives'],
   ])('谓语、来源、范围限定与分不清的,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
+  it.each([
+    ['逗号后', `${L},${'+'.repeat(100_000)}备用机房没有跟进。`],
+    ['数之后', `${L},32${'+'.repeat(100_000)}备用机房没有跟进。`],
+  ])('很长的符号串不会拖垮判断:%s', (_n, s) => {
+    const t0 = performance.now();
+    guard(zh(s), L, '24');
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+  it('同一句里后面的话太长,看不全有没有统称:拦', () => {
+    const tail = (n: number): string => ',甲'.repeat(n);
+    expect(hitsOf(under(`不合格的归档文件${tail(8)}`), L, '24')).toEqual([]);
+    expect(hitsOf(under(`不合格的归档文件${tail(9)}`), L, '24')).toEqual(NU);
+  });
   it('很长的标题不会拖垮判断', () => {
     const t0 = performance.now();
     expect(hitsOf(under(`${'尚'.repeat(60_000)}不合格的归档文件`), L, '24')).toEqual(NU);

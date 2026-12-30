@@ -721,7 +721,7 @@ const ADJECTIVE_EN =
   '(?:unsupported|invalid|incorrect|wrong|forbidden|prohibited|disallowed|banned|denied|non[- ](?:compliant|conforming|conformant|functional|existent))';
 /** 「invalid archives」:段首或并列词之后的形容词,后面至多隔两个词就是复数名词。 */
 const ATTRIBUTIVE_EN_RE = new RegExp(
-  `(?=${ADJECTIVE_EN})(?<=(?:^[^\\p{L}\\p{N}]{0,8}|(?<![a-z])(?:and|or|with|of|for|about|handling|removing|finding|skipping) )(?:(?:the|all|any|some) )?)${ADJECTIVE_EN}(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
+  `(?=${ADJECTIVE_EN})(?<=(?:^[^\\p{L}\\p{N}]{0,8}|(?<![a-z])(?:and|or|with|for|about|handling|removing|finding|skipping) )(?:(?:the|all|any|some) )?)${ADJECTIVE_EN}(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
   'gu',
 );
 /** 统领文字里的否定都只是别的名词的定语:连同后文 `more` 都没有值的统称,去掉这些定语后也不再有效力否定。 */

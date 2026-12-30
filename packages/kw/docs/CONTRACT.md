@@ -3625,7 +3625,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    窗口里的驳斥语仍然一律拦。引文里没有逐字出现的值没有所在分句，句内任何否定都算。
 2. **值所在分句**：以句读、冒号、括号、破折号、竖线与句末为界；值本身不参与查词。下列情形并入同一分句，竖线与句末不越过：
    - 前面的切点是冒号、开括号、破折号或顿号：话没说完，前一分句统领后面（「没有写进配置的值：24」）；后面的切点是顿号时同样并入。
-   - 分句只是枚举里的一项（数字、单个名称，可带单位与连词）：连同相邻分句（「没有 16, 24, 32」里的 24）。向后不越过冒号。单位不列表，紧跟在数后面、至多两个汉字或一个英文词的都算（「16 批, 24 批」）；值是数时，值后面的单位同样算。
+   - 分句只是枚举里的一项（数字、单个名称，可带单位与连词）：连同相邻分句（「没有 16, 24, 32」里的 24）。向后不越过冒号。单位不列表，紧跟在数后面、至多两个汉字或一个英文词的都算，英文词不限长度（「16 批, 24 批」）；值是数时，值后面的单位同样算。
    - 值是数，且逗号两边是并列的数：后一个只是「数 + 单位」，或两个数后面跟着同样的词（「16 批, 24 批都没有写进配置」）。
    - 括注不切断它前后的文字：去掉成对括注后重新接上的整段里有值又有否定（「24 个（按请求统计）并没有保留」）。竖线与句末不越过。
    - 紧贴着值（中间至多一个短词，如单位、量词）的整个括注，或破折号后的一个分句（「24 个（按请求统计，不含备用）」）；值在括号里时，括号前的那个分句。
@@ -3634,7 +3634,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    - 整个分句只有否定词（「否」「无」「none」），或以「非」「not」「non-」开头且后面不只是另一个数；
    - 「另一个数」指直到分句结尾只有数与单位，三种写法同一口径，阿拉伯数字与两位以上的汉字数字都算（「非三十二个」「non-32」）。「非一线」「非三方」「非 32 位系统」「non-32-bit」是限定范围，仍拦；英文数词不识别，仍拦；
    - 分句停在否定词上、话还没说完（「Do not, under any circumstances, use」）；停在成对括注前的，看接上之后的整段；
-   - 以上各项对去掉括注后接上的整段再查一次（「不（再）支持」「Do not (ever) use」），只会多拦；
+   - 以上各项对去掉括注后接上的整段再查一次（「不（再）支持」「Do not (ever) use」），只会多拦；左右括号不同类时说不清哪段是括注，接上之前与之后都按「话没说完」查；
    - 笼统的禁止语气（「不得」「不要」「must not」），或以代词开头（「这」「该」「which」「it」）；
    - 值之后出现过转折或限定词（「但」「不过」「仅」「but」「only」），该分句及其后同句内的任何否定（不细分先后）。遇竖线重新计。
 4. **统领文字**拦下的写法：上一条里除禁止语气、代词与转折三种以外的各项；分句提到后文（「以下」「下列」「这些」「following」）且有否定；出现过转折词的分句及其后的任何否定。
@@ -3642,7 +3642,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    例外，否定只作别的名词的定语时不拦（「等待中的任务与不合格的归档文件」「non-compliant archives」）。要同时满足：
    - 写法是「不 / 未 / 没 / 无 / 禁止 … 的 + 名词」，或 `unsupported`、`invalid`、`non-compliant` 一类形容词加复数名词；去掉这些定语后不再有效力否定；
    - 这段话连同同一句里后面的话，没有值的统称：值、数、量、限、额、式、法、版、型、率、键各字，参数、配置、选项、方案、规则、组件、平台、环境等词，英文 value、parameter、version、option、method、platform 等。词表以 `evidence/hedge.ts` 的 `VALUE_NOUN_*` 为准，宁可多收；
-   - 前面是段首、并列词，或「关于」「另有」「处理」「and」「with」一类确认得了的词；「均为未核实的归档文件」「摘自未核实的纪要」「remain invalid」一律不算定语。没有回指后文的词，也没有转折。
+   - 前面是段首、并列词，或「关于」「另有」「处理」「and」「with」一类确认得了的词；「均为未核实的归档文件」「摘自未核实的纪要」「remain invalid」一律不算定语；`of` 不认，它可能说的是来源（「extracted out of invalid archives」）。没有回指后文的词，也没有转折。
 
    没写「的」、「非…的」、`non-production` 一类限定范围的，以及分不清的，照旧拦。命中驳斥语的（「不可用的…」「不适用的…」）按驳斥语拦，不看是不是定语。
 5. **词表**以 `evidence/hedge.ts` 为准。带宾语的动词（「不使用通配写法」「不用类型检查」）否定的是宾语，后面没有宾语或只是指代时才算效力否定；英文的「do not use」不看宾语，一律算。只含符号的行内代码（`` `* +` ``、`` `[]` ``）算宾语，里面的符号不当切点；「无」「不用」「`无`」单独成句仍算只有否定词。`deprecated`、「废弃」等不含否定词，归旧值规则（`stale_context`），同样不提升。
@@ -3650,4 +3650,4 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 7. **草案词**：行内代码（同一行内成对、没有转义的反引号）里像路径或标识符的片段不参与草案词匹配，窗口与文件开头都适用，其余词表照旧看得见它。路径须有证据：已知扩展名、协议、开头的 `/` `./` `~/`、结尾斜线、至少两级，或斜线与通配符并存。多词标识符要首尾有 `max`、`dir`、`jobs` 一类名字词。单个普通词（`草案`、`draft`）、`pending_review`、`is_draft`、`status:draft`、`draft/final` 仍算草案词；没写反引号的路径不豁免。转义的反引号是普通文字。一段文字里只要还有配不成对的反引号（代码块的围栏行除外），就说不清哪些字在代码里，整段不豁免。
 8. **只放宽**：否定一项新命中的，旧规则都会命中。反过来，在值所在分句插入否定词，或在统领文字里插入谓语位置、单独成句、或修饰值的统称的效力词，中间夹不夹括注，结果都只能是不提升（PC4）；修饰别的名词的定语是第 4 条的例外。
 9. **版本与影响**：`STATED_LEXICON_VERSION` 升为 3；`CONTRACT_VERSION`、`TOOL_VERSION`、`MERGER_RULES_VERSION` 不变。词表版本不写进任何产物，不进抽取缓存键、计划摘要与额度身份，所以缓存与已签确认不失效。已发布版本不变；要按新规则判断须重新构建或重建，同一快照在新旧工具下的 `current_stated` 行可能不同，单看产物分不出用的是哪一版词表。
-10. **锚点**：M-CURN-OWN-CLAUSE、M-CURN-LEAD-ON、M-CURN-LIST-ITEM、M-CURN-SERIES、M-CURN-ATTACHED、M-CURN-ASIDE、M-CURN-REST-EFFECT、M-CURN-LIMITED、M-CURN-EFFECT、M-CURN-BARE-NEG、M-CURN-CUT-SHORT、M-CURN-OTHER-NUMBER、M-CURN-SYMBOL-CODE、M-CURN-PROHIBIT、M-CURN-PRONOUN、M-CURN-FORWARD、M-CURN-GOVERNING、M-CURN-ATTRIBUTIVE、M-CURN-VALUE-NOUN、M-CURN-CODE-MASK、M-CURN-CODE-NAME、M-CURN-INLINE-CODE。见证：`test/evidence/stated-negation.test.ts`、`test/evidence/stated-props.test.ts`。
+10. **锚点**：M-CURN-OWN-CLAUSE、M-CURN-LEAD-ON、M-CURN-LIST-ITEM、M-CURN-SERIES、M-CURN-ATTACHED、M-CURN-ASIDE、M-CURN-MISPAIR、M-CURN-REST-EFFECT、M-CURN-LIMITED、M-CURN-EFFECT、M-CURN-BARE-NEG、M-CURN-CUT-SHORT、M-CURN-OTHER-NUMBER、M-CURN-SYMBOL-CODE、M-CURN-PROHIBIT、M-CURN-PRONOUN、M-CURN-FORWARD、M-CURN-GOVERNING、M-CURN-ATTRIBUTIVE、M-CURN-VALUE-NOUN、M-CURN-CODE-MASK、M-CURN-CODE-NAME、M-CURN-INLINE-CODE。见证：`test/evidence/stated-negation.test.ts`、`test/evidence/stated-props.test.ts`。
