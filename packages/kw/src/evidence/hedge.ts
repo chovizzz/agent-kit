@@ -654,7 +654,7 @@ const EFFECT_EN_RE = new RegExp(
 
 /** 整个分句只有否定词:「无」「不用」「否」「no」「none」。 */
 const BARE_NEG_RE =
-  /^[^\p{L}\p{N}]*(?:(?:不用|不要|不行|不对|不|未|没有|没|无|否|非|勿|not|no|none|never|false|了)[^\p{L}\p{N}]*)+$/u;
+  /^[^\p{L}\p{N}]*(?:(?:不用|不要|不行|不对|不|未|没有|没|无|否|非|勿|not|no|none|neither|nor|never|cannot|without|false|[a-z]{1,8}n't|了)[^\p{L}\p{N}]*)+$/u;
 /** 分句以「非」「not」「non-」开头,后面不是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
 const HEAD_NEG_RE =
   /^[^\p{L}\p{N}\0]*非(?! ?(?:[常空零\d]|功能))|^[^a-z0-9\0]*(?:(?:no|not|never|none) )*(?:not (?!["'$]?\d)|non (?!functional|empty|zero))/u;
@@ -713,9 +713,9 @@ const PATH_FILE = new RegExp(`^[\\p{L}\\p{N}._/\\\\*?~@{}$%#+-]+\\.(?:${FILE_EXT
 /** 有路径证据:带协议、以 `/ ./ ../ ~/` 开头、以斜线结尾、至少两级,或斜线与通配符并存。 */
 const PATH_SLASH =
   /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{0,2}\/|~\/)[\w./*?~@{}$%#+-]+$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]*)*\/$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]+){2,}$|^(?=[^*]*\*)[\w.*?@{}$%#+-]+\/[\w.*?@{}$%#+-]+$/;
-/** 多词标识符,首尾有说明它只是个名字的词。`pending_review`、`v3-draft` 像状态,照常算。 */
+/** 多词标识符,首尾有说明它只是个名字的词。`pending_review`、`v3-draft`、`is_draft` 像状态,照常算。 */
 const IDENT_WORDS = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
-const IDENT_HEAD = new Set(['max', 'min', 'is', 'has', 'num', 'list', 'get', 'set', 'count']);
+const IDENT_HEAD = new Set(['max', 'min', 'num', 'list', 'get', 'set', 'count']);
 const IDENT_TAIL = new Set(['dir', 'path', 'file', 'files', 'count', 'queue', 'jobs', 'id', 'ids']);
 
 function isCodeName(token: string): boolean {

@@ -400,10 +400,9 @@ function closeOf(cs: readonly Clause[], from: number): number {
   }
   return i;
 }
-const isUnitOnly = (t: string): boolean => {
-  const u = foldText(t).trim();
-  return u === '' || UNIT.test(u);
-};
+/** 值后面至多还有一个短词:量词、单位列不全,按长度认(「24 批(」「24 requests (」)。 */
+const isUnitOnly = (t: string): boolean =>
+  /^[^\p{L}\p{N}]*(?:\p{Script=Han}{1,4}|[a-z]{1,16})?[^\p{L}\p{N}]*$/u.test(foldText(t));
 
 /** 引文所在句(可能不止一句)里有没有拦得住这个值的否定。 */
 function sentenceNegates(cs: readonly Clause[]): boolean {

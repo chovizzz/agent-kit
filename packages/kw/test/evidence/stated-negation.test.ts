@@ -108,6 +108,7 @@ describe('对抗样例:一律不提升', () => {
       '24',
       NU,
     ],
+    ['英文单元格只写 Neither', table('| Size | Used in |', '| 64 | Neither |'), '| 64 |', '64', NU],
     [
       '同行单元格写禁止',
       table('| 服务 | 上限 | 状态 |', '| 检索 | 24 | 禁止采用 |'),
@@ -141,6 +142,8 @@ describe('对抗样例:一律不提升', () => {
   // MUTATION-ANCHOR: M-CURN-ATTACHED
   it.each<Block>([
     ['紧贴着值的括注', zh(`${L}(不含备用节点)。`), L, '24', NU],
+    ['括注前的量词不在表里', zh('最大批量为 24 批(不含备用)。'), '24 批', '24', NU],
+    ['英文括注', en('The rate is 64 requests (retries do not count).'), '64 requests', '64', NU],
     ['括注里隔着逗号', zh(`${L}(按请求统计,不含备用节点)。`), L, '24', NU],
     ['值所在分句', zh(`${L}且没有备用。`), L, '24', NU],
     ['被直接否定', zh('并发上限不是 24 个。'), '并发上限不是 24 个', '24', ['negated', ...NU]],
@@ -210,6 +213,7 @@ describe('反引号里的路径与标识符不算草案词', () => {
     '`pending_review`',
     '`still_pending_review`',
     '`v3-draft`',
+    '`is_draft` = true',
     '`status:draft`',
     '`draft/final`',
     'drafts/a.yaml',
