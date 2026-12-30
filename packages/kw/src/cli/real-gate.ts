@@ -41,7 +41,7 @@ const ENDPOINT_SECRET_WORD = new RegExp(
 );
 
 /**
- * 生产额度端口(**换线位置之一**,§19.26-wb):build = 真额度端口,eval = 仍恒拒。
+ * 生产额度端口(§19.26-wb):build = 真额度端口;eval 的真端口由调用方注入(§27),没注入时在这里恒拒。
  * build 端口 = `createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists})})`,主账本 = `${data_dir}/ledger`(只读,持锁重放,不追加行);
  * `ledgerDirExists` 经 `host.fs.lstat`:`FsNotFoundError` = 目录确不存在 = 尚无记账 = 已计额 0;其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0);
  * 祖先链同口径核验:先经 `guard.resolveTarget`(越界 / 悬空链接 -> 拒),目录不存在时最深已存在祖先必须是目录(复用 today-read 的 `assertAncestorDir`,ENOTDIR 不当「账本未建」)。
@@ -165,8 +165,8 @@ export function assembleRealBuild<T>(
 }
 
 /**
- * eval 的额度端口与计划重算(CONTRACT §26 第 4 条,可注入的装配):两件必须同给。**生产入口不传**(`cli/main.ts` 的调用里没有这个键,依赖闸钉住),
- * 此时 eval 仍走恒拒端口;换线提交才由 `cli/real-eval.ts` 的 `realEvalPortsOf` 给出。本文件不引那个模块(可达性闸)。
+ * eval 的额度端口与计划重算(CONTRACT §26 第 4 条,可注入的装配):两件必须同给。生产由 `cli/main.ts` 传 `cli/real-eval.ts` 的
+ * `realEvalPortsOf`(§27);不给时 eval 走恒拒端口。本文件不引那个模块(依赖闸)。
  */
 export type RealEvalPorts = { readonly budget: BudgetPort; readonly planOf: PlanRecomputer };
 
@@ -180,8 +180,8 @@ function assertPortsWhole(p: RealEvalPorts | undefined): void {
 }
 
 /**
- * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算);eval 的额度端口仍恒拒(§19.26-wb)。
- * 生产里最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`(eval 仍恒拒);`build(pass)` 回调在生产接线下不可达(调用方传入的回调也只能抛错)。
+ * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算);额度端口与计划重算由 `ports` 注入(§27),
+ * 不注入即停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`。`build(pass)` 只在闸全过之后被调用。
  */
 export function assembleRealEval<T>(
   host: CliHost,
@@ -265,7 +265,7 @@ async function assembleReal<T>(
       endpoint,
       quality,
       budget: productionRealBudgetPortOf(host, cfg),
-      // 只有 build 重算计划;eval 不传(仍恒拒,行为不变)
+      // build 的计划重算在这里;eval 的随注入件来(见下)
       ...(kind === 'build' ? { planOf: productionRealPlanOf(host) } : {}),
       // 注入件只对 eval 生效(build 的调用点不传;传了也不认)
       // MUTATION-ANCHOR: M-EVALPORTS-EVAL-ONLY(不看 kind -> 注入件能替掉 build 的真额度端口)

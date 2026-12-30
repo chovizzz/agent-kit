@@ -5,8 +5,8 @@ import { importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
  * KW5 S5.3b-3b 依赖与可达性闸(CONTRACT §19.16 续三):
  * - 模型驱动臂(eval/)只经自己声明的发送端口,不引模型 / 适配器 / 预算 / 审批 / cli;
  * - `approveForEval`(夹具 + fake 的装配)只被 `cli/eval-run.ts` 引用;答题预算垫片只被组合根引用;
- * - 真评测装配 `cli/real-eval.ts`(§25)在 `src/` 内零导入者:写好、测透,但没有接到任何命令;
- * - `main.ts` 的 real 评测分支只传 `realEvalUnreachable`(闸后回调恒抛),不传任何构造真传输的装配。
+ * - 真评测装配 `cli/real-eval.ts`(§25)的唯一导入者是 `cli/main.ts`(§27);
+ * - `main.ts` 的 real 评测分支只经 `assembleRealEval` 过闸,真装配只在它的闸后回调里被调用,额度件只取 `realEvalPortsOf`。
  */
 const files = srcFiles();
 const textOf = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
@@ -37,7 +37,7 @@ describe('eval/ 新文件的依赖', () => {
 const strip = (t: string): string =>
   t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-describe('real 路径不可达的结构闸', () => {
+describe('real 评测只经闸到达的结构闸', () => {
   it('approveForEval 只在 compose.ts 定义、只被 cli/eval-run.ts 引用', () => {
     const users = files
       .filter((f) => /\bapproveForEval\b/.test(f.text) && f.rel !== 'cli/compose.ts')
@@ -57,14 +57,14 @@ describe('real 路径不可达的结构闸', () => {
       expect([...users].sort(), sym).toEqual(['cli/eval-run.ts', 'cli/real-eval.ts']);
     }
   });
-  it('真评测装配在 src/ 内不可达(§25):real-eval 零导入者;它独占的件只被它引用;main 与 real-gate 不提它的任何名字', () => {
+  it('真评测装配(§25、§27):real-eval 只被 main 导入;它独占的件只被它引用;real-gate 不提它的任何名字', () => {
     const importers = (target: string): string[] =>
       files
         .filter((f) => importsOf(f.text).some((s) => s.endsWith(`/${target}.js`)))
         .map((f) => f.rel)
         .sort();
-    // MUTATION-ANCHOR: M-EVALREAL-NO-IMPORTER(main / real-gate / bin 接上真装配 -> 此处红;换线须单独提交并改这里)
-    expect(importers('real-eval')).toEqual([]);
+    // MUTATION-ANCHOR: M-EVALREAL-NO-IMPORTER(main 以外的模块接上真装配 -> 多出一条不经闸的路,此处红)
+    expect(importers('real-eval')).toEqual(['cli/main.ts']);
     expect(importers('real-eval-budget')).toEqual(['cli/real-eval.ts']);
     expect(importers('eval-attempt')).toEqual(['cli/real-eval.ts']);
     // 负:检查器认得静态与动态两种引用
@@ -74,7 +74,8 @@ describe('real 路径不可达的结构闸', () => {
         t,
       ).toBe(true);
     for (const [name, where] of [
-      ['cmdEvalReal', ['cli/real-eval.ts']],
+      ['cmdEvalReal', ['cli/main.ts', 'cli/real-eval.ts']],
+      ['realEvalPortsOf', ['cli/main.ts', 'cli/real-eval-budget.ts', 'cli/real-eval.ts']],
       ['approveForRegisteredEval', ['cli/compose.ts', 'cli/real-eval.ts']],
       ['evalProvenanceOf', ['cli/real-build.ts', 'cli/real-eval.ts']],
       ['evalStartInputOf', ['cli/attempt-wire.ts', 'cli/real-eval.ts']],
@@ -87,40 +88,36 @@ describe('real 路径不可达的结构闸', () => {
         name,
       ).toEqual(where);
   });
-  it('main.ts 的 eval 分支:real 语料只走 assembleRealEval 且回调是 realEvalUnreachable', () => {
+  it('main.ts 的 eval 分支:real 语料只走 assembleRealEval;额度件恰是 realEvalPortsOf;真装配只在闸后回调里', () => {
     // 先去注释:名字只出现在注释里不算
-    const main = textOf('cli/main.ts')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/^\s*\/\/.*$/gm, '');
-    const m = /assembleRealEval\(([\s\S]*?)\n\s*\);/.exec(main);
-    expect(m).not.toBeNull();
-    const call = m?.[1] ?? '';
-    // 最后一个实参(闸后回调)恰是 realEvalUnreachable 本身,不是包装函数;且 real 分支直接返回,不落入夹具装配
-    expect(/,\s*realEvalUnreachable,?\s*$/.test(call)).toBe(true);
-    expect(/corpus === 'real'\)\s*return await assembleRealEval\(/.test(main)).toBe(true);
-    expect(/createAnswerSender|createModelPipeline|approveForEval|adapterFactory/.test(call)).toBe(
+    const main = strip(textOf('cli/main.ts'));
+    const from = main.indexOf("case 'eval': {");
+    const to = main.indexOf("case 'export':");
+    expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    const one = main.slice(from, to).replace(/\s+/g, ' ');
+    // MUTATION-ANCHOR: M-EVALWIRE-REACH(绕过闸直接调用真装配 / 换别的额度件 / 另开一条路 -> 此处红)
+    // 从旗标到回调是连续的一段原文:守卫、额度件的绑定与使用之间插不进别的语句(遮蔽、改写、另一个条件)
+    expect(one).toContain(
+      [
+        'const real = evalRealFlagsOf(c, cfg.project.corpus);',
+        'if (real !== null) {',
+        'const { release_id, ...flags } = real;',
+        'const verifyRoot = registryRootVerifierOf(host, cfg);',
+        'const ports = realEvalPortsOf(host, cfg);',
+        'const paths = { lock: a.evalLock, lockDigest: a.evalLockSha256, questions: a.questions, controlScript: a.controlScript, };',
+        'return await assembleRealEval( host, cfg, configPath, { paths, evalMaxTokens: a.evalMaxTokens, ports },',
+        '(pass) => cmdEvalReal(host, cfg, a, pass, { flags, release_id, verifyRoot }, (f) => emit(host, p.json, f), ), ); }',
+        'return await cmdEvalFake(',
+      ].join(' '),
+    );
+    // 每个名字恰出现一次(import 之外),且都在 eval 分支里
+    const body = main.replace(/^import\b[^;]*? from '[^']*';/gm, '');
+    for (const name of ['assembleRealEval', 'cmdEvalReal', 'realEvalPortsOf'])
+      expect(body.split(name).length - 1, name).toBe(1);
+    expect(/createAnswerSender|createModelPipeline|approveForEval|adapterFactory/.test(one)).toBe(
       false,
     );
-    expect(main.match(/assembleRealEval\(/g)).toHaveLength(1);
-    // MUTATION-ANCHOR: M-EVALPORTS-MAIN-NONE(main 把额度端口 / 计划重算传进去 -> 恒拒端口被换掉;换线须单独提交并改这里)
-    expect(/\bports\b|\bplanOf\b|\bbudget\b/.test(call)).toBe(false);
-    // 第 4 个实参恰是这两个键的字面对象:不经变量、展开或辅助函数间接传
-    expect(
-      /\{\s*paths:\s*\{[^{}]*\},\s*evalMaxTokens:\s*a\.evalMaxTokens,?\s*\},\s*realEvalUnreachable,?\s*$/.test(
-        call,
-      ) && !call.includes('...'),
-    ).toBe(true);
-    expect(/\bports\s*[:,}=]|\bplanOf\b|\brealEvalPortsOf\b/.test(main)).toBe(false);
-  });
-  it('realEvalUnreachable 的函数体只抛错,不引用任何装配符号', () => {
-    const t = textOf('cli/eval-run.ts');
-    const m = /export function realEvalUnreachable[\s\S]*?\n}\n/.exec(t);
-    expect(m).not.toBeNull();
-    const body = m?.[0] ?? '';
-    expect(body).toContain('throw new KwError');
-    expect(
-      /createModelPipeline|approveForEval|adapterFactory|createProvenance|host\./.test(body),
-    ).toBe(false);
   });
   it('只有评测装配给适配器答题模型(§19.26-c6、§25):`answerModel` 的文件清单,与组合根里仅有的几处位置', () => {
     const users = files.filter((f) => /\banswerModel\b/.test(strip(f.text))).map((f) => f.rel);

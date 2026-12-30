@@ -4,10 +4,10 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
  * 真语料额度端口的依赖闸(CONTRACT §19.24b 第 9 条;build 换线 §19.26-wb):
- * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内值导入者恰为 `cli/real-gate.ts`(build 的换线位置)与 `cli/real-eval-budget.ts`(eval 的额度件,§25,尚不可达);
+ * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内值导入者恰为 `cli/real-gate.ts`(build 的换线位置)与 `cli/real-eval-budget.ts`(eval 的额度件,§25、§27);
  * - 答题账本只读聚合(`budget/answer-daily.ts`):导入者是主账本闸 `budget/gate.ts`(只以**类型**引用 `AnswerDailyReader`)与 `cli/real-eval-budget.ts`;
- *   `createAnswerDailyReader` 在 `src/` 内零引用;另两个构造函数只被 `cli/real-eval-budget.ts` 引用,而它不可从命令入口到达(沿导入图核);
- * - 生产接线 `cli/real-gate.ts`:build 经真端口 + 计划重算;eval 仍走 `denyAllBudgetPort`(`denyAllBudgetPort` 在 `src/` 内只有该文件引用,且只在 kind 非 build 的分支)。
+ *   `createAnswerDailyReader` 在 `src/` 内零引用;另两个构造函数只被 `cli/real-eval-budget.ts` 引用;
+ * - 生产接线 `cli/real-gate.ts`:build 经真端口 + 计划重算;eval 没收到注入件时走 `denyAllBudgetPort`(`denyAllBudgetPort` 在 `src/` 内只有该文件引用,且只在 kind 非 build 的分支)。
  */
 const importersOf = (
   files: ReadonlyArray<{ rel: string; text: string }>,
@@ -40,7 +40,7 @@ const GATE = 'budget/gate.ts';
 const PROD = 'cli/real-gate.ts';
 const EVAL = 'cli/real-eval-budget.ts';
 
-describe('依赖闸:真语料额度端口 / 计划重算只在两个装配位置;eval 那一处从命令入口不可达', () => {
+describe('依赖闸:真语料额度端口 / 计划重算只在两个装配位置;eval 那一处只经 real-eval 到达', () => {
   const files = srcFiles();
   const text = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
   it('扫描不是空转:各模块存在、含各自的导出名', () => {
@@ -68,24 +68,28 @@ describe('依赖闸:真语料额度端口 / 计划重算只在两个装配位置
     }
   });
 
-  it('eval 的额度件从命令入口(cli/bin.ts)沿导入图不可达;对照:real-gate 可达', () => {
-    // MUTATION-ANCHOR: M-EVALREAL-UNREACHABLE(任何从 bin 可达的模块引到真评测装配或它的额度件 -> 此处红)
+  it('eval 的额度件从命令入口只有一条路:去掉 main 对 real-eval 的导入后,沿导入图到不了它;对照:不去掉就能到', () => {
+    // MUTATION-ANCHOR: M-EVALWIRE-REACH(别的可达模块也引到真评测装配或它的额度件 -> 多出一条路,此处红)
     const known = new Set(files.map((f) => f.rel));
-    const seen = new Set<string>();
-    const todo = ['cli/bin.ts'];
-    while (todo.length > 0) {
-      const rel = todo.pop() as string;
-      if (seen.has(rel) || !known.has(rel)) continue;
-      seen.add(rel);
-      for (const s of importsOf(text(rel)))
-        if (s.startsWith('.'))
-          todo.push(posix.normalize(posix.join(posix.dirname(rel), s)).replace(/\.js$/, '.ts'));
-    }
-    expect(seen.has(PROD)).toBe(true);
-    expect([EVAL, 'cli/real-eval.ts', 'cli/eval-attempt.ts'].filter((r) => seen.has(r))).toEqual(
-      [],
-    );
-    expect(known.has('cli/real-eval.ts') && known.has('cli/eval-attempt.ts')).toBe(true);
+    const TARGETS = [EVAL, 'cli/real-eval.ts', 'cli/eval-attempt.ts'];
+    const reach = (cut: boolean): string[] => {
+      const seen = new Set<string>();
+      const todo = ['cli/bin.ts'];
+      while (todo.length > 0) {
+        const rel = todo.pop() as string;
+        if (seen.has(rel) || !known.has(rel)) continue;
+        seen.add(rel);
+        for (const s of importsOf(text(rel))) {
+          if (!s.startsWith('.')) continue;
+          const to = posix.normalize(posix.join(posix.dirname(rel), s)).replace(/\.js$/, '.ts');
+          if (!(cut && rel === 'cli/main.ts' && to === 'cli/real-eval.ts')) todo.push(to);
+        }
+      }
+      expect(seen.has(PROD)).toBe(true);
+      return TARGETS.filter((r) => seen.has(r));
+    };
+    expect(reach(false)).toEqual(TARGETS);
+    expect(reach(true)).toEqual([]);
   });
 
   it('答题聚合:导入者恰为主账本闸(只以类型引用)与 eval 额度件;当日合计读取器零引用,另两个构造函数只在 eval 额度件', () => {
