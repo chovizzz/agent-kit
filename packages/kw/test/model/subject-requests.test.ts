@@ -282,11 +282,16 @@ describe('判定器装配', () => {
       maxOutputTokens: 9,
       ...(subject === undefined ? {} : { prompt: judgePromptOf(subject) }),
     });
+  const reasonOf = (p: Promise<unknown>): Promise<unknown> =>
+    p.then(
+      () => 'no-throw',
+      (e: unknown) => (e as { detail?: { reason?: unknown } }).detail?.reason,
+    );
   it('带声明的请求配原版本提示词 -> 停下,零请求', async () => {
     const { pipeline, systems } = pipe();
     for (const s of [undefined, false])
-      await expect(judge(pipeline, s).judge({ ...req, source_subject: CRANE })).rejects.toThrow(
-        /E_INTERNAL/,
+      expect(await reasonOf(judge(pipeline, s).judge({ ...req, source_subject: CRANE }))).toBe(
+        'judge_prompt_subject',
       );
     expect(systems).toEqual([]);
   });
