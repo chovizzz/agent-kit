@@ -3634,9 +3634,10 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 5. **没有免判**：实体仍逐项核。实体恰好等于声明的主体而判定为 `unsupported` 或 `partial` 时，整条照样丢弃（§5.4）。签发记录里不留声明。
 6. **封存**：有声明的来源在 `MANIFEST.json` 的 `sources[]` 写 `subject`。至少一个来源有声明的清单写 `kw_contract: 5`；5 版里也可以有 `currency: "stated"`，并执行 §24 第 3 条对版本 4 的加核。清单读取集合为 1 到 5；`RELEASE.json` 的读取集合与写入版本不变，`CONTRACT_VERSION` 不变。
    - 版本 5 而没有来源带 `subject` → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`；其余版本带 `subject`、形状或格式组合不合法 → `subject_shape`。写出前与读回用同一函数。
+   - 版本 5 的每个文件，逻辑路径的第一段必须等于它的 `source_id`（写入端总是写 `<来源 id>/<相对路径>`），否则 → `subject_shape`。不核的话，文件可以改挂到另一个同格式来源，正文就带上别人的主体声明。
    - 请求里的声明只读清单（`subjectOf`），不读当前配置。
    - 旧工具遇到版本 5 的快照按 `manifest_shape` 拒绝重建；回滚后的续建限制与 §24 第 6 条相同。
-7. **打开旧快照**：清单与当前配置的声明逐来源比较，不同 → `E_CONFIG{path:'rebuild', reason:'subject_drift'}`，先于真语料的运行登记、分配修订号与请求；流水线自己的核对与其他重建拒绝一样排在账本的 `build_open` 一行之后。配置里新增而清单没有的来源，类别获准且带声明时同样拒绝；类别没获准的来源本来就不封存，不参与比较。这里不像 `currency` 那样只计数，因为提示词版本与计划取自当前配置，请求里的声明取自清单。
+7. **打开旧快照**：真语料的 `build --rebuild` 在打开快照之前就恒拒（`E_REAL_CORPUS_GATE{reason:'rebuild'}`，§19.15 第 7 条），走不到本条；本条约束的是能打开快照的路径（合成重建、真评测与流水线自己的核对）。清单与当前配置的声明逐来源比较，不同 → `E_CONFIG{path:'rebuild', reason:'subject_drift'}`，先于真语料的运行登记、分配修订号与请求；流水线自己的核对与其他重建拒绝一样排在账本的 `build_open` 一行之后。配置里新增而清单没有的来源，类别获准且带声明时同样拒绝；类别没获准的来源本来就不封存，不参与比较。这里不像 `currency` 那样只计数，因为提示词版本与计划取自当前配置，请求里的声明取自清单。
 8. **验收记录绑定**：声明并入 `sources_currency_sha256`（§24 第 5 条）的原像，有声明的来源在自己的条目里多一个 `subject:{key,type}`，记录的键集不变。
    - 有声明而记录缺键或不符 → `E_REAL_CORPUS_GATE{reason:'sources_currency'}`，零登记零请求。
    - `build`、`kw eval` 与 `kw publish` 三处沿用 §24 已接好的核对，拒绝原因也沿用。
@@ -3648,13 +3649,13 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - v2 用单独的冻结对集 `judge-quality-subject/`，规模与放行线同 §16.6（28 对不支持、20 对支持；召回不低于 0.9，误拒不高于 0.2）。其中 12 对是真引文挂错实体（另一具名实体、没有名字的部件或依赖、示例），10 对是可以支持的情形，这 22 对都带声明；其余 26 对取自原对集，15 对补上声明，11 对不带。
     - 不带声明的对用来核同一次构建里没有声明的来源：它们的判定请求没有 `source_subject`，系统提示词却也是 v2。
     - 主体对集里期望实体不支持、且带声明的对，只有实体字段本身没有被判支持才计入召回；只靠误拒别的字段不算。原对集的计分不变。
-    - 加载时核构成：三个错挂种类各至少 3 对只有实体错，两个支持种类各至少 5 对，不带声明的对至少 3 对不支持、5 对支持。这样任何一组整组判错都过不了放行线；不满足 → `E_EVAL_JUDGE_PAIRS{reason:'subject_coverage:<组>'}`。
-    - 选对集时读到的「有没有声明」随质量输入带进闸，闸用入口快照再核；两者不同 → `judge_quality_missing`，`part` 为 `prompt_version`。
+    - 加载时核构成：三个错挂种类各至少 3 对只有实体错、且候选的实体就是声明的主体；两个支持种类各至少 5 对，且实体字段在请求里、期望为支持；不带声明的对至少 3 对不支持、5 对支持。这样任何一组整组判错都过不了放行线；不满足 → `E_EVAL_JUDGE_PAIRS{reason:'subject_coverage:<组>'}`。
+    - 质量输入（`QualityInputs.prompt_versions`，取代前文的 `current_prompt_version`）带着有声明与没有声明两种情况各自的提示词版本，由闸按入口快照选；冻结对集或登记的版本与选中的不同 → `judge_quality_missing`，`part` 为 `prompt_version`。
     - `kw eval-judge` 与它的 `--estimate` 按配置选对集。原对集、原报告与没有声明的配置不受影响。
     - v2 还没有真模型的报告，在取得之前声明了主体的真语料构建过不了质量闸。
 11. **一篇写草案、一篇不写草案的相反取值**：两份文档各出候选，结论由现有合并规则给出，本节不改。带草案标记的一条不进冲突分组，所以结论不是 `conflict`：`stated` 来源里另一条为 `shadowed_by_unverified`，`explicit` 来源里带标记的一条未确认、另一条不受影响。两条都没有草案标记且权威相同时才是 `conflict/same_authority_disagreement`。
 12. **锚点**：
-    - 形状与封存：M-SUBJ-TEXT、M-SUBJ-STRICT-KEYS、M-SUBJ-LITERAL-PATH、M-SUBJ-TYPE-REGISTERED、M-SUBJ-FORMAT、M-SUBJ-KEY-RULE、M-SUBJ-KEY-NORMALIZED、M-SUBJ-SEAL、M-SUBJ-MANIFEST-V5、M-SUBJ-PAIR-V5-NEEDS-KEY、M-SUBJ-PAIR-OLD-NO-KEY、M-SUBJ-SEALED-SHAPE、M-SUBJ-V5-CURRENCY-CHECKS、M-SUBJ-VERIFY-CALLED、M-SUBJ-REBUILD-DRIFT、M-SUBJ-REBUILD-NEW-SOURCE、M-SUBJ-OWN-DATA。
+    - 形状与封存：M-SUBJ-TEXT、M-SUBJ-STRICT-KEYS、M-SUBJ-LITERAL-PATH、M-SUBJ-TYPE-REGISTERED、M-SUBJ-FORMAT、M-SUBJ-KEY-RULE、M-SUBJ-KEY-NORMALIZED、M-SUBJ-SEAL、M-SUBJ-MANIFEST-V5、M-SUBJ-PAIR-V5-NEEDS-KEY、M-SUBJ-PAIR-OLD-NO-KEY、M-SUBJ-SEALED-SHAPE、M-SUBJ-V5-CURRENCY-CHECKS、M-SUBJ-VERIFY-CALLED、M-SUBJ-FILE-OWNER、M-SUBJ-REBUILD-DRIFT、M-SUBJ-REBUILD-NEW-SOURCE、M-SUBJ-OWN-DATA。
     - 请求与提示词：M-SUBJ-CHUNK、M-SUBJ-HEADER-JSON、M-SUBJ-JUDGE-REQ、M-SUBJ-EXTRACT-VERSION、M-SUBJ-JUDGE-VERSION、M-SUBJ-PROMPT-MISMATCH、M-SUBJ-EXTRACT-CONDITION、M-SUBJ-COUNT-RULE、M-SUBJ-SCOPE-RULE、M-SUBJ-JUDGE-OTHER-ENTITY、M-SUBJ-CACHE-KEY、M-SUBJ-ESTIMATE。
     - 绑定与质量：M-SUBJ-PIN-DIGEST、M-SUBJ-PIN-ABSENT、M-SUBJ-PROV-PAIRED、M-SUBJ-PROV-CLOSE、M-SUBJ-PROV-CHUNK、M-SUBJ-PROV-REQUEST、M-SUBJ-QUALITY-SET、M-SUBJ-PAIRS-VERSION、M-SUBJ-PAIR-KEYS、M-SUBJ-PAIR-COVERAGE、M-SUBJ-PAIR-ENTITY-SCORED、M-SUBJ-QUALITY-SNAPSHOT、M-SUBJ-PAIR-REQUEST。
     - 见证：`test/config/subject.test.ts`、`test/source/subject.test.ts`、`test/real-corpus/subject-pin.test.ts`、`test/model/{no-subject-bytes,subject-requests,subject-provenance}.test.ts`、`test/evidence/subject.test.ts`、`test/eval/subject-pairs.test.ts`、`test/cli/{subject-e2e,real-build-wiring}.test.ts`。

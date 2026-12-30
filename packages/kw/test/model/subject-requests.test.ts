@@ -25,7 +25,7 @@ import type { ModelPipeline } from '../../src/ports/model.js';
 import type { JudgeRequest, SourceSubject } from '../../src/ports/types.js';
 import { estimateBuild } from '../../src/pipeline/estimate.js';
 import type { SourceReader } from '../../src/source/reader.js';
-import { jsonBytes, sha256Hex } from '../../src/util/hash.js';
+import { canonicalJson, jsonBytes, sha256Hex } from '../../src/util/hash.js';
 import { isSourceSubject } from '../../src/util/source-subject.js';
 import { boundIn } from '../helpers/stated-env.js';
 import { chunkOf } from '../helpers/provenance-env.js';
@@ -71,6 +71,10 @@ describe('提示词版本由配置决定', () => {
     expect(extractSystemOf(V3).startsWith('kw extract v3. ')).toBe(true);
     expect(extractSystemOf(V4).startsWith('kw extract v4. ')).toBe(true);
     expect(judgePromptOf(true).system.startsWith('kw verify v2. ')).toBe(true);
+    // 摘要会随提示词重填,这条规则不能跟着丢
+    expect(judgePromptOf(true).system).toContain(
+      'An entity equal to source_subject is unsupported when chunk_text attributes the fact to something else',
+    );
   });
   it('文本摘要钉:改文本必须同时起新版本号', () => {
     expect({
@@ -246,7 +250,9 @@ describe('估算入口', () => {
     const extract = seen.filter((r) => r.user.startsWith('chunk_id:'));
     const verify = seen.filter((r) => r.user.startsWith('{'));
     expect(extract).toHaveLength(2);
-    expect(extract.map((r) => r.user.includes('\nsource_subject: {'))).toEqual([true, false]);
+    const line = `\nsource_subject: ${canonicalJson(CRANE)}\n`;
+    expect(extract.map((r) => r.user.includes(line))).toEqual([true, false]);
+    expect(extract[1]?.user).not.toContain('source_subject');
     expect(new Set(extract.map((r) => r.system))).toEqual(
       new Set([extractSystemOf(extractPromptCfgOf(cfg))]),
     );

@@ -47,8 +47,9 @@ export function createChunker(deps: {
             f.format,
             bytes,
             src,
+            // 声明会进模型请求:取刚从磁盘核对过的清单,不取句柄(上面只比了摘要字段)
             // MUTATION-ANCHOR: M-SUBJ-CHUNK(不带 -> 抽取请求里没有声明)
-            subjectOf(m, f.source_id),
+            subjectOf(onDisk, f.source_id),
           ))
             yield c;
         } catch (e) {

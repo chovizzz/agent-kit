@@ -243,7 +243,7 @@ export async function scenario(
         endpoint_origin_sha256: sha('d'),
         tool_version: 'tool-1',
       },
-      current_prompt_version: 'jp-1',
+      prompt_versions: { plain: 'jp-1', subject: 'jp-1s' },
     },
     freeze,
     calls,

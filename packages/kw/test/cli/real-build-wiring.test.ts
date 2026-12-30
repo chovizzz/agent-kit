@@ -216,7 +216,7 @@ async function legit(
     freeze,
     counts,
     identity: { ...identity, tool_version: TOOL_VERSION },
-    current_prompt_version: freeze.judge_prompt_version,
+    prompt_versions: { plain: 'kw verify v1', subject: 'kw verify v2' },
   };
   s.writeQuality({
     ...identity,
@@ -1595,12 +1595,33 @@ describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约�
     sourcesCurrencySha256([
       { id: 'repo-docs', format: 'markdown', ...(subject === undefined ? {} : { subject }) },
     ]);
-  /** 质量输入与配置对「有没有声明」的回答一致(生产由 `qualityInputsOf` 给,最后两条用例走真入口)。 */
+  const V2 = 'kw verify v2';
+  /** 主体版提示词的冻结与报告(生产由 `qualityInputsOf` 给,最后两条用例走真入口)。 */
+  const withSubjectQuality = (s: Scenario): void => {
+    s.quality = { ...s.quality, freeze: { ...s.quality.freeze, judge_prompt_version: V2 } };
+    const rc = s.cfg.egress.real_corpus as { judge_quality_report: { prompt_version: string } };
+    rc.judge_quality_report.prompt_version = V2;
+    const { tool_version: _t, ...identity } = s.quality.identity;
+    void _t;
+    s.writeQuality({
+      ...identity,
+      pairs_sha256: s.quality.freeze.pairs_sha256,
+      prompt_version: V2,
+      thresholds: s.quality.freeze.thresholds,
+      ...s.quality.counts,
+      missed: 0,
+      false_rejected: 0,
+      recall: 1,
+      false_reject: 0,
+      verdict: 'PASS',
+    });
+  };
+  /** 声明了主体的场景,质量材料同步换成主体版。 */
   const world = (subject?: Subject, pin?: string): ReturnType<typeof w9World> =>
     w9World({
       prep: (s) => {
         declare(s, subject);
-        if (subject !== undefined) s.quality = { ...s.quality, declares_subject: true };
+        if (subject !== undefined) withSubjectQuality(s);
         s.over.acceptance = pin === undefined ? {} : { sources_currency_sha256: pin };
       },
     });
@@ -1633,6 +1654,16 @@ describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约�
       await settle9(w.run());
       expect(parseStart(w.s.mem.readBytes(startPathOf())).prompt_versions).toEqual(versions);
     }
+  });
+  it('声明了主体,质量材料却整套是没有声明的那一版 -> 拒,即使彼此自洽', async () => {
+    const { s } = await legit();
+    declare(s, CRANE);
+    s.over.acceptance = { sources_currency_sha256: pinFor(CRANE) };
+    s.seal();
+    expect(await outcome(s.run())).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing', part: 'prompt_version' },
+    });
   });
   it('核的是通过物里的声明:过闸后从调用方配置里删掉仍拒;换成别的主体不影响封存', async () => {
     const w = await world(CRANE);

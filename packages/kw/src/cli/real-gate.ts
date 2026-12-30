@@ -150,8 +150,10 @@ async function qualityInputsOf(
       endpoint_origin_sha256: sha256Hex(ep.origin),
       tool_version: TOOL_VERSION,
     },
-    current_prompt_version: judgePromptOf(subject).version,
-    ...(subject ? { declares_subject: true as const } : {}),
+    prompt_versions: {
+      plain: judgePromptOf(false).version,
+      subject: judgePromptOf(true).version,
+    },
   };
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createChunker } from '../../src/chunk/chunker.js';
 import type { Chunk, Manifest, SourceSubject } from '../../src/ports/types.js';
 import { currencyOf, manifestVersionFor } from '../../src/source/currency.js';
-import { verifySnapshot } from '../../src/source/snapshot.js';
+import { buildManifest, verifySnapshot } from '../../src/source/snapshot.js';
 import {
   assertManifestSubjects,
   assertSubjectsCurrent,
@@ -64,6 +64,7 @@ describe('写法', () => {
     expect(currencyOf(snap.manifest, 's0')).toBe('stated');
     expect(await reread(w, snap, 5)).toEqual(OK);
     expect(manifestVersionFor(snap.manifest.sources.slice(1))).toBe(3);
+    expect(manifestVersionFor(snap.manifest.sources)).toBe(5);
   });
 });
 
@@ -100,8 +101,29 @@ describe('读回核对(摘要自洽,只有形状或版本不对)', () => {
   });
   it('声明挂在结构化来源上 -> 拒', () => {
     expect(() =>
-      assertManifestSubjects({ kw_contract: 5, sources: [{ format: 'json', subject: CRANE }] }),
+      assertManifestSubjects({
+        kw_contract: 5,
+        sources: [{ format: 'json', subject: CRANE }],
+        files: [],
+      }),
     ).toThrow(/E_SNAPSHOT_MISMATCH/);
+  });
+  it('写出前就核:声明不合法的清单产不出来', async () => {
+    const m = (await worldWith(CRANE).freeze(1)).manifest;
+    const { snapshot_id: _i, manifest_sha256: _d, kw_contract: _k, ...body } = m;
+    void [_i, _d, _k];
+    expect(buildManifest(body)).toEqual(m);
+    const sources = m.sources.map((s) => ({ ...s, subject: { type: 'task', key: 'a\nb' } }));
+    expect(() => buildManifest({ ...body, sources })).toThrow(/E_SNAPSHOT_MISMATCH/);
+  });
+  it('文件改挂到另一个同格式来源、或 files 不是数组 -> subject_shape', async () => {
+    const m = (await worldWith(CRANE).freeze(1)).manifest;
+    const check = (files: unknown) => () =>
+      assertManifestSubjects({ kw_contract: 5, sources: m.sources, files });
+    expect(check(m.files)).not.toThrow();
+    const swapped = m.files.map((f) => ({ ...f, source_id: f.source_id === 's0' ? 's1' : 's0' }));
+    for (const files of [swapped, [swapped[0], ...m.files.slice(1)], [null], undefined])
+      expect(check(files)).toThrow(/E_SNAPSHOT_MISMATCH/);
   });
   it('版本 5 同样执行现行口径的加核:非法取值、文件挂到不存在的来源 -> currency_shape', async () => {
     const w = worldWith(CRANE, 'stated');
@@ -132,6 +154,16 @@ describe('切块', () => {
     const strip = ({ source_subject: _s, chunk_id: _c, ...rest }: Chunk) => (void [_s, _c], rest);
     expect(on.map(strip)).toEqual(off.map(strip));
     expect(off.every((c) => !Object.hasOwn(c, 'source_subject'))).toBe(true);
+  });
+  it('句柄里的声明被换掉而摘要字段没变:块里仍是封存的那份', async () => {
+    const w = worldWith(CRANE);
+    const snap = await w.freeze(1);
+    const manifest = structuredClone(snap.manifest);
+    (manifest.sources[0] as { subject?: SourceSubject }).subject = { type: 'task', key: 'Other' };
+    const got: Array<SourceSubject | undefined> = [];
+    for await (const c of createChunker({ fs: w.rec }).chunk({ ...snap, manifest }))
+      if (!('kind' in c) && c.file.startsWith('s0/')) got.push(c.source_subject);
+    expect(got).toEqual([CRANE]);
   });
 });
 

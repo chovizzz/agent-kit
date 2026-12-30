@@ -754,7 +754,7 @@ describe('判定质量前置(§19.5)', () => {
     await expectGate(s, 'judge_quality_missing', 'tool_version');
     // 只升级当前判定器的提示词版本,旧报告 / 旧冻结 / 旧登记不变 -> 拒
     const s3 = await scenario();
-    s3.quality = { ...s3.quality, current_prompt_version: 'jp-2' };
+    s3.quality = { ...s3.quality, prompt_versions: { plain: 'jp-2', subject: 'jp-1' } };
     await expectGate(s3, 'judge_quality_missing', 'prompt_version');
     const s2 = await scenario();
     s2.cfg.egress.real_corpus!.judge_quality_report.prompt_version = 'jp-0';

@@ -175,11 +175,39 @@ describe('加载核对', () => {
       expect(await reasonOf(load(rewritten(few)))).toBe(`subject_coverage:${kind}`);
     }
   });
+  it('错挂的对里实体不是声明的主体:不计入覆盖', async () => {
+    const raw = JSON.parse(text('pairs.json')) as JudgePair[];
+    // 每类只留 2 对合格的:其余把声明换成别的主体,实体仍判不支持
+    for (const kind of SUBJECT_UNSUPPORTED_KINDS) {
+      let left = 2;
+      const off = raw.map((p) =>
+        p.kind === kind && left-- <= 0
+          ? { ...p, source_subject: { type: 'product', key: 'elsewhere' } }
+          : p,
+      );
+      expect(await reasonOf(load(rewritten(off)))).toBe(`subject_coverage:${kind}`);
+    }
+  });
+  it('支持的专项对不问实体:不计入覆盖', async () => {
+    const raw = JSON.parse(text('pairs.json')) as JudgePair[];
+    for (const kind of SUBJECT_SUPPORTED_KINDS) {
+      const mute = raw.map((p) => {
+        if (p.kind !== kind) return p;
+        const { entity: _f, ...fields } = p.fields;
+        const { entity: _e, ...expected } = p.expected;
+        void [_f, _e];
+        return { ...p, fields, expected };
+      });
+      expect(await reasonOf(load(rewritten(mute)))).toBe(`subject_coverage:${kind}`);
+    }
+  });
   it('没有不带声明的对 -> 拒', async () => {
     const raw = JSON.parse(text('pairs.json')) as JudgePair[];
     for (const label of ['unsupported', 'supported'] as const) {
       const all = raw.map((p) =>
-        p.label === label ? { ...p, source_subject: { type: 'product', key: 'Corbel' } } : p,
+        p.label === label && p.source_subject === undefined
+          ? { ...p, source_subject: { type: 'product', key: 'Corbel' } }
+          : p,
       );
       expect(await reasonOf(load(rewritten(all)))).toBe('subject_coverage:undeclared');
     }
@@ -213,6 +241,26 @@ describe('报告与计划', () => {
     const counts = { n_unsupported: report.n_unsupported, n_supported: report.n_supported };
     return { report, v: verifyQualityReport(report, freeze, counts), counts };
   };
+  it('发给判定器的请求逐对带着自己的声明,没有声明的不出键', async () => {
+    const seen: JudgeRequest[] = [];
+    await judgePairs(pairs, {
+      judge: (r) => {
+        seen.push(r);
+        return Promise.resolve({ kind: 'ok', verdicts: {} });
+      },
+    });
+    // 不经 `pairRequestOf` 对回去:块文本 + 引文 + 字段唯一确定一对
+    const keyOf = (x: {
+      chunk_text: string;
+      quote: string;
+      fields: unknown;
+      source_subject?: unknown;
+    }) => canonicalJson({ c: x.chunk_text, q: x.quote, f: x.fields, s: x.source_subject ?? null });
+    expect(new Set(seen.map(keyOf))).toEqual(new Set(pairs.map(keyOf)));
+    expect(seen.filter((r) => 'source_subject' in r)).toHaveLength(
+      pairs.filter((p) => p.source_subject !== undefined).length,
+    );
+  });
   const byReq = new Map(pairs.map((p) => [canonicalJson(pairRequestOf(p)), p]));
   const expectedOf = (r: JudgeRequest): JudgePair => byReq.get(canonicalJson(r)) as JudgePair;
   it('评分用的请求带声明;按期望作答的判定器通过,且报告不能拿去充当原对集的报告', async () => {
@@ -287,7 +335,7 @@ describe('报告与计划', () => {
     });
     expect(report.verdict).toBe('FAIL');
   });
-  it('两份对集的计划各带自己的提示词版本,摘要不同', () => {
+  it('两份对集的计划各带自己的提示词版本', () => {
     const planOf = (x: { freeze: typeof freeze; pairs: JudgePair[] }) =>
       syntheticPlansOf({
         wire: httpWireVersion('gateway'),

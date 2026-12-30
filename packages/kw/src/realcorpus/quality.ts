@@ -18,10 +18,11 @@ export type QualityInputs = {
   counts: { n_unsupported: number; n_supported: number };
   /** 本次运行的判定器身份;`wire_version` 取自 §19.11 的编解码选择器。 */
   identity: JudgerIdentity & { tool_version: string };
-  /** 本次运行的判定器实际使用的提示词版本(取自判定器定义,不取登记 / 冻结 / 报告自带)。 */
-  current_prompt_version: string;
-  /** 选对集与提示词版本时,配置里至少一个来源声明了主体(§29)。闸用自己的配置快照再核一次,见 `gate.ts`。 */
-  declares_subject?: true;
+  /**
+   * 判定器在「没有 / 有主体声明」(§29)时各用哪一版提示词(取自判定器定义,不取登记 / 冻结 / 报告自带)。
+   * 两版都给,由闸按自己的配置快照选:装配不能替闸说本次是哪一种。
+   */
+  prompt_versions: { readonly plain: string; readonly subject: string };
 };
 
 export const REPORT_MAX = 256 * 1024;
@@ -35,9 +36,11 @@ export function assertQualityPrerequisite(
   /** 闸入口快照里的配置有没有主体声明。 */
   declaresSubject: boolean,
 ): void {
-  // 质量输入在过闸之前按当时的配置选;闸用的是稍后的快照。两者对「有没有声明」的回答必须相同
-  // MUTATION-ANCHOR: M-SUBJ-QUALITY-SNAPSHOT(去掉 -> 选完对集之后才补上声明的配置拿 v1 报告过闸)
-  if ((q.declares_subject === true) !== declaresSubject) throw missing('prompt_version');
+  // 对集在过闸之前按当时的配置选;闸用的是稍后的快照。冻结对集的版本必须是快照要求的那一版
+  // MUTATION-ANCHOR: M-SUBJ-QUALITY-SNAPSHOT(恒取 plain -> 选完对集之后才补上声明的配置拿 v1 报告过闸)
+  const current = declaresSubject ? q.prompt_versions.subject : q.prompt_versions.plain;
+  // MUTATION-ANCHOR: M-QG-PROMPT-CURRENT(只比登记与冻结、不比当前判定器 -> 升级提示词后旧 PASS 仍放行)
+  if (q.freeze.judge_prompt_version !== current) throw missing('prompt_version');
   if (!read.ok) throw missing(read.why === 'missing' ? 'file' : 'unreadable');
   const bytes = read.bytes;
   if (sha256Hex(bytes) !== entry.sha256) throw missing('digest');
@@ -52,10 +55,5 @@ export function assertQualityPrerequisite(
   // MUTATION-ANCHOR: M-QG-IDENTITY-BOUND-GATE(身份比较被跳过 -> 只换协议 / 模型 / 端点的旧 PASS 放行)
   if (qualityIdentityMismatch(report, q.identity).length > 0) throw missing('identity');
   if (entry.tool_version !== q.identity.tool_version) throw missing('tool_version');
-  // MUTATION-ANCHOR: M-QG-PROMPT-CURRENT(只比登记与冻结、不比当前判定器 -> 升级提示词后旧 PASS 仍放行)
-  if (
-    entry.prompt_version !== q.freeze.judge_prompt_version ||
-    q.freeze.judge_prompt_version !== q.current_prompt_version
-  )
-    throw missing('prompt_version');
+  if (entry.prompt_version !== current) throw missing('prompt_version');
 }

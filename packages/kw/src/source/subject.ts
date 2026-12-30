@@ -21,10 +21,14 @@ const carries = (s: unknown): boolean =>
   typeof s === 'object' && s !== null && (s as { subject?: unknown }).subject !== undefined;
 
 /**
- * 一份清单(写出前或读回后)的主体核对:带 `subject` 键 <=> 版本 5;每个声明的形状与格式组合合法。
+ * 一份清单(写出前或读回后)的主体核对:带 `subject` 键 <=> 版本 5;每个声明的形状与格式组合合法;版本 5 的文件路径以它的来源 id 开头。
  * 版本 5 而没有任何来源带键 = `manifest_shape`(与「版本不可读」同一原因);其余违反 = `subject_shape`。都不回退成「没有声明」。
  */
-export function assertManifestSubjects(m: { kw_contract: unknown; sources: unknown }): void {
+export function assertManifestSubjects(m: {
+  kw_contract: unknown;
+  sources: unknown;
+  files: unknown;
+}): void {
   const fail = (reason: string): never => {
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason });
   };
@@ -40,6 +44,14 @@ export function assertManifestSubjects(m: { kw_contract: unknown; sources: unkno
     // MUTATION-ANCHOR: M-SUBJ-SEALED-SHAPE(去掉 -> 清单里带换行或多余键的声明被读回并进请求)
     if (!isSourceSubject(o.subject) || !subjectFitsFormat(o.format)) fail('subject_shape');
   }
+  if (m.kw_contract !== MANIFEST_VERSION_SUBJECT) return;
+  // 逻辑路径总是 `<来源 id>/<相对路径>`,来源 id 不含斜线
+  // MUTATION-ANCHOR: M-SUBJ-FILE-OWNER(去掉 -> 文件改挂到另一个同格式来源,正文带上别人的主体声明)
+  const owned = (f: unknown): boolean => {
+    const o = (f ?? {}) as { path?: unknown; source_id?: unknown };
+    return typeof o.path === 'string' && o.path.split('/')[0] === o.source_id;
+  };
+  if (!Array.isArray(m.files) || !m.files.every(owned)) fail('subject_shape');
 }
 
 /** 主体声明的唯一读取点:只读清单里封存的值,**不读当前配置**。 */
