@@ -248,6 +248,7 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       '24',
       NU,
     ],
+    ['值与单位自成一段', zh('没有写进配置,24 批。'), '24 批', '24', NU],
     ['带「第」', zh('文档里没有第 16 批, 第 24 批。'), '第 24 批', '24', NU],
     ['英文', en('There are no 16 shards, 64 shards or 128 shards.'), '64 shards', '64', NU],
   ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
@@ -259,6 +260,7 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       '24 个并发写入连接同时工作',
       '24',
     ],
+    ['谓语很短', zh('没有重试机制,24 批已就绪。'), '24 批已就绪', '24'],
     ['后一分句以数开头,有谓语', zh('最多排队 7 批,3 次后不会重试。'), '最多排队 7 批', '7'],
     [
       '值是名称,后面是谓语',
@@ -295,6 +297,7 @@ describe('括注不切断它前后的文字', () => {
   );
   it.each<Pass>([
     ['括注自己说别的事', zh(`检索(不用类型检查)的${L}。`), `的${L}`, '24'],
+    ['括注后接的不是效力', under('The service has never (even in tests) failed'), L, '24'],
     ['标题里的括注说别的事', under('取值(不用类型检查)一览'), L, '24'],
   ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
 });
@@ -328,6 +331,7 @@ describe('「非」「not」「non-」后面只是另一个数', () => {
     ['两个数', zh(`${L},非 32 个或 48 个。`), L, '24'],
     ['英文 non-', en(`The ${E}, non-32.`), E, '64'],
     ['英文 not', en(`The ${E}, not 32 connections.`), E, '64'],
+    ['单位是 bits', en('The mask width is 64 bits, not 32 bits.'), 'width is 64 bits', '64'],
   ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
   it.each<Block>([
     ['以数字字开头的普通词', zh(`${L},非一线机房。`), L, '24', NU],
@@ -357,6 +361,7 @@ describe('否定词后面是只含符号的行内代码:有宾语', () => {
     ['符号没写成代码', under('取值', '均为固定写法,无 +。'), L, '24', NU],
     ['反引号是转义的', under('取值', '均为固定写法,无 \\`+\\`。'), L, '24', NU],
     ['效力词不看宾语', under('取值', '均为固定写法,禁止 `*`。'), L, '24', NU],
+    ['英文祈使句不看宾语', under('Do not use`+`'), L, '24', NU],
     ['同句只有「无」', zh(`${L},无。`), L, '24', NU],
   ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
 });
@@ -381,6 +386,8 @@ describe('统领文字里作定语的否定', () => {
       '不合格的归档文件与取值',
       '不合格的归档文件、版本',
       '不合格的归档文件:版本',
+      '未核实的归档文件, 取值',
+      '未核实的吞吐量',
       '未验证的归档方案',
     ],
     ...['Unsupported versions', 'Non-compliant values', 'Invalid archives, versions and flags'],
@@ -388,9 +395,16 @@ describe('统领文字里作定语的否定', () => {
   it.each([
     ...['归档文件不合格', '以下内容不合规', '不合格的归档文件不予采纳', '不合格归档文件'],
     // 判断句、来源:说的是后面的值本身
-    ...['均为未核实的归档文件', '摘自未核实的会议纪要', '不合格的'],
+    ...['均为未核实的归档文件', '摘自未核实的会议纪要', '不合格的', '都成了未核实的归档文件'],
     ...['请勿使用未核实的归档文件', '以下未核实的归档文件', '非华东的机房'],
     ...['Archives are non-compliant', 'Unsupported in all regions', 'Do not use invalid archives'],
     ...['Taken from invalid archives', 'Non-production clusters'],
+    ...['Both remain invalid regardless', 'Invalid regardless', 'All became invalid archives'],
   ])('谓语、来源、范围限定与分不清的,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
+  it('很长的标题不会拖垮判断', () => {
+    const t0 = performance.now();
+    expect(hitsOf(under(`${'尚'.repeat(60_000)}不合格的归档文件`), L, '24')).toEqual(NU);
+    expect(hitsOf(under('不合格的'.repeat(15_000)), L, '24')).toEqual(NU);
+    expect(performance.now() - t0).toBeLessThan(5_000);
+  });
 });
