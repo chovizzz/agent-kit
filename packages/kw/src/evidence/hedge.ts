@@ -661,7 +661,7 @@ const BARE_NEG_RE =
 /** 汉字数字:至少两位,或一位后面是「个」或结尾。「一线」「三方」「十分」不是数。 */
 const HAN_NUMBER =
   '(?:[一二两三四五六七八九][十百千万亿]|十[一二三四五六七八九万亿])[〇零一二两三四五六七八九十百千万亿]*|[二两三四五六七八九十](?=个|[^\\p{L}\\p{N}]*$)';
-const QUANTITY = `["'$]?(?:\\d[\\d.,:]*%?|${HAN_NUMBER})(?: ?(?:个\\p{Script=Han}{0,3}|\\p{Script=Han}{1,2}|(?!bit)[a-z]+(?:(?:/| per )[a-z]+)?))?`;
+const QUANTITY = `["'$]?(?:\\d[\\d.,:]*%?|${HAN_NUMBER})(?: ?(?:个\\p{Script=Han}{0,3}|\\p{Script=Han}{1,2}|(?!bit(?![a-z]))[a-z]+(?:(?:/| per )[a-z]+)?))?`;
 /** 后面直到结尾只是另一个数,可带单位。 */
 const ONLY_NUMBER = `${QUANTITY}(?: ?(?:or|nor|and|[或和及]) ?${QUANTITY})*[^\\p{L}\\p{N}\\0]*$`;
 /** 分句以「非」「not」「non-」开头,后面不只是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
@@ -691,7 +691,7 @@ export function negatesEffect(clause: string, open: boolean): boolean {
 
 /** 后面那些值的统称,以及分不清是不是统称的名词。中文按子串,宁可多收。 */
 const VALUE_NOUN_ZH = [
-  '[值数限额式法版型率键]|项(?!目)|名称|地址|端口|账号|编号|配置|设置|设定|方案|策略|规则|规格|规范|标准',
+  '[值数量限额式法版型率键]|项(?!目)|名称|地址|端口|账号|编号|配置|设置|设定|方案|策略|规则|规格|规范|标准',
   '默认|内容|条目|类别|种类|模型|平台|系统|环境|场景|范围|情况|情形|条件|要求|功能|特性|命令|接口|协议',
   '字段|变量|属性|组件|插件|依赖|工具|软件|示例|例子|结论|结果|说明|约定|决定|部分|东西|记录|选项',
   '以[上下]|[这那其该此]',
@@ -707,16 +707,21 @@ const VALUE_NOUN_EN = [
 ].join('|');
 const VALUE_NOUN_RE = new RegExp(`${VALUE_NOUN_ZH}|(?<![a-z])(?:${VALUE_NOUN_EN})s?(?![a-z])`, 'u');
 const NEG_STOP_ZH = '[不未没无非否勿莫]|禁止|严禁|拒绝';
-/** 「不合格的归档文件」:否定作定语。前面是判断词或来源(「均为」「摘自」)的不算;「非…的」多半在限定范围,也不算。 */
+/**
+ * 「不合格的归档文件」:否定作定语。只认能确认的前文(段首、并列词、「关于」「处理」一类),
+ * 「均为」「摘自」「成了」等一律不认;「非…的」多半在限定范围,也不认。
+ */
 const ATTRIBUTIVE_ZH_RE = new RegExp(
-  `(?<!(?:[是为属系自据照按用从]|(?<!关)于)[尚还仍并暂均都全 ]*)(?:[不未没无]|禁止|严禁|拒绝)(?:(?!${NEG_STOP_ZH}|的).){1,16}的(?! ?[是有就都也均])(?:(?!${NEG_STOP_ZH}).)*?\\p{Script=Han}(?=[^\\p{L}\\p{N}]*(?:$|${NEG_STOP_ZH}|[a-z]))`,
+  `(?=[不未没无]|禁止|严禁|拒绝)(?<=(?:^[^\\p{L}\\p{N}]{0,8}|[与和及或对]|关于|对于|[另还]有|[处整清管]理|排查|统计|列出|汇总|收集|删除|检查|查看)[尚还仍暂 ]{0,3})(?:[不未没无]|禁止|严禁|拒绝)(?:(?!${NEG_STOP_ZH}|的).){1,16}的(?! ?[是有就都也均])(?:(?!${NEG_STOP_ZH}).)*?\\p{Script=Han}(?=[^\\p{L}\\p{N}]*(?:$|${NEG_STOP_ZH}|[a-z]))`,
   'gu',
 );
 const NOT_NOUN_EN =
-  '(?:in|on|at|for|by|to|of|via|per|over|than|as|and|or|nor|but|since|until|with|within|without|from|across|under|outside|inside|during|after|before|among|between|because|when|if|unless|is|are|was|were|has|does|its|us|status|always|sometimes|towards|besides)(?![a-z])';
-/** 「invalid archives」:形容词后面至多隔两个词就是复数名词。 */
+  '(?:in|on|at|for|by|to|of|via|per|over|than|as|and|or|nor|but|since|until|with|within|without|from|under|outside|inside|during|after|before|among|between|because|when|if|is|are|was|were|has|does|its|us|status|always|sometimes|perhaps|nowadays|means|[a-z]+wards?|[a-z]*ss)(?![a-z])';
+const ADJECTIVE_EN =
+  '(?:unsupported|invalid|incorrect|wrong|forbidden|prohibited|disallowed|banned|denied|non[- ](?:compliant|conforming|conformant|functional|existent))';
+/** 「invalid archives」:段首或并列词之后的形容词,后面至多隔两个词就是复数名词。 */
 const ATTRIBUTIVE_EN_RE = new RegExp(
-  `(?<!(?<![a-z])(?:is|are|was|were|be|been|as|from|by|per|using) (?:(?:the|an?|all|still|also) )*)(?<![a-z0-9])(?:unsupported|invalid|incorrect|wrong|forbidden|prohibited|disallowed|banned|denied|non[- ](?:compliant|conforming|conformant|functional|existent))(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
+  `(?=${ADJECTIVE_EN})(?<=(?:^[^\\p{L}\\p{N}]{0,8}|(?<![a-z])(?:and|or|with|of|for|about|handling|removing|finding|skipping) )(?:(?:the|all|any|some) )?)${ADJECTIVE_EN}(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
   'gu',
 );
 /** 统领文字里的否定都只是别的名词的定语:连同后文 `more` 都没有值的统称,去掉这些定语后也不再有效力否定。 */
@@ -806,10 +811,12 @@ export function maskCodeNames(text: string): string {
   );
 }
 
-/** 只含符号的行内代码(`* +`、`[]`)换成等长的占位词:它是否定的宾语,里面的符号也不是分句的切点。 */
+/** 只含符号的行内代码(`* +`、`[]`)换成等长的占位词,两边留空格:它是否定的宾语,不与前后的词粘连,里面的符号也不是分句的切点。 */
 export function maskSymbolCode(text: string): string {
   // MUTATION-ANCHOR: M-CURN-SYMBOL-CODE(去掉 -> 「无 `* +`」被当成整个分句只有「无」)
   return mapInlineCode(text, (code) =>
-    /[\p{L}\p{N}]/u.test(code) || !/(?!`)[\p{P}\p{S}]/u.test(code) ? code : 'x'.repeat(code.length),
+    /[\p{L}\p{N}]/u.test(code) || !/(?!`)[\p{P}\p{S}]/u.test(code)
+      ? code
+      : ` ${'x'.repeat(code.length - 2)} `,
   );
 }
