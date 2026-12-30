@@ -3527,6 +3527,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 本节只含装配本身。§0–§24 原文不改,只在相关处加指向行。**生产入口不变、仍不可达**;换线是单独一次提交,须负责人授权。
 
 1. **不可达**:`cli/main.ts` 的 real 评测分支仍传 `realEvalUnreachable`,`cli/real-gate.ts` 对 eval 仍走恒拒额度端口(§19.26-wb)。`cmdEvalReal`(`cli/real-eval.ts`)在 `src/` 内零导入者,从 `cli/bin.ts` 沿导入图到不了它与 `cli/real-eval-budget.ts`。两条都由依赖闸钉住。
+   （状态：本条已由 §27 取代，生产入口已接上。）
 2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。打开发布版会照常写读取租约(§11.7);数据目录下的 `ledger/`、`eval/`、答题账本目录与 `run_id` 认领在第 11 步建立;其余步骤只读。
 
    | 步 | 核对 | 拒绝 |
@@ -3567,6 +3568,8 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
 §0–§25 原文不改，只在 §25 第 10 条加了一行指向。**换线不在本节**：生产入口照旧不可达，§25 第 1 条的两条依赖闸原样保留。
 
+（状态：换线见 §27。）
+
 1. **批准绑定被测发布版**：
    - 预算确认记录新增 2 版，只用于 `eval`：在 1 版的键之外加 `kw_budget_confirmation: 2`、`release_id`、`release_sha256`（信任锚的摘要），三键缺一或多出别的键都拒 `budget_shape`。1 版的键集与解析不变。
    - 1 版用于真评测恒拒 `E_REAL_BUDGET_UNCONFIRMED{release_unbound}`，先于额度端口与计划重算；不当作「未绑定」放行。`build` 的确认记录与行为不变，带 2 版的键拒。
@@ -3593,3 +3596,15 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    - 只读，不取锁，不改任何限额判定，也不是预算确认。两本账本照旧不合并（§25 第 10 条）。
 7. **仍缺**：换线本身；build 日额度不含答题当日用量；不同额度身份之间不合并核当日额度与并发。
 8. **锚点**：M-EVALBIND-V2-KEYSET、M-EVALBIND-V1-DENY、M-EVALBIND-ID、M-EVALBIND-SHA、M-EVALBIND-ANCHOR-ELIGIBLE、M-EVALBIND-ANCHOR-TUPLE；M-EVALFREEZE-SCORING-V2、M-EVALFREEZE-ATTRIBUTE、M-EVALFREEZE-CONFLICT-ATTRIBUTE、M-EVALFREEZE-OUT-LOCATION、M-EVALFREEZE-INPUT-OUTSIDE-REPO、M-EVALFREEZE-DIGEST-MATCH、M-EVALFREEZE-NO-CLOBBER、M-EVALFREEZE-READ-ONLY；M-EVALFLAGS-FIXTURE-DENY、M-EVALFLAGS-REQUIRED；M-EVALPORTS-WHOLE、M-EVALPORTS-EVAL-ONLY、M-EVALPORTS-MAIN-NONE；M-EVALK3-NOTE、M-EVALK3-DISTINCT-RUN、M-EVALK3-LIMITS、M-EVALK3-BALANCE、M-EVALK3-SHELL、M-EVALK3-REPORT-MISSING、M-EVALK3-RELEASE、M-EVALK3-IDENTITY、M-EVALK3-VERDICT-AGREE、M-EVALK3-ALL-THREE、M-EVALK3-SAME、M-EVALK3-WORST、M-EVALK3-STALE-REPORT、M-EVALK3-STOP、M-EVALK3-FORWARD、M-EVALK3-NO-ENV、M-EVALREAL-BALANCE-STOP、M-EVALREAL-BALANCE-TERMINAL；M-BUDGETTOTAL-EVAL-REPORT、M-BUDGETTOTAL-GRANT、M-BUDGETTOTAL-LEDGER-LEAF、M-BUDGETTOTAL-TORN、M-BUDGETTOTAL-REMAINING。见证：`test/real-corpus/budget-release.test.ts`、`test/cli/{real-eval-binding,release-anchor,eval-freeze,eval-real-flags,real-eval-ports,real-eval,budget-total}.test.ts`、`test/gates/eval-answer-deps.test.ts`、`test/ops/{eval-k3,eval-k3-launch}.test.ts`。
+
+## 27. 真评测换线（KW5；只增）
+
+负责人 2026-12-29 授权。§0–§26 原文不改；§19.16 第 34 条、§19.26-wb、§19.26-c6 第 2 条、§25 第 1 条与 §26 第 3、4、7 条里「评测在生产中不可达」的说法以本节为准。
+
+1. **入口**：真语料的 `kw eval` 依次做：旗标校验 → 读配置 → 三个真评测旗标（§26 第 3 条）→ `assembleRealEval` 完整闸 → 闸后回调里的 `cmdEvalReal`（§25）。前三步失败时没有读过任何环境变量。登记根由子进程一侧的核验器核，与 `build` 同一个。
+2. **额度件**：命令入口把 `realEvalPortsOf` 给出的额度端口与计划重算传给闸，这是唯一的来源。`cli/real-gate.ts` 自己不引真评测的模块；没收到注入件时评测仍恒拒 `port_not_wired`。
+3. **放行条件不变**：没有新开关、环境变量或旗标。请求发出之前必须齐全：语料锁、授权记录（含 `eval` 块）、验收记录、绑定被测发布版的 2 版预算确认、判定质量登记、`answer` 用途的审批、端点与凭据，以及登记落盘。任一不满足都在第一笔请求之前拒。
+4. **夹具评测不变**：非真语料仍只许 `fake` 或回放适配器，不经本节。`realEvalUnreachable` 已删除。
+5. **依赖闸**：`cli/real-eval.ts` 的导入者恰为 `cli/main.ts`；`cli/real-eval-budget.ts` 与 `cli/eval-attempt.ts` 的导入者仍恰为 `cli/real-eval.ts`；`cmdEvalReal` 在命令入口只出现在 `assembleRealEval` 的回调里。
+6. **未动的两项**：`build` 的日额度不含答题当日用量；不同额度身份之间不合并核当日额度与并发。
+7. **锚点**：M-EVALWIRE-PORTS、M-EVALWIRE-GATED、M-EVALWIRE-FLAGS；依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALWIRE-REACH。见证：`test/cli/real-eval-main.test.ts`、`test/cli/real-build-wiring.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps}.test.ts`。M-EVALPORTS-MAIN-NONE、M-EVALREAL-UNREACHABLE、M-S53B3B-EVAL-REAL-GATED 随换线退役。

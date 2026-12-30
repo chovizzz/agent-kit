@@ -1,15 +1,8 @@
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { httpWireVersion } from '../../src/adapters/registry.js';
-import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
 import type { CliHost } from '../../src/cli/host.js';
 import { cmdEvalReal, realEvalPortsOf } from '../../src/cli/real-eval.js';
 import { assembleRealEval } from '../../src/cli/real-gate.js';
 import type { RealEvalPorts } from '../../src/cli/real-gate.js';
-import { splitEndpoint } from '../../src/util/endpoint.js';
-import { sha256Hex } from '../../src/util/hash.js';
-import { TOOL_VERSION } from '../../src/util/versions.js';
-import { EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
 import {
   baseWorld,
   codeOfRun,
@@ -20,45 +13,13 @@ import {
   REG,
 } from '../helpers/real-eval-env.js';
 import type { Base, Case } from '../helpers/real-eval-env.js';
-import { CONFIG_PATH, ENDPOINT } from '../real-corpus/env.js';
+import { sealQuality } from '../helpers/real-eval-quality.js';
+import { CONFIG_PATH } from '../real-corpus/env.js';
 
 /**
  * KW5 C8(CONTRACT §26 第 4 条):`assembleRealEval` 的可注入额度件。不注入 = 现状(恒拒);两件同给 = 走完整闸并把通过物交给真装配。
- * 生产入口不传注入件(`test/gates/eval-answer-deps.test.ts`),这里只在测试里注入。全部离线。
+ * 生产入口传的就是 `realEvalPortsOf`(§27;从命令行走到底的用例在 `real-eval-main.test.ts`)。全部离线。
  */
-
-/** 冻结对集放进内存文件系统,质量报告与本次运行身份逐项一致:闸里的质量前置按真对集核。 */
-async function sealQuality(b: Base): Promise<void> {
-  const { s, cfg } = b;
-  for (const [rel, bytes] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
-    s.mem.writeFile(`/fx/judge-quality/${rel}`, bytes);
-  const { freeze, pairs } = await loadFrozenPairs({
-    fs: s.mem,
-    fixtureRoot: '/fx',
-  } as unknown as CliHost);
-  const rc = cfg.egress.real_corpus as {
-    judge_quality_report: { tool_version: string; prompt_version: string };
-  };
-  rc.judge_quality_report.tool_version = TOOL_VERSION;
-  rc.judge_quality_report.prompt_version = freeze.judge_prompt_version;
-  const n = (label: string): number => pairs.filter((p) => p.label === label).length;
-  s.writeQuality({
-    adapter: 'gateway',
-    model: 'm-v',
-    wire_version: httpWireVersion('gateway', undefined),
-    endpoint_origin_sha256: sha256Hex(splitEndpoint(ENDPOINT)?.origin ?? ''),
-    pairs_sha256: freeze.pairs_sha256,
-    prompt_version: freeze.judge_prompt_version,
-    thresholds: freeze.thresholds,
-    n_unsupported: n('unsupported'),
-    n_supported: n('supported'),
-    missed: 0,
-    false_rejected: 0,
-    recall: 1,
-    false_reject: 0,
-    verdict: 'PASS',
-  });
-}
 
 let made: Promise<Base> | undefined;
 const world = (): Promise<Base> =>

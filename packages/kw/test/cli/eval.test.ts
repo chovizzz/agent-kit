@@ -445,10 +445,9 @@ describe('real 语料:同真 build 的完整闸,恒不可达发送', () => {
     expect(w.factories).toEqual([]);
     expect(w.fetchCalls()).toBe(0);
     // 闸的第一步枚举变量**名**查未知的带外摘要名(既有行为,S5.2a);哨兵在此抛,之前没有任何取值。
-    // 走完全部闸、恰停在 port_not_wired 的用例在 real-build-wiring.test.ts
+    // 走完全部闸的用例在 real-eval-main.test.ts
     expect(w.envLog.violations).toEqual(['ownKeys']);
     expect(w.envLog.gets).toEqual([]);
-    expect(r.err).not.toContain('real_eval_unreachable');
     expect(`${r.out}${r.err}`).not.toContain(BODY_CANARY);
   });
 });

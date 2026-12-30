@@ -1,7 +1,7 @@
 /**
  * `kw eval` 真装配的额度件(CONTRACT §25):额度端口(已计额取自该额度身份的**答题账本**)与计划重算。
  * 都是既有实现的装配:`createQuotaBudgetPort` / `createAnswerQuotaChargedView` / `createRealPlanRecomputer`,这里不新造口径。
- * **生产入口没有接它**:`cli/real-gate.ts` 对 eval 仍走恒拒端口;本文件在 `src/` 内的唯一导入者是 `cli/real-eval.ts`,后者零导入者(依赖闸钉住)。
+ * 本文件在 `src/` 内的唯一导入者是 `cli/real-eval.ts`;`cli/main.ts` 经 `realEvalPortsOf` 把这两件交给闸(§27)。`cli/real-gate.ts` 自己不引它:没收到注入件时 eval 仍恒拒。
  */
 import { createAnswerQuotaChargedView, createFileAnswerLedgerDir } from '../budget/answer-daily.js';
 import { assertAncestorDir } from '../budget/today-read.js';
@@ -65,7 +65,7 @@ export const realEvalPlanOf = (
   io: Readonly<{ fs: FsPort; clock: Clock }>,
 ): ReturnType<typeof createRealPlanRecomputer> => createRealPlanRecomputer(io);
 
-/** 换线时交给 `assembleRealEval` 的两件(CONTRACT §26 第 4 条);由 `cli/real-eval.ts` 转出,本文件的导入者不变。 */
+/** 交给 `assembleRealEval` 的两件(CONTRACT §26 第 4 条、§27);由 `cli/real-eval.ts` 转出,本文件的导入者不变。 */
 export const realEvalPortsOf = (
   host: CliHost,
   cfg: ValidatedConfig,

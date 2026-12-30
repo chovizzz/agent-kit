@@ -34,13 +34,14 @@ import {
 } from './real-build.js';
 import { createEstimateReportSink } from './estimate-report-out.js';
 import { runRealEstimate } from './real-estimate.js';
-import { cmdEvalFake, evalArgsOf, realEvalUnreachable } from './eval-run.js';
+import { cmdEvalFake, evalArgsOf } from './eval-run.js';
 import { evalEstimateArgsOf } from './eval-estimate-args.js';
 import { evalRealFlagsOf } from './eval-real-flags.js';
 import { cmdEvalFreeze, evalFreezeArgsOf } from './eval-freeze.js';
 import { budgetTotalArgsOf, runBudgetTotal } from './budget-total.js';
 import { confirmationFieldsOf, testedReleaseAnchor } from './release-anchor.js';
 import { runRealEvalEstimate } from './real-eval-estimate.js';
+import { cmdEvalReal, realEvalPortsOf } from './real-eval.js';
 import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
@@ -581,25 +582,33 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         // 旗标先校验(缺 -> E_REFUSED,不读配置、不碰 env);`--config` 必须显式给(不回退 KW_CONFIG)
         const a = evalArgsOf(c, p.config);
         const { cfg, configPath } = await readConfig(host, p.config);
-        // 三个真评测旗标:real 必带且形状合法(换线之前核完即弃),夹具带了就拒;都在读任何 env 之前
-        evalRealFlagsOf(c, cfg.project.corpus);
-        // 真语料:同真 build 的完整闸,恒停 port_not_wired;非 real:只许夹具 + fake / 回放适配器
-        if (cfg.project.corpus === 'real')
+        // 三个真评测旗标:real 必带且形状合法,夹具带了就拒;都在读任何 env 之前(此处返回 null = 夹具)
+        // MUTATION-ANCHOR: M-EVALWIRE-FLAGS(挪到过闸之后 -> 缺发布版 / 登记旗标时已经读过环境变量)
+        const real = evalRealFlagsOf(c, cfg.project.corpus);
+        // 真语料(§27):同真 build 的完整闸,额度端口与计划重算取评测自己的那一份;过闸后才进真装配。非 real:只许夹具 + fake / 回放适配器
+        if (real !== null) {
+          const { release_id, ...flags } = real;
+          const verifyRoot = registryRootVerifierOf(host, cfg);
+          // MUTATION-ANCHOR: M-EVALWIRE-PORTS(不传额度件 -> 恒停 port_not_wired;换成放行的端口 -> 未签预算也发请求)
+          const ports = realEvalPortsOf(host, cfg);
+          const paths = {
+            lock: a.evalLock,
+            lockDigest: a.evalLockSha256,
+            questions: a.questions,
+            controlScript: a.controlScript,
+          };
+          // MUTATION-ANCHOR: M-EVALWIRE-GATED(绕过 assembleRealEval 直接装配 -> 真评测不经闸)
           return await assembleRealEval(
             host,
             cfg,
             configPath,
-            {
-              paths: {
-                lock: a.evalLock,
-                lockDigest: a.evalLockSha256,
-                questions: a.questions,
-                controlScript: a.controlScript,
-              },
-              evalMaxTokens: a.evalMaxTokens,
-            },
-            realEvalUnreachable,
+            { paths, evalMaxTokens: a.evalMaxTokens, ports },
+            (pass) =>
+              cmdEvalReal(host, cfg, a, pass, { flags, release_id, verifyRoot }, (f) =>
+                emit(host, p.json, f),
+              ),
           );
+        }
         return await cmdEvalFake(host, cfg, a, (f) => emit(host, p.json, f));
       }
       case 'export':

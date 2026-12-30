@@ -1,6 +1,6 @@
 /**
  * `createQuotaBudgetPort`(CONTRACT §19.24b,S5.2c-1b):真语料 build / eval 的额度端口真实现,与恒拒的 `denyAllBudgetPort` 并存;
- * 生产取值点 = `cli/real-gate.ts`(§19.26-wb 已换线,只给 build);另一个值导入者 `cli/real-eval-budget.ts` 属真评测装配(§25),从命令入口不可达。依赖闸钉住恰这两处。
+ * 生产取值点 = `cli/real-gate.ts`(§19.26-wb 已换线,只给 build);另一个值导入者 `cli/real-eval-budget.ts` 属真评测装配(§25、§27)。依赖闸钉住恰这两处。
  * `approve` 无副作用(**不占额度**;占用发生在逐笔预留,与「先预留再发送」一致),按序:
  *   0. 请求自洽:缺 `plan` -> `plan_unwired`;额度身份不等于确认记录推出的身份 -> `quota_unbound`;计划种类不等于请求种类 -> `plan_changed`;
  *   1. 计划重算一致:计划由自身字段重建后与请求字节全等(不可被调用方伪造 / 改小),`plan.digest` = 计划摘要 = 确认记录里的 `plan_sha256`,否则 `plan_changed`;

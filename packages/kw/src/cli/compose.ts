@@ -635,7 +635,7 @@ function realBuildApproval(
  * `kw eval` 真装配的受闸入口(CONTRACT §25):只收 kind `eval` 的通过物,发送授权**只含 `answer`**(通过物的用途里还有 extract / verify,这里不带),
  * 端点 / 审批 / 模型表 / 协议都取通过物;适配器是评测自己的实例,答题模型名取冻结锁(先核等于配置里的那个)。
  * 对非回环 `responses` 的放行前提与 build 受闸入口相同:通过物已签发、随后必经登记(`attemptGuard`)与出站扫描才会有请求。
- * 生产入口不可达:唯一调用方 `cli/real-eval.ts` 在 `src/` 内没有导入者(依赖闸钉住)。
+ * 唯一调用方是 `cli/real-eval.ts`(依赖闸钉住)。
  */
 export function approveForRegisteredEval(
   cfg: ValidatedConfig,

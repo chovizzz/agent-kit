@@ -1,11 +1,10 @@
 /**
  * `kw eval`(CONTRACT §19.16 续三,S5.3b-3b)。组合根层:读输入、装配两臂 / 管线 / 答题账本、跑评测、写报告。
  *
- * **只许夹具 + fake / 回放适配器**:
+ * **本模块只许夹具 + fake / 回放适配器**:
  * - 非 real:任何会构造真传输的适配器在读任何 env、构造任何工厂之前拒(`E_REFUSED{eval_adapter_not_fake}`);本模块**不读任何环境变量**
  *   (配置路径只来自 `--config` 旗标,不回退 `KW_CONFIG`);
- * - real:`assembleRealEval` 过完整闸后**恒停**在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`(生产额度端口恒拒、凭据检查恒假),
- *   闸后回调 `realEvalUnreachable` 不构造任何东西、只抛错——real 路径没有任何可达的发送。
+ * - real:不经本模块;`cli/main.ts` 过完整闸(`assembleRealEval`)后进 `cli/real-eval.ts`(CONTRACT §25、§27)。
  * 判分在本地(`eval/scoring.ts`):本命令**不新增**发往端点的判分调用(`eval_judge` 桶恒空)。
  * 本命令单次运行只产出**一个 attempt 的报告**,不声称完成 k=3 登记(S5.2b)。
  */
@@ -37,7 +36,6 @@ import { overlaps } from '../paths/guard.js';
 import type { PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
-import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { enumerateSource, openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
@@ -98,13 +96,6 @@ export function evalArgsOf(
   if (!Number.isSafeInteger(evalMaxTokens) || evalMaxTokens < 1)
     throw new KwError('E_CONFIG', { path: '--eval-max-tokens', reason: 'bad_value' });
   return { questions, evalLock, evalLockSha256, controlScript, out, evalMaxTokens };
-}
-
-/** real 分支过闸后的回调:生产接线下不可达;万一被调用也只抛错(不构造适配器 / 传输 / 管线,不读任何东西)。 */
-// MUTATION-ANCHOR: M-S53B3B-EVAL-REAL-GATED(real eval 的闸后回调改为真装配 / 绕过闸直接装配 -> real 路径可达发送)
-export function realEvalUnreachable(pass: RealCorpusPass): never {
-  void pass;
-  throw new KwError('E_INTERNAL', { reason: 'real_eval_unreachable' });
 }
 
 const IN_MAX = 1024 * 1024;
