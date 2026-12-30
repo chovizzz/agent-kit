@@ -391,6 +391,18 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 - 按第 2 步直接复制装的:确认 `~/.claude/skills/kw` 是从 kw 复制的,再删掉它。
 - 经 skills-hub 装的:执行 `npx @geoly-ai/skills-hub remove kw --clients claude`,不要手工删目录。
 
+## 来源的两个可选设置
+
+两项都写在 `sources[]` 的某一条里,都只能用于 `markdown` 和 `text` 来源。不写就按严格规则处理。
+
+- `currency: stated`:原文只陈述一个值、没有写明「现行」或「已生效」时,也允许把它算作现行。缺省是 `explicit`,原文必须写明生效。
+- `subject`:原文没有写出所讲对象的名字时,说明这个来源讲的是谁。写法如 `subject: { type: repo, key: my-project }`。`type` 必须是 `project.entity_types` 里登记过的类型。它只是提示,每条事实仍要逐项核对。
+
+**`currency: stated` 没有通过真实文档的验收。** 我们用一套真实文档试过一次:多数值仍没有被算作现行,没有达到事先定下的标准,问答评测因此没有进行。之后改过两轮规则,改动时已经看过那次的结果,所以不能再用同一套题证明有效。打开之前要知道:
+
+- 过时的、只在特定条件下成立的值,有可能被显示为现行。请只对持续维护、内容当前有效的文档打开,并人工核对结果。
+- 声明了 `subject` 的来源改用新版判定提示词,这版提示词还没有真实模型的质量报告。取得报告之前,用真实语料构建会被拒绝。
+
 ## 版本对应
 
 `kw --version` 输出包版本、帧协议版本 `proto` 与写入用的 `kw_contract`;`kw --version --json` 另给可读的 `kw_contract` 集合与配置文件版本。
@@ -400,12 +412,15 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 | 0.0.0 | 2 | 3 | 1, 2, 3 | 2 |
 | 0.1.0-rc.0 | 2 | 3 | 1, 2, 3 | 2 |
 | 0.1.0-rc.1 | 2 | 3 | 1, 2, 3 | 2 |
+| 0.1.0-rc.2 | 2 | 3 | 1, 2, 3 | 2 |
+
+0.1.0-rc.1 没有发布到 npm,它的改动都在 0.1.0-rc.2 里。
 
 ssh 两端按 `proto` 逐字相等判断能否连接,不相等时报 `E_BACKEND_PROTO`。`proto` 或 `kw_contract` 升级时,全体成员与存放主机先一起升级到同一版本,再构建。
 
 ### 退回旧版本
 
-构建过含 `currency: stated` 来源的项目,不要在同一个 `data_dir` 与本机存放目录上改用旧版 kw 继续构建。旧版读不了这种快照:
+构建过含 `currency: stated` 或 `subject` 来源的项目,不要在同一个 `data_dir` 与本机存放目录上改用旧版 kw 继续构建。旧版读不了这种快照:
 
 - `kw build --rebuild` 报 `E_SNAPSHOT_MISMATCH`,`reason` 为 `manifest_shape`,不写入。
 - 普通构建会成功,但识别不了文件改名。改名后的内容会被当作新证据,本该停在「来源已丢失,待确认」的值可能重新显示为现行。
