@@ -78,7 +78,7 @@ describe('提示词版本由配置决定', () => {
       verify: sha256Hex(judgePromptOf(true).system),
     }).toEqual({
       extract: 'a42c83b972db75fba379fe9bbd0a2b25e265c37b4f59c416e7fa32257fc906c8',
-      verify: 'PENDING',
+      verify: 'ca7015f5bf0787d807a9f08f22be376e116aaed4746bcb26271448872938ce8d',
     });
   });
   it('第 4 版只改版本行与三条规则,其余各行与第 3 版相同', () => {
