@@ -350,4 +350,53 @@ describe('PC4 统领文字:加否定效力词必不提升,加说别的事的否�
       { numRuns: 200, seed: 20261233 },
     );
   });
+  it('效力词被括注拆开:照样拦', async () => {
+    const SPLIT = [
+      ...[
+        ['不', '支持'],
+        ['无法', '采用'],
+        ['未', '批准'],
+        ['不会', '采用'],
+      ],
+      ...[
+        ['do not', 'use'],
+        ['is not', 'supported'],
+        ['must never', 'be used'],
+      ],
+    ] as Array<[string, string]>;
+    const ASIDE = ['(任何情况)', '（甲(乙)丙）', ' (under any circumstances) ', '(甲)(乙)'];
+    await holds(
+      fc.asyncProperty(
+        place.filter(applies),
+        fc.constantFrom(...SPLIT),
+        fc.constantFrom(...ASIDE),
+        async (p, [a, b], aside) => {
+          // MUTATION-ANCHOR: M-CURN-ASIDE
+          expect(hitsWith(p, ` ${a}${aside}${b} `)).toContain('negation_unclear');
+          return Promise.resolve();
+        },
+      ),
+      { numRuns: 400, seed: 20261234 },
+    );
+  });
+  it('「不…的」接名词:值的统称必拦,别的名词不受影响', async () => {
+    const PRED = ['不合格', '未核实', '不支持', '无效', '未授权'];
+    const OTHER = ['归档文件', '工单', '访客'];
+    const VALUE = ['值', '取值', '参数', '配置', '版本', '选项', '写法', '用法', '做法', '方案'];
+    const at = fc.record({
+      pred: fc.constantFrom(...PRED),
+      noun: fc.constantFrom(...OTHER, ...VALUE),
+      where: fc.constantFrom('heading' as const, 'lead' as const),
+    });
+    await holds(
+      fc.asyncProperty(at, async ({ pred, noun, where }) => {
+        // MUTATION-ANCHOR: M-CURN-VALUE-NOUN
+        const extra = where === 'heading' ? `、${pred}的${noun}` : `,另有${pred}的${noun}`;
+        const hits = hitsWith({ where, gap: 2, table: false }, extra);
+        expect(hits).toEqual(VALUE.includes(noun) ? ['negation_unclear'] : []);
+        return Promise.resolve();
+      }),
+      { numRuns: 400, seed: 20261235 },
+    );
+  });
 });

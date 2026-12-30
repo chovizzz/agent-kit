@@ -231,3 +231,154 @@ describe('反引号里的路径与标识符不算草案词', () => {
   it('只影响草案词:旧值照样看得见反引号里的字', () =>
     expect(hitsOf(doc('`legacy/a.yaml`'), L, '24')).toEqual(['stale_context']));
 });
+
+/** 第二轮修复(契约 §28 第 2 到 7 条):每组误放都有负例,每组误拦正反都有。 */
+describe('带单位的枚举:统领它的否定管到每一项', () => {
+  // MUTATION-ANCHOR: M-CURN-LIST-ITEM
+  it.each<Block>([
+    ['否定在前', zh('配置里没有 16 批, 24 批, 32 批。'), '24 批', '24', NU],
+    ['否定在后', zh('可选的 16 批, 24 批, 32 批都没有写进配置。'), '24 批', '24', NU],
+    ['否定在后,值是第一项', zh('可选的 16 批, 24 批, 32 批都没有写进配置。'), '16 批', '16', NU],
+    ['只有两项', zh('可选的 16 批, 24 批都没有写进配置。'), '16 批', '16', NU],
+    ['单位是两个词', zh('配置里没有 16 个 worker, 24 个 worker。'), '24 个 worker', '24', NU],
+    [
+      '单位很长但两项相同',
+      zh('配置里没有 16 个并发写入连接, 24 个并发写入连接。'),
+      '24 个并发写入连接',
+      '24',
+      NU,
+    ],
+    ['带「第」', zh('文档里没有第 16 批, 第 24 批。'), '第 24 批', '24', NU],
+    ['英文', en('There are no 16 shards, 64 shards or 128 shards.'), '64 shards', '64', NU],
+  ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+  it.each<Pass>([
+    ['值前面有自己的主语', zh('没有重试机制,批量上限为 24 批。'), '批量上限为 24 批', '24'],
+    [
+      '值后面有自己的谓语',
+      zh('没有重试机制,24 个并发写入连接同时工作。'),
+      '24 个并发写入连接同时工作',
+      '24',
+    ],
+    ['英文有谓语', en('There is no cache, 64 shards handle all traffic.'), '64 shards', '64'],
+  ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
+});
+
+describe('括注不切断它前后的文字', () => {
+  // MUTATION-ANCHOR: M-CURN-ASIDE
+  it.each<Block>([
+    ['英文标题', under('Do not (under any circumstances) use'), L, '24', NU],
+    ['英文标题,被动', under('Must never (even in tests) be used'), L, '24', NU],
+    ['英文标题,括注在动词中间', under('Sizes must not be (knowingly) used'), L, '24', NU],
+    ['英文标题,两处括注', under('Sizes should (all) never (ever) be used'), L, '24', NU],
+    ['中文标题', under('取值不(再)支持'), L, '24', NU],
+    ['中文标题,全角', under('取值无法（在任何机房）采用'), L, '24', NU],
+    ['中文引导段', under('取值', '取值不能算(无论何时)有效。'), L, '24', NU],
+    ['同句其余分句', en(`The ${E}, and is not (yet) approved.`), E, '64', NU],
+    ['同句其余分句,中文', zh(`${L},也不会(在任何机房)采用。`), L, '24', NU],
+    ['值与否定隔着括注', zh(`${L}(按请求统计)并没有保留。`), L, '24', NU],
+    ['否定与值隔着括注', zh('没有写明(见附录)的上限为 24 个。'), '上限为 24 个', '24', NU],
+  ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+  // MUTATION-ANCHOR: M-CURN-CUT-SHORT
+  it.each<Block>([
+    ['逗号插入语', under('Do not, under any circumstances, use'), L, '24', NU],
+    ['破折号插入语', under('Must never — even in tests — be used'), L, '24', NU],
+    ['同句', en(`The ${E}, and must never, even in tests, be used.`), E, '64', NU],
+  ])('否定停在半句上,拦:%s', (_n, text, quote, value, hits) =>
+    expect(hitsOf(text, quote, value)).toEqual(hits),
+  );
+  it.each<Pass>([
+    ['括注自己说别的事', zh(`检索(不用类型检查)的${L}。`), `的${L}`, '24'],
+    ['标题里的括注说别的事', under('取值(不用类型检查)一览'), L, '24'],
+  ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
+});
+
+describe('只有真正的行内代码才豁免草案词', () => {
+  const doc = (s: string): string => `# 检索\n\n先读 ${s} 里的说明。\n\n${L}。\n`;
+  // MUTATION-ANCHOR: M-CURN-INLINE-CODE
+  it.each([
+    ['两边都转义', doc('\\` drafts/a.yaml \\`')],
+    ['只转义开头', doc('\\`drafts/a.yaml`')],
+    ['转义的后面跟着真代码', doc('\\` drafts/a.yaml `b`')],
+    ['转义的一对,旁边有真代码', doc('`b` \\` drafts/a.yaml \\`')],
+    ['代码跨行,配对错开', doc('`b\n` drafts/a.yaml `c`')],
+    ['标题', `# \\\` draft.md \\\`\n\n${L}。\n`],
+    ['文件开头,离值很远', `# 甲\n\n\\\` draft.md \\\`\n\n乙。\n\n丙。\n\n## 检索\n\n${L}。\n`],
+  ])('仍算草案:%s', (_n, text) => expect(hitsOf(text, L, '24')).toEqual(['draft']));
+  it.each([
+    ['反斜线自己被转义', doc('\\\\`drafts/a.yaml`')],
+    ['代码里的反斜线不转义', doc('`a\\` 与 `drafts/a.yaml`')],
+    ['旁边有转义的一对', doc('\\`甲\\` 与 `drafts/a.yaml`')],
+    ['文件开头还有代码块', `# 甲\n\n见 \`drafts/a.yaml\`。\n\n\`\`\`sh\nls\n\`\`\`\n\n${L}。\n`],
+  ])('不算:%s', (_n, text) => expect(hitsOf(text, L, '24')).toEqual([]));
+});
+
+describe('「非」「not」「non-」后面只是另一个数', () => {
+  // MUTATION-ANCHOR: M-CURN-OTHER-NUMBER
+  it.each<Pass>([
+    ['汉字数字', zh(`${L},非三十二个。`), L, '24'],
+    ['汉字数字,没有单位', zh(`${L},非三十二。`), L, '24'],
+    ['汉字数字,一位', zh(`${L},非六个。`), L, '24'],
+    ['两个数', zh(`${L},非 32 个或 48 个。`), L, '24'],
+    ['英文 non-', en(`The ${E}, non-32.`), E, '64'],
+    ['英文 not', en(`The ${E}, not 32 connections.`), E, '64'],
+  ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
+  it.each<Block>([
+    ['以数字字开头的普通词', zh(`${L},非一线机房。`), L, '24', NU],
+    ['非三方', zh(`${L},非三方组件。`), L, '24', NU],
+    ['非十分', zh(`${L},非十分必要。`), L, '24', NU],
+    ['数只是限定语的一部分', zh(`${L},非 32 位系统。`), L, '24', NU],
+    ['英文限定语', en(`The ${E}, non-32-bit hosts.`), E, '64', NU],
+    ['英文限定语 not', en(`The ${E}, not 32-bit hosts.`), E, '64', NU],
+  ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+});
+
+describe('否定词后面是只含符号的行内代码:有宾语', () => {
+  // MUTATION-ANCHOR: M-CURN-SYMBOL-CODE
+  it.each<Pass>([
+    ['引导段', under('取值', '均为固定写法,无 `* +`。'), L, '24'],
+    ['引导段,动词', under('取值', '均为固定写法,不使用 `*`。'), L, '24'],
+    ['符号本身是句末符', under('取值', '均为固定写法,无 `?`。'), L, '24'],
+    ['符号本身是分句符', under('取值', '均为固定写法,无 `[]`、`|` 写法。'), L, '24'],
+    ['标题', under('无 `^` `~`'), L, '24'],
+    ['英文', under('取值', 'Pinned sizes, no `*`.'), L, '24'],
+    ['同句', zh(`${L},无 \`* +\`。`), L, '24'],
+  ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
+  it.each<Block>([
+    ['只有「无」', under('取值', '均为固定写法,无。'), L, '24', NU],
+    ['只有「不用」', under('取值', '均为固定写法,不用。'), L, '24', NU],
+    ['反引号里的「无」', under('取值', '均为固定写法,`无`。'), L, '24', NU],
+    ['符号没写成代码', under('取值', '均为固定写法,无 +。'), L, '24', NU],
+    ['反引号是转义的', under('取值', '均为固定写法,无 \\`+\\`。'), L, '24', NU],
+    ['效力词不看宾语', under('取值', '均为固定写法,禁止 `*`。'), L, '24', NU],
+    ['同句只有「无」', zh(`${L},无。`), L, '24', NU],
+  ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+});
+
+describe('统领文字里作定语的否定', () => {
+  // MUTATION-ANCHOR: M-CURN-ATTRIBUTIVE
+  it.each<Pass>([
+    ['并列的后一项', under('等待中的任务与不合格的归档文件'), L, '24'],
+    ['单独一项', under('不合格的归档文件'), L, '24'],
+    ['介词之后', under('关于未核实的工单'), L, '24'],
+    ['两处定语', under('未授权的访客、不合格的工单'), L, '24'],
+    ['引导段', under('取值', '本节整理不合格的归档文件。'), L, '24'],
+    ['英文 non-', under('Non-compliant archives'), L, '24'],
+    ['英文 invalid', under('Running jobs and invalid archives'), L, '24'],
+  ])('修饰另一个名词,放行:%s', (_n, text, quote, value) =>
+    expect(hitsOf(text, quote, value)).toEqual([]),
+  );
+  // MUTATION-ANCHOR: M-CURN-VALUE-NOUN
+  it.each([
+    ...['不支持的版本', '不合规的取值', '未验证的参数', '未核实的上限', '不推荐的做法'],
+    ...['不合格的归档文件与取值', '不合格的归档文件、版本', '未验证的归档方案'],
+    ...['Unsupported versions', 'Non-compliant values', 'Invalid archives, versions and flags'],
+  ])('修饰的是值的统称,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
+  it.each([
+    ...['归档文件不合格', '以下内容不合规', '不合格的归档文件不予采纳', '不合格归档文件'],
+    // 判断句、来源:说的是后面的值本身
+    ...['均为未核实的归档文件', '摘自未核实的会议纪要', '不合格的'],
+    ...['请勿使用未核实的归档文件', '以下未核实的归档文件', '非华东的机房'],
+    ...['Archives are non-compliant', 'Unsupported in all regions', 'Do not use invalid archives'],
+    ...['Taken from invalid archives', 'Non-production clusters'],
+  ])('谓语、来源、范围限定与分不清的,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
+});
