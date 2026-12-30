@@ -1660,12 +1660,13 @@ describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约�
     untouched(w, 'drift');
   });
   it('原版本的质量报告不能放行声明了主体的真构建;换成主体对集的报告后越过质量闸', async () => {
-    const { s, host } = await legit();
+    const { s } = await legit();
     for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality-subject')))
       s.mem.writeFile(`${FX}/judge-quality-subject/${rel}`, b);
     declare(s, CRANE);
     s.over.acceptance = { sources_currency_sha256: pinFor(CRANE) };
     s.seal();
+    const { host } = hostOf(s); // 带外摘要在这里取,要在重新封存之后
     const gate = () => outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
     expect(await gate()).toMatchObject({
       code: 'E_REAL_CORPUS_GATE',

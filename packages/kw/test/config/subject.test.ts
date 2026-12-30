@@ -44,8 +44,8 @@ describe('sources[].subject', () => {
       );
   });
   it('严格两键:多一个键、缺一个键都拒', async () => {
-    expect((await rejects(withSubject('{"type":"task","key":"a","note":"x"}'))).code).toBe(
-      'E_CONFIG_UNKNOWN_KEY',
+    expect(await rejects(withSubject('{"type":"task","key":"a","note":"x"}'))).toEqual(
+      at('.note', 'unknown_key'),
     );
     for (const half of ['{"type":"task"}', '{"key":"a"}'])
       expect((await rejects(withSubject(half))).code, half).toBe('E_CONFIG_HALF');
@@ -78,7 +78,8 @@ describe('sources[].subject', () => {
     );
     const strict = withSubject(decl('task', 'Paper Crane')).replace(
       '      attributes: [status, owner]',
-      "      attributes: [status, owner]\n      key: { pattern: '^[a-z-]+$' }",
+      // 用函数给替换文本:文本里的 $' 会被 String.replace 当成特殊记号
+      () => "      attributes: [status, owner]\n      key: { pattern: '^[a-z-]+$' }",
     );
     expect(await rejects(strict)).toEqual(at('.key', 'key_pattern'));
   });

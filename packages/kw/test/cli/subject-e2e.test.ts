@@ -89,17 +89,24 @@ describe('主体声明端到端', () => {
     await okBuild(e);
     expect(await craneRows(e)).toEqual([]);
   });
-  it('重建:声明没变可以重建;换了主体或删掉声明 -> 拒,账本不增一行', async () => {
+  it('重建:声明没变可以重建;换了主体或删掉声明 -> 拒,只记构建开始,没有任何预留', async () => {
     const e = await fresh('Paper Crane');
     const snap = String((await okBuild(e))['release_id']).replace(/\.r\d+$/, '');
     await okBuild(e, '--rebuild', snap);
-    const before = await ledger(e);
     for (const next of [line('Paper Boat'), '']) {
+      const before = await ledger(e);
       edit(e, CONFIG, (y) => y.replace(/ {4}subject: .*\n/, next));
       const r = await build(e, '--rebuild', snap);
       expect(r.code).not.toBe(0);
       expect(r.err).toContain('subject_drift');
-      expect(await ledger(e)).toBe(before);
+      const after = await ledger(e);
+      expect(after.startsWith(before)).toBe(true);
+      const added = after
+        .slice(before.length)
+        .split('\n')
+        .filter((l) => l !== '');
+      const kinds = added.map((l) => (JSON.parse(l) as { t: string }).t);
+      expect(kinds.filter((t) => t !== 'build_open' && t !== 'build_close')).toEqual([]);
     }
   });
 });

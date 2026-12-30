@@ -1,5 +1,5 @@
 {
-  "pairs_sha256": "a93bed11f88d2ce88677e552bbb93150aadab68ddc10eba58382eea447bf5b14",
+  "pairs_sha256": "0e09b2904f67e65c0a107beddd06e8ac43da653fa3a59eef60a21945fc40b73a",
   "dev_sha256": "2949e7cf949e810777f0d804ab38a14ba7806c2b0fa7131037b6ce3db225b7b2",
   "thresholds": {
     "unsupported_recall_min": 0.9,

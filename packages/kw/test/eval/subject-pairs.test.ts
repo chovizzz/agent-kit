@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { httpWireVersion } from '../../src/adapters/codecs.js';
 import { loadFrozenPairs } from '../../src/cli/judge-pairs-load.js';
 import { syntheticPlansOf } from '../../src/cli/synthetic-plans.js';
 import {
@@ -240,7 +241,7 @@ describe('报告与计划', () => {
   it('两份对集的计划各带自己的提示词版本,摘要不同', () => {
     const planOf = (x: { freeze: typeof freeze; pairs: JudgePair[] }) =>
       syntheticPlansOf({
-        wire: 'chat-completions-v1',
+        wire: httpWireVersion('gateway'),
         verifyModel: 'm',
         boundModels: ['m'],
         retryMax: 1,

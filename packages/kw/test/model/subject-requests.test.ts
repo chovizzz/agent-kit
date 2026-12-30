@@ -72,7 +72,10 @@ describe('提示词版本由配置决定', () => {
     expect({
       extract: sha256Hex(extractSystemOf(V4)),
       verify: sha256Hex(judgePromptOf(true).system),
-    }).toEqual({ extract: 'PENDING', verify: 'PENDING' });
+    }).toEqual({
+      extract: 'a42c83b972db75fba379fe9bbd0a2b25e265c37b4f59c416e7fa32257fc906c8',
+      verify: '4f06c744772ae13a5828612aecd4d6eec52d4164a9d80579a03b588d6d63ef6d',
+    });
   });
   it('第 4 版只改版本行与三条规则,其余各行与第 3 版相同', () => {
     const a = extractSystemOf(V3).split('\n');

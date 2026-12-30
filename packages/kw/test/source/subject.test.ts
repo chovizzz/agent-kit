@@ -63,7 +63,7 @@ describe('写法', () => {
     expect(snap.manifest.kw_contract).toBe(5);
     expect(currencyOf(snap.manifest, 's0')).toBe('stated');
     expect(await reread(w, snap, 5)).toEqual(OK);
-    expect(manifestVersionFor([{ ...(snap.manifest.sources[1] as never) }])).toBe(3);
+    expect(manifestVersionFor(snap.manifest.sources.slice(1))).toBe(3);
   });
 });
 

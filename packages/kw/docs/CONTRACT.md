@@ -3616,7 +3616,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 §0–§27 原文不改，只在 §24 第 2、5 条加了指向行（§28 由另一处并行改动使用）。有的文档通篇讲同一个主体，但段落里不写它的名字；这类段落的事实此前抽不出来，或者被挂到文件名上。本节让配置写明「这个来源讲的是谁」，同时收紧作用域与计数值两条抽取规则。
 
 1. **配置键**：`sources[].subject: {type, key}`，可选。
-   - 严格两键：多一个键 → `E_CONFIG_UNKNOWN_KEY`，缺一个 → `E_CONFIG_HALF`。
+   - 严格两键：多一个键 → `E_CONFIG{reason:'unknown_key'}`，缺一个 → `E_CONFIG_HALF`。
    - `type` 须在 `project.entity_types` 里登记，否则 `unknown_entity_type`；`format` 只许 `markdown`、`text`，否则 `not_for_format`（结构化记录的实体由记录决定）。
    - `key` 须能通过绑定阶段对候选键的同一套规则：符合该类型的键模式（`key_pattern`），不以 `d:`、`r:` 开头（`reserved_key_prefix`），规范 JSON 里不超过 254 字节，加上 `k:` 前缀后等于绑定上限 256。
    - 两个字符串都不得为空白，不得含控制符、格式符（零宽、双向控制）、行或段分隔符、孤立代理项，否则 `bad_text`。
