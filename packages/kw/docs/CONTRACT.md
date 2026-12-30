@@ -3702,3 +3702,4 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - 请求与提示词：M-SUBJ-CHUNK、M-SUBJ-HEADER-JSON、M-SUBJ-JUDGE-REQ、M-SUBJ-EXTRACT-VERSION、M-SUBJ-JUDGE-VERSION、M-SUBJ-PROMPT-MISMATCH、M-SUBJ-EXTRACT-CONDITION、M-SUBJ-COUNT-RULE、M-SUBJ-SCOPE-RULE、M-SUBJ-JUDGE-OTHER-ENTITY、M-SUBJ-CACHE-KEY、M-SUBJ-ESTIMATE。
     - 绑定与质量：M-SUBJ-PIN-DIGEST、M-SUBJ-PIN-ABSENT、M-SUBJ-PROV-PAIRED、M-SUBJ-PROV-CLOSE、M-SUBJ-PROV-CHUNK、M-SUBJ-PROV-REQUEST、M-SUBJ-QUALITY-SET、M-SUBJ-PAIRS-VERSION、M-SUBJ-PAIR-KEYS、M-SUBJ-PAIR-COVERAGE、M-SUBJ-PAIR-ENTITY-SCORED、M-SUBJ-QUALITY-SNAPSHOT、M-SUBJ-PAIR-REQUEST。
     - 见证：`test/config/subject.test.ts`、`test/source/subject.test.ts`、`test/real-corpus/subject-pin.test.ts`、`test/model/{no-subject-bytes,subject-requests,subject-provenance}.test.ts`、`test/evidence/subject.test.ts`、`test/eval/subject-pairs.test.ts`、`test/cli/{subject-e2e,real-build-wiring}.test.ts`。
+13. **验收状态**：`currency: stated` 没有通过真实语料验收，§28 与本节是看过那次产出之后改的，不构成通过的证据。详见 `KW5-CURRENT-PLAN.md`。
