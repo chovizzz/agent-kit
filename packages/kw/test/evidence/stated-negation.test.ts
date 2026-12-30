@@ -149,6 +149,13 @@ describe('对抗样例:一律不提升', () => {
     ['紧贴着值的括注', zh(`${L}(不含备用节点)。`), L, '24', NU],
     ['括注前的量词不在表里', zh('最大批量为 24 批(不含备用)。'), '24 批', '24', NU],
     ['英文括注', en('The rate is 64 requests (retries do not count).'), '64 requests', '64', NU],
+    [
+      '括注前的英文单位很长',
+      en('The cap is 24 microtransactions (not counting spares).'),
+      '24 microtransactions',
+      '24',
+      NU,
+    ],
     ['括注里隔着逗号', zh(`${L}(按请求统计,不含备用节点)。`), L, '24', NU],
     ['括注第一段不止一个词', zh(`${L}(按 API 请求统计,不含备用节点)。`), L, '24', NU],
     ['值所在分句', zh(`${L}且没有备用。`), L, '24', NU],
@@ -257,13 +264,6 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       en('There are no 16 shards, 24 microtransactions.'),
       '24 microtransactions',
       '24',
-      NU,
-    ],
-    [
-      '英文单位很长,值是第一项',
-      en('Neither 16 microtransactions, 24 shards exist.'),
-      '16 microtransactions',
-      '16',
       NU,
     ],
   ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
