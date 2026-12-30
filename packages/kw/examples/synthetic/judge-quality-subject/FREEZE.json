@@ -1,6 +1,6 @@
 {
-  "pairs_sha256": "1db9fc835ad9ff7d6a0591d338f35bd8a97a8274efc359a8210e87b766207fe6",
-  "dev_sha256": "7da505dc2093e5564428d4461f03600d0e465745fdb10cfc61bb786dd6ebbe2b",
+  "pairs_sha256": "a93bed11f88d2ce88677e552bbb93150aadab68ddc10eba58382eea447bf5b14",
+  "dev_sha256": "2949e7cf949e810777f0d804ab38a14ba7806c2b0fa7131037b6ce3db225b7b2",
   "thresholds": {
     "unsupported_recall_min": 0.9,
     "supported_false_reject_max": 0.2

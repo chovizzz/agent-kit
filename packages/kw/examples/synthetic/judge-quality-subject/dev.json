@@ -8,13 +8,13 @@
     "fields": {
       "entity": "service:k:purlin",
       "attribute": "retention",
-      "statement": "Purlin keeps items for two days",
+      "statement": "The Baluster queue keeps items for two days",
       "value": "two days"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -31,13 +31,13 @@
     "fields": {
       "entity": "product:k:斗拱面板",
       "attribute": "version",
-      "statement": "斗拱面板的版本是 2.1",
+      "statement": "木槌插件的版本是 2.1",
       "value": "2.1"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -54,13 +54,13 @@
     "fields": {
       "entity": "service:k:purlin",
       "attribute": "closing_time",
-      "statement": "Purlin closes at 21:00",
+      "statement": "It closes at 21:00",
       "value": "21:00"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {

@@ -120,6 +120,13 @@ describe('形状与相等', () => {
       { type: 'task', key: 'crane', [Symbol('x')]: 1 },
       { type: 'task', key: 'a\nb' },
       { type: '', key: 'crane' },
+      Object.defineProperty({ type: 'task' }, 'key', { enumerable: false, value: 'crane' }),
+      Object.defineProperty({ type: 'task' }, 'key', {
+        enumerable: true,
+        get: () => {
+          throw new Error('getter must not run');
+        },
+      }),
     ])
       expect(isSourceSubject(v)).toBe(false);
   });

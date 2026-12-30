@@ -198,6 +198,30 @@ export const CONTRACT_THRESHOLDS = {
   supported_false_reject_max: 0.2,
 } as const;
 
+/**
+ * 主体对集的构成(CONTRACT §29 第 10 条):每个专项种类都要多到「整类判错就过不了放行线」。评分按整对计,所以不支持的只数
+ * **只有实体错**的对:陈述也错的对,判定器不核实体也能判对,证明不了它核了归属。支持的种类同理,按误拒线算。
+ */
+export function assertSubjectCoverage(pairs: readonly JudgePair[]): void {
+  const { unsupported, supported } = CONTRACT_TEST_SET_SCALE;
+  const entityOnly = (p: JudgePair): boolean =>
+    (Object.keys(p.expected) as FieldName[]).every(
+      (k) => (p.expected[k] === 'supported') === (k !== 'entity'),
+    );
+  const n = (kind: string, f: (p: JudgePair) => boolean): number =>
+    pairs.filter((p) => p.kind === kind && f(p)).length;
+  // MUTATION-ANCHOR: M-SUBJ-PAIR-COVERAGE(去掉 -> 不核实体归属的判定器也能拿到合格报告)
+  for (const k of SUBJECT_UNSUPPORTED_KINDS)
+    if (
+      (unsupported - n(k, entityOnly)) / unsupported >=
+      CONTRACT_THRESHOLDS.unsupported_recall_min
+    )
+      bad(`subject_coverage:${k}`);
+  for (const k of SUBJECT_SUPPORTED_KINDS)
+    if (n(k, () => true) / supported <= CONTRACT_THRESHOLDS.supported_false_reject_max)
+      bad(`subject_coverage:${k}`);
+}
+
 /** 解析 FREEZE.json(文件输入:未知键 / 形状错误 / 阈值越界 -> 拒绝)。 */
 export function parseFreeze(bytes: Uint8Array): Freeze {
   let j: unknown;

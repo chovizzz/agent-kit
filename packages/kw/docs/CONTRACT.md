@@ -3644,12 +3644,13 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 9. **估算**：抽取与判定两侧都按清单里的同一份声明原样计入字节，系统提示词用同一版本，所以仍是上界。
 10. **判定质量**：带声明的请求多一个键、提示词也不同，`kw verify v1` 的报告不能证明它的判定质量。
     - 声明了主体的真语料构建要求 `kw verify v2` 的报告，用原版本的报告 → `judge_quality_missing`。
-    - v2 用单独的冻结对集 `judge-quality-subject/`，规模与放行线同 §16.6（28 对不支持、20 对支持；召回不低于 0.9，误拒不高于 0.2）。每对都带声明；其中 12 对是真引文挂到声明的主体上（另一具名实体、部件或依赖、示例），8 对是可以支持的情形，其余 28 对取自原对集并补上声明。
+    - v2 用单独的冻结对集 `judge-quality-subject/`，规模与放行线同 §16.6（28 对不支持、20 对支持；召回不低于 0.9，误拒不高于 0.2）。每对都带声明；其中 12 对是真引文挂到声明的主体上（另一具名实体、部件或依赖、示例），10 对是可以支持的情形，其余 26 对取自原对集并补上声明。
+    - 评分按整对计，陈述也错的对证明不了判定器核过实体。因此加载时要求三个错挂种类各至少 3 对只有实体错，两个支持种类各至少 5 对，使任何一类整类判错都过不了放行线；不满足 → `E_EVAL_JUDGE_PAIRS{reason:'subject_coverage:<种类>'}`。
     - `kw eval-judge` 与它的 `--estimate` 按配置选对集。原对集、原报告与没有声明的配置不受影响。
     - v2 还没有真模型的报告，在取得之前声明了主体的真语料构建过不了质量闸。
 11. **一篇写草案、一篇不写草案的相反取值**：两份文档各出候选，结论由现有合并规则给出，本节不改。带草案标记的一条不进冲突分组，所以结论不是 `conflict`：`stated` 来源里另一条为 `shadowed_by_unverified`，`explicit` 来源里带标记的一条未确认、另一条不受影响。两条都没有草案标记且权威相同时才是 `conflict/same_authority_disagreement`。
 12. **锚点**：
     - 形状与封存：M-SUBJ-TEXT、M-SUBJ-STRICT-KEYS、M-SUBJ-LITERAL-PATH、M-SUBJ-TYPE-REGISTERED、M-SUBJ-FORMAT、M-SUBJ-KEY-RULE、M-SUBJ-SEAL、M-SUBJ-MANIFEST-V5、M-SUBJ-PAIR-V5-NEEDS-KEY、M-SUBJ-PAIR-OLD-NO-KEY、M-SUBJ-SEALED-SHAPE、M-SUBJ-V5-CURRENCY-CHECKS、M-SUBJ-VERIFY-CALLED、M-SUBJ-REBUILD-DRIFT。
     - 请求与提示词：M-SUBJ-CHUNK、M-SUBJ-HEADER-JSON、M-SUBJ-JUDGE-REQ、M-SUBJ-EXTRACT-VERSION、M-SUBJ-JUDGE-VERSION、M-SUBJ-PROMPT-MISMATCH、M-SUBJ-EXTRACT-CONDITION、M-SUBJ-COUNT-RULE、M-SUBJ-SCOPE-RULE、M-SUBJ-JUDGE-OTHER-ENTITY、M-SUBJ-CACHE-KEY、M-SUBJ-ESTIMATE。
-    - 绑定与质量：M-SUBJ-PIN-DIGEST、M-SUBJ-PIN-ABSENT、M-SUBJ-PROV-PAIRED、M-SUBJ-PROV-CLOSE、M-SUBJ-PROV-CHUNK、M-SUBJ-PROV-REQUEST、M-SUBJ-QUALITY-SET、M-SUBJ-PAIRS-VERSION、M-SUBJ-PAIR-KEYS、M-SUBJ-PAIR-REQUEST。
+    - 绑定与质量：M-SUBJ-PIN-DIGEST、M-SUBJ-PIN-ABSENT、M-SUBJ-PROV-PAIRED、M-SUBJ-PROV-CLOSE、M-SUBJ-PROV-CHUNK、M-SUBJ-PROV-REQUEST、M-SUBJ-QUALITY-SET、M-SUBJ-PAIRS-VERSION、M-SUBJ-PAIR-KEYS、M-SUBJ-PAIR-COVERAGE、M-SUBJ-PAIR-REQUEST。
     - 见证：`test/config/subject.test.ts`、`test/source/subject.test.ts`、`test/real-corpus/subject-pin.test.ts`、`test/model/{no-subject-bytes,subject-requests,subject-provenance}.test.ts`、`test/evidence/subject.test.ts`、`test/eval/subject-pairs.test.ts`、`test/cli/{subject-e2e,real-build-wiring}.test.ts`。

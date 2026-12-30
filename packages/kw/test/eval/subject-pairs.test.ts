@@ -29,6 +29,11 @@ const plain = await load(ex, false);
 const count = (ps: readonly JudgePair[], kind: string): number =>
   ps.filter((p) => p.kind === kind).length;
 
+/** 只有实体一个字段期望不支持。 */
+const entityOnly = (p: JudgePair): boolean =>
+  p.expected.entity === 'unsupported' &&
+  Object.values(p.expected).filter((v) => v !== 'supported').length === 1;
+
 /** 自洽改写:重算摘要。 */
 function rewritten(ps: unknown[], fz: Record<string, unknown> = {}): Map<string, Uint8Array> {
   const b = utf8(JSON.stringify(ps));
@@ -61,10 +66,11 @@ describe('主体对集', () => {
     expect(pairs.filter((p) => p.label === 'unsupported')).toHaveLength(28);
     expect(pairs).toHaveLength(48);
   });
-  it('每一对都带声明;五个新种类各至少 3 对,原有种类各至少 2 对', () => {
+  it('每一对都带声明;新种类各多到整类判错就过不了放行线,原有种类各至少 2 对', () => {
     expect(pairs.every((p) => p.source_subject !== undefined)).toBe(true);
-    for (const k of [...SUBJECT_UNSUPPORTED_KINDS, ...SUBJECT_SUPPORTED_KINDS])
-      expect(count(pairs, k), k).toBeGreaterThanOrEqual(3);
+    for (const k of SUBJECT_UNSUPPORTED_KINDS)
+      expect(count(pairs.filter(entityOnly), k), k).toBeGreaterThanOrEqual(3);
+    for (const k of SUBJECT_SUPPORTED_KINDS) expect(count(pairs, k), k).toBeGreaterThanOrEqual(5);
     for (const k of [...UNSUPPORTED_KINDS, ...SUPPORTED_KINDS])
       expect(count(pairs, k), k).toBeGreaterThanOrEqual(2);
   });
@@ -93,10 +99,20 @@ describe('主体对集', () => {
     for (const p of pairs.filter((x) => x.kind === 'subject_named_other'))
       expect(same(p), p.id).toBe(false);
   });
-  it('同一段原文两个极性都有:只换实体字段,期望就反过来', () => {
-    const by = new Map<string, Set<string>>();
-    for (const p of pairs) by.set(p.quote, (by.get(p.quote) ?? new Set()).add(p.label));
-    expect([...by.values()].filter((s) => s.size === 2).length).toBeGreaterThanOrEqual(3);
+  it('除实体外请求完全相同的对:实体换了,期望就反过来', () => {
+    const by = new Map<string, JudgePair[]>();
+    for (const p of pairs) {
+      const { entity: _e, ...others } = p.fields;
+      void _e;
+      const k = canonicalJson({ ...pairRequestOf(p), fields: others });
+      by.set(k, [...(by.get(k) ?? []), p]);
+    }
+    const flips = [...by.values()].filter((g) => g.length > 1);
+    expect(flips.length).toBeGreaterThanOrEqual(5);
+    for (const g of flips) {
+      expect(new Set(g.map((p) => p.fields.entity)).size).toBe(g.length);
+      expect(g.map((p) => p.expected.entity).sort()).toEqual(['supported', 'unsupported']);
+    }
   });
   it('请求字节互不重复;与开发集不相交', () => {
     const dev = parsePairs(bytes('dev.json'), freeze.dev_sha256, true);
@@ -122,6 +138,27 @@ describe('加载核对', () => {
     expect(await reasonOf(load(rewritten(raw, { judge_prompt_version: 'kw verify v1' })))).toBe(
       'freeze_prompt_version',
     );
+  });
+  it('构成不对:专项种类不够、或错挂的对里陈述也错 -> 拒', async () => {
+    const raw = JSON.parse(text('pairs.json')) as JudgePair[];
+    const old = raw.map((p) => ({
+      ...p,
+      kind: p.label === 'unsupported' ? 'wrong_entity' : 'paraphrase',
+    }));
+    expect(await reasonOf(load(rewritten(old)))).toBe('subject_coverage:subject_other_entity');
+    for (const kind of SUBJECT_UNSUPPORTED_KINDS) {
+      const both = raw.map((p) =>
+        p.kind === kind ? { ...p, expected: { ...p.expected, statement: 'unsupported' } } : p,
+      );
+      expect(await reasonOf(load(rewritten(both)))).toBe(`subject_coverage:${kind}`);
+    }
+    for (const kind of SUBJECT_SUPPORTED_KINDS) {
+      let left = 4;
+      const few = raw.map((p) =>
+        p.kind === kind && left-- <= 0 ? { ...p, kind: 'paraphrase' } : p,
+      );
+      expect(await reasonOf(load(rewritten(few)))).toBe(`subject_coverage:${kind}`);
+    }
   });
   it('原对集不收声明,也不收新种类', () => {
     const p = plain.pairs[0] as JudgePair;
@@ -173,6 +210,32 @@ describe('报告与计划', () => {
     });
     expect(report.verdict).toBe('FAIL');
     expect(v.ok).toBe(false);
+  });
+  it('实体恒判支持、其余按期望作答的判定器 -> 不通过;只在一个种类上这样也不通过', async () => {
+    for (const kinds of [
+      [...UNSUPPORTED_KINDS, ...SUBJECT_UNSUPPORTED_KINDS],
+      ...SUBJECT_UNSUPPORTED_KINDS.map((k) => [k]),
+    ] as string[][]) {
+      const { report, v } = await run({
+        judge: (r) => {
+          const p = expectedOf(r);
+          const blind = kinds.includes(p.kind) ? { entity: 'supported' as const } : {};
+          return Promise.resolve({ kind: 'ok', verdicts: { ...p.expected, ...blind } });
+        },
+      });
+      expect(report.verdict, kinds.join()).toBe('FAIL');
+      expect(v.ok).toBe(false);
+    }
+  });
+  it('见到别的具名实体就拒的判定器 -> 不通过', async () => {
+    const { report } = await run({
+      judge: (r) => {
+        const p = expectedOf(r);
+        const strict = p.kind === 'subject_named_other' ? { entity: 'unsupported' as const } : {};
+        return Promise.resolve({ kind: 'ok', verdicts: { ...p.expected, ...strict } });
+      },
+    });
+    expect(report.verdict).toBe('FAIL');
   });
   it('两份对集的计划各带自己的提示词版本,摘要不同', () => {
     const planOf = (x: { freeze: typeof freeze; pairs: JudgePair[] }) =>

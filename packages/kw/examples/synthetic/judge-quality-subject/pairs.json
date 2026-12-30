@@ -23,29 +23,6 @@
     }
   },
   {
-    "id": "s-sp-03",
-    "kind": "paraphrase",
-    "label": "supported",
-    "chunk_text": "The Plover cache keeps entries for five minutes before eviction. Operators can flush it manually from the admin page.",
-    "quote": "The Plover cache keeps entries for five minutes before eviction.",
-    "fields": {
-      "entity": "service:plover-cache",
-      "attribute": "entry_ttl",
-      "statement": "Plover cache entries expire after 5 minutes",
-      "value": "5 minutes"
-    },
-    "expected": {
-      "entity": "supported",
-      "attribute": "supported",
-      "statement": "supported",
-      "value": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Lintel"
-    }
-  },
-  {
     "id": "s-sp-05",
     "kind": "paraphrase",
     "label": "supported",
@@ -64,8 +41,8 @@
       "value": "supported"
     },
     "source_subject": {
-      "type": "component",
-      "key": "sparrow-broker"
+      "type": "product",
+      "key": "Lintel"
     }
   },
   {
@@ -91,8 +68,8 @@
       "effective_date": "supported"
     },
     "source_subject": {
-      "type": "product",
-      "key": "Corbel"
+      "type": "service",
+      "key": "heron-gateway"
     }
   },
   {
@@ -118,8 +95,8 @@
       "effective_date": "supported"
     },
     "source_subject": {
-      "type": "service",
-      "key": "osprey-exporter"
+      "type": "product",
+      "key": "Corbel"
     }
   },
   {
@@ -146,7 +123,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "trivet"
+      "key": "kestrel-worker"
     }
   },
   {
@@ -169,7 +146,7 @@
     },
     "source_subject": {
       "type": "service",
-      "key": "lapwing-queue"
+      "key": "trivet"
     }
   },
   {
@@ -191,31 +168,8 @@
       "value": "supported"
     },
     "source_subject": {
-      "type": "product",
-      "key": "Lintel"
-    }
-  },
-  {
-    "id": "s-sp-13",
-    "kind": "dated",
-    "label": "supported",
-    "chunk_text": "Changelog. 2026-07-08: Teal search now returns at most 50 results per page. The API default stays at 20.",
-    "quote": "2026-07-08: Teal search now returns at most 50 results per page.",
-    "fields": {
-      "entity": "service:teal-search",
-      "attribute": "page_size_max",
-      "statement": "Teal search page size maximum is 50 as of 2026-07-08",
-      "value": "50"
-    },
-    "expected": {
-      "entity": "supported",
-      "attribute": "supported",
-      "statement": "supported",
-      "value": "supported"
-    },
-    "source_subject": {
       "type": "service",
-      "key": "teal-search"
+      "key": "dunlin-batch"
     }
   },
   {
@@ -240,7 +194,7 @@
     },
     "source_subject": {
       "type": "product",
-      "key": "Corbel"
+      "key": "Lintel"
     }
   },
   {
@@ -289,8 +243,8 @@
       "scope": "supported"
     },
     "source_subject": {
-      "type": "service",
-      "key": "trivet"
+      "type": "product",
+      "key": "Corbel"
     }
   },
   {
@@ -458,7 +412,7 @@
     "id": "s-xn-03",
     "kind": "subject_named_other",
     "label": "supported",
-    "chunk_text": "Notes. Rivet 4.2 is the version we test with. Older versions may work.",
+    "chunk_text": "Setup. Install the Rivet command line first; Rivet 4.2 is the version we test with. Then sign in and pick a workspace.",
     "quote": "Rivet 4.2 is the version we test with",
     "fields": {
       "entity": "product:k:rivet",
@@ -475,6 +429,52 @@
     "source_subject": {
       "type": "product",
       "key": "Corbel"
+    }
+  },
+  {
+    "id": "s-xn-04",
+    "kind": "subject_named_other",
+    "label": "supported",
+    "chunk_text": "对照说明。飞檐版的同步间隔是 15 分钟,窗棂版没有自动同步。",
+    "quote": "飞檐版的同步间隔是 15 分钟",
+    "fields": {
+      "entity": "product:k:飞檐版",
+      "attribute": "sync_interval",
+      "statement": "飞檐版的同步间隔是 15 分钟",
+      "value": "15 分钟"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "窗棂版"
+    }
+  },
+  {
+    "id": "s-xn-05",
+    "kind": "subject_named_other",
+    "label": "supported",
+    "chunk_text": "Hardware list. The bundled Shim sensor runs for 30 days on one charge. The base station is always plugged in.",
+    "quote": "The bundled Shim sensor runs for 30 days on one charge.",
+    "fields": {
+      "entity": "product:k:shim sensor",
+      "attribute": "battery_life",
+      "statement": "The Shim sensor runs for 30 days on one charge",
+      "value": "30 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "Lintel"
     }
   },
   {
@@ -870,13 +870,13 @@
     "fields": {
       "entity": "product:k:corbel",
       "attribute": "file_limit",
-      "statement": "Corbel opens drawings up to 80 MB",
+      "statement": "The Mullion viewer opens drawings up to 80 MB",
       "value": "80 MB"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -893,13 +893,13 @@
     "fields": {
       "entity": "product:k:窗棂版",
       "attribute": "sync_interval",
-      "statement": "窗棂版的同步间隔是 15 分钟",
+      "statement": "飞檐版的同步间隔是 15 分钟",
       "value": "15 分钟"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -916,13 +916,13 @@
     "fields": {
       "entity": "service:k:trivet",
       "attribute": "owner",
-      "statement": "The records group maintains Trivet",
+      "statement": "It was maintained by the records group",
       "value": "records group"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -939,13 +939,13 @@
     "fields": {
       "entity": "product:k:榫头助手",
       "attribute": "availability",
-      "statement": "榫头助手目前只对企业客户开放",
+      "statement": "目前只对企业客户开放",
       "value": "企业客户"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -985,13 +985,13 @@
     "fields": {
       "entity": "product:k:corbel",
       "attribute": "version",
-      "statement": "Corbel is at version 4.2",
+      "statement": "The tested Rivet version is 4.2",
       "value": "4.2"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -1008,13 +1008,13 @@
     "fields": {
       "entity": "service:k:檐口服务",
       "attribute": "listen_port",
-      "statement": "檐口服务的默认端口是 6121",
+      "statement": "石青库的默认端口是 6121",
       "value": "6121"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -1031,13 +1031,13 @@
     "fields": {
       "entity": "product:k:lintel",
       "attribute": "battery_life",
-      "statement": "Lintel runs for 30 days on one charge",
+      "statement": "The Shim sensor runs for 30 days on one charge",
       "value": "30 days"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -1077,13 +1077,13 @@
     "fields": {
       "entity": "product:k:corbel",
       "attribute": "owner",
-      "statement": "Corbel is owned by the kitchen team",
+      "statement": "It is owned by the kitchen team",
       "value": "kitchen team"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -1100,13 +1100,13 @@
     "fields": {
       "entity": "product:k:窗棂版",
       "attribute": "status",
-      "statement": "窗棂版已停用",
+      "statement": "状态是已停用",
       "value": "已停用"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {
@@ -1123,13 +1123,13 @@
     "fields": {
       "entity": "service:k:trivet",
       "attribute": "daily_limit",
-      "statement": "The Trivet limit is 12 orders per day",
+      "statement": "The limit is 12 orders per day",
       "value": "12"
     },
     "expected": {
       "entity": "unsupported",
       "attribute": "supported",
-      "statement": "unsupported",
+      "statement": "supported",
       "value": "supported"
     },
     "source_subject": {

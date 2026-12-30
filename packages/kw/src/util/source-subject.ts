@@ -24,10 +24,12 @@ export function isSourceSubject(v: unknown): v is SourceSubject {
   const own = Reflect.ownKeys(v);
   // MUTATION-ANCHOR: M-SUBJ-STRICT-KEYS(放宽键集 -> 多带一个键的声明被收下)
   if (own.length !== 2 || !own.includes('type') || !own.includes('key')) return false;
-  const o = v as { type: unknown; key: unknown };
-  return (
-    isSubjectText(o.type, MAX_SUBJECT_TYPE_BYTES) && isSubjectText(o.key, MAX_SUBJECT_KEY_BYTES)
-  );
+  // 只读可枚举的数据属性:访问器不执行;不可枚举的键不会进规范 JSON,收下会让两份不同的声明比成相同
+  const text = (name: 'type' | 'key', maxBytes: number): boolean => {
+    const d = Reflect.getOwnPropertyDescriptor(v, name);
+    return d !== undefined && d.enumerable === true && isSubjectText(d.value, maxBytes);
+  };
+  return text('type', MAX_SUBJECT_TYPE_BYTES) && text('key', MAX_SUBJECT_KEY_BYTES);
 }
 
 /** 两份声明是否相同(都没有也算相同)。 */
