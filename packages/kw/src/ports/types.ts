@@ -40,9 +40,12 @@ export type ManifestParse = ManifestParseCsv | ManifestParseJson;
 /** 来源的现行口径(§24):`explicit` = 须有明确生效语句(缺省);`stated` = 核对属实的陈述即现行。 */
 export type SourceCurrency = 'explicit' | 'stated';
 
+/** 来源主体的配置声明(§29):这个来源的文档讲的是谁。是配置不是原文;抽取与判定请求都把它标为声明。 */
+export type SourceSubject = { type: string; key: string };
+
 export type Manifest = {
-  /** 4 = 至少一个来源为 `stated`(§24 第 2 条);其余清单写 3。 */
-  kw_contract: 1 | 2 | 3 | 4;
+  /** 5 = 至少一个来源声明了主体(§29);4 = 没有声明而至少一个来源为 `stated`(§24 第 2 条);其余清单写 3。 */
+  kw_contract: 1 | 2 | 3 | 4 | 5;
   snapshot_id: string;
   generation: number;
   created_at: string;
@@ -58,6 +61,8 @@ export type Manifest = {
     parse?: ManifestParse;
     /** §24:只写 `stated`;缺键即 `explicit`。读取一律经 `source/currency.ts` 的 `currencyOf`。 */
     currency?: 'stated';
+    /** §29:只有声明了才出键。读取一律经 `source/subject.ts` 的 `subjectOf`。 */
+    subject?: SourceSubject;
   }>;
   files: ManifestFile[];
   private_sha256: string;
@@ -97,6 +102,8 @@ export type Chunk = {
   blocks: SourceBlock[];
   /** 结构化块:块内记录信息(含代码派生的实体键)。 */
   records?: RecordInfo[];
+  /** 来源在清单里封存的主体声明(§29);没有声明则缺省。不进 `chunk_id`。 */
+  source_subject?: SourceSubject;
 };
 
 export type FileRejection = { kind: 'file_rejected'; file: string; reason: string };
@@ -170,6 +177,8 @@ export type JudgeRequest = {
   chunk_text: string;
   quote: string;
   fields: Partial<Record<FieldName, string>>;
+  /** 来源主体的配置声明(§29);没有声明则缺省,请求字节与本功能之前相同。 */
+  source_subject?: SourceSubject;
 };
 export type JudgeFailure = 'retryable' | 'policy_refusal' | 'protocol_error' | 'usage_unknown';
 export type JudgeResult =

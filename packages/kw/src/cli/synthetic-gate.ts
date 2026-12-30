@@ -23,7 +23,8 @@ import { mkdirs, writeNewFile } from '../fs/util.js';
 import { strictTodayCharged } from '../budget/today-read.js';
 import { realBuildId } from '../budget/quota-id.js';
 import type { ValidatedConfig } from '../config/types.js';
-import { JUDGE_PROMPT_VERSION, JUDGE_SYSTEM } from '../model/judge.js';
+import { judgePromptOf } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { createSyntheticProvenance } from '../model/synthetic-provenance.js';
 import { KwError } from '../ports/errors.js';
 import type { BatchBudgetPort } from '../realcorpus/batch-budget.js';
@@ -49,6 +50,7 @@ import {
 } from './compose.js';
 import { assertEndpointEnvNames } from './endpoint-names.js';
 import type { CliHost } from './host.js';
+import { pairsDeclareSubject } from '../eval/judge-pairs.js';
 import { loadFrozenPairs } from './judge-pairs-load.js';
 import { syntheticOutboundScanner, prescanSyntheticPairs } from './synthetic-scan.js';
 import { maxCallBoundOf, syntheticPlansOf, syntheticWireOf } from './synthetic-plans.js';
@@ -168,7 +170,11 @@ export async function assembleSyntheticBatchWith(
   });
   // 6:配置预检 + 对集预扫描(先于登记)。对集与计划从同一冻结对集重算,并与凭证绑定逐项核对
   const fsr = fsPortOfReadOnly(ro);
-  const { freeze, pairs } = await loadFrozenPairs({ fs: fsr, fixtureRoot: host.fixtureRoot });
+  const { freeze, pairs } = await loadFrozenPairs(
+    { fs: fsr, fixtureRoot: host.fixtureRoot },
+    declaresSubject(cfg.sources),
+  );
+  const judgePrompt = judgePromptOf(pairsDeclareSubject(pairs));
   const w = syntheticWireOf(cfg.model);
   const plans = syntheticPlansOf({ ...w, pairs_sha256: freeze.pairs_sha256, pairs });
   const plan = kind === 'judge_quality' ? plans.quality : plans.smoke;
@@ -212,7 +218,7 @@ export async function assembleSyntheticBatchWith(
   const provenance = createSyntheticProvenance({
     pairsSha256: freeze.pairs_sha256,
     pairs,
-    verifySystem: JUDGE_SYSTEM,
+    verifySystem: judgePrompt.system,
   });
   const outbound = syntheticOutboundScanner(cfg.egress.scan);
   // MUTATION-ANCHOR: M-WIRE-PREFLIGHT-SCAN(去掉对集预扫描 -> 带命中内容的对到真发送才被拦,且已登记 attempt)
@@ -259,7 +265,7 @@ export async function assembleSyntheticBatchWith(
       protocol: cfg.model.protocol ?? 'default',
       wire_version: w.wire,
       endpoint_origin_sha256: sha256Hex(ep.origin),
-      judge_prompt_version: JUDGE_PROMPT_VERSION,
+      judge_prompt_version: judgePrompt.version,
       started_at: startedAt,
       quota_id: approval.quota_id,
       plan_sha256: approval.plan_sha256,

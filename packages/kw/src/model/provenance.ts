@@ -23,7 +23,7 @@ import type {
   TagKind,
   VerifyResult,
 } from '../ports/provenance.js';
-import type { Candidate, Chunk, JudgeRequest } from '../ports/types.js';
+import type { Candidate, Chunk, JudgeRequest, SourceSubject } from '../ports/types.js';
 import { escDisplay } from '../util/display-esc.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
@@ -63,6 +63,11 @@ export type ProvenanceInit = {
   files: ReadonlyMap<string, string>;
   templates: SendTemplates;
   /**
+   * 来源主体的配置声明(§29):装配处从**通过物**里取(验收记录核过的那一份),本实例内是定值,所以按受控模板的口径逐字节核。
+   * 块或判定请求带的声明与它不同(含一边有一边没有)-> 不签发、零请求。真语料恰有一个来源,所以一个实例只有一份。
+   */
+  subject?: SourceSubject;
+  /**
    * 答题用途(S5.3b-3b)的授权材料:受控模板与**冻结题集**(题 id -> 题文本)。缺省 = 本实例不支持 answer,任何答题载荷一律拒(`purpose`)。
    * 题集在装配时取自已通过 `verifyFreeze` 的冻结物;题文本只在这里,调用方发送时只给记录。
    */
@@ -71,7 +76,7 @@ export type ProvenanceInit = {
 
 export type ChunkFacts = Pick<
   Chunk,
-  'chunk_id' | 'file' | 'file_sha256' | 'format' | 'span' | 'text'
+  'chunk_id' | 'file' | 'file_sha256' | 'format' | 'span' | 'text' | 'source_subject'
 >;
 
 export type Provenance = {
@@ -204,7 +209,7 @@ const LAYOUT: Readonly<Partial<Record<SendPurpose, readonly SlotRule[]>>> = {
   ],
 };
 
-/** 判定请求 `canonicalJson` 的固定骨架片段(键序固定:chunk_text < fields < quote);装配结果与 `canonicalJson(req)` 逐字节比对。 */
+/** 判定请求 `canonicalJson` 的固定骨架片段(键序固定:chunk_text < fields < quote < source_subject);装配结果与 `canonicalJson(req)` 逐字节比对。 */
 export const VERIFY_FRAGMENTS = {
   verify_open: '{"chunk_text":',
   verify_fields: ',"fields":',
@@ -263,10 +268,17 @@ export const dataProps = (o: unknown): Record<string, unknown> | null => {
   }
   return out;
 };
-/** 判定请求的运行时形状:自有数据属性恰为 `chunk_text` / `fields` / `quote`,`fields` 的键 ∈ 已发布字段名且值全是字符串。 */
+/** 判定请求里引文之后的声明片段(§29);没有声明 = 空串,骨架与本功能之前逐字节相同。 */
+export const subjectFragment = (s: SourceSubject | undefined): string =>
+  s === undefined ? '' : `,"source_subject":${canonicalJson(s)}`;
+
+/** 判定请求的运行时形状:自有数据属性恰为 `chunk_text` / `fields` / `quote`,可另有 `source_subject`(恰两个字符串键),`fields` 的键 ∈ 已发布字段名且值全是字符串。 */
 export function judgeRequestOf(r: unknown): JudgeRequest | null {
   const o = dataProps(r);
-  if (o === null || !sameKeys(o, ['chunk_text', 'fields', 'quote'])) return null;
+  if (o === null) return null;
+  const declared = Object.hasOwn(o, 'source_subject');
+  if (!sameKeys(o, ['chunk_text', 'fields', 'quote', ...(declared ? ['source_subject'] : [])]))
+    return null;
   if (typeof o['chunk_text'] !== 'string' || typeof o['quote'] !== 'string') return null;
   const f = dataProps(o['fields']);
   if (f === null) return null;
@@ -275,7 +287,13 @@ export function judgeRequestOf(r: unknown): JudgeRequest | null {
     if (!JUDGE_FIELDS.includes(k) || typeof v !== 'string') return null;
     fields[k] = v;
   }
-  return deepFreeze({ chunk_text: o['chunk_text'], quote: o['quote'], fields });
+  const req = { chunk_text: o['chunk_text'], quote: o['quote'], fields };
+  if (!declared) return deepFreeze(req);
+  const s = dataProps(o['source_subject']);
+  if (s === null || !sameKeys(s, ['type', 'key'])) return null;
+  const { type, key } = s;
+  if (typeof type !== 'string' || typeof key !== 'string') return null;
+  return deepFreeze({ ...req, source_subject: { type, key } });
 }
 
 /**
@@ -289,19 +307,26 @@ function quoteInChunk(format: string, text: string, quote: string): boolean {
   return (format === 'json' || format === 'csv') && text.includes(escDisplay(quote));
 }
 
-const headOf = (i: ChunkInfo): { head: string; fileAt: number } => {
+const headOf = (i: ChunkInfo, subjectLine: string): { head: string; fileAt: number } => {
   const pre = `chunk_id: ${i.chunk_id}\n`;
   const line = `file: ${i.file}`;
-  return { head: `${pre}${line}\nformat: ${i.format}\n---\n`, fileAt: pre.length };
+  return { head: `${pre}${line}\nformat: ${i.format}\n${subjectLine}---\n`, fileAt: pre.length };
 };
 
 export function createProvenance(init: ProvenanceInit): Provenance {
   const ctx = sha(canonicalJson({ g: init.grantSha256, c: init.corpusSha256 }));
   const files = new Map(init.files);
+  // 主体声明在构造时取一次并固定成文本;之后所有比较都对这份文本
+  const subject = init.subject === undefined ? undefined : canonicalJson(init.subject);
+  const subjectLine = subject === undefined ? '' : `source_subject: ${subject}\n`;
+  const sameDeclaration = (s: SourceSubject | undefined): boolean =>
+    (s === undefined ? undefined : canonicalJson(s)) === subject;
   const templates: Record<string, string> = {
     extract_system: init.templates.extract_system,
     verify_system: init.templates.verify_system,
     ...VERIFY_FRAGMENTS,
+    // MUTATION-ANCHOR: M-SUBJ-PROV-CLOSE(收尾片段取请求自带的声明 -> 没批过的声明随判定请求发出)
+    verify_close: subjectFragment(init.subject) + VERIFY_FRAGMENTS.verify_close,
   };
   const records = new WeakMap<object, RecInfo>();
   const tagInfo = new WeakMap<object, TagInfo>();
@@ -346,6 +371,8 @@ export function createProvenance(init: ProvenanceInit): Provenance {
   const recordChunk = (c: ChunkFacts): SourceRecord | null => {
     const lockSha = files.get(c.file);
     if (lockSha === undefined || lockSha !== c.file_sha256) return null;
+    // MUTATION-ANCHOR: M-SUBJ-PROV-CHUNK(不核 -> 块带着没批过的声明也签发)
+    if (!sameDeclaration(c.source_subject)) return null;
     if (
       !Number.isInteger(c.span.start) ||
       !Number.isInteger(c.span.end) ||
@@ -838,7 +865,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (!sameKeys(s, ['send', 'chunk'])) return deny('shape');
         const ci = chunkInfoOf(s.chunk);
         if (ci === null) return deny('record');
-        const { head, fileAt } = headOf(ci);
+        const { head, fileAt } = headOf(ci, subjectLine);
         const sys = templates['extract_system'] as string;
         const user = head + ci.text;
         const slots: PayloadSlot[] = [
@@ -891,7 +918,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
           fields: canonicalJson(req.fields),
           quote_t: VERIFY_FRAGMENTS.verify_quote,
           quote: JSON.stringify(req.quote),
-          close: VERIFY_FRAGMENTS.verify_close,
+          close: templates['verify_close'] as string,
         };
         const user = Object.values(parts).join('');
         // 装配结果必须与既有判定请求序列化逐字节相同(发送字节不因来源机制改变)
@@ -1067,7 +1094,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
             chunkRec = ri;
             const want =
               rule.slot === 'head'
-                ? headOf(ci).head
+                ? headOf(ci, subjectLine).head
                 : rule.slot === 'body'
                   ? ci.text
                   : JSON.stringify(ci.text);
@@ -1094,7 +1121,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         // extract:恰一个豁免区间,且恰是头槽里的 `file: <锁内路径>` 行
         const ci = chunkRec === undefined ? null : chunkInfoOf(chunkRec);
         if (ci === null) return deny('chain');
-        const { fileAt } = headOf(ci);
+        const { fileAt } = headOf(ci, subjectLine);
         const e = p.exempt[0];
         if (
           p.exempt.length !== 1 ||
@@ -1151,6 +1178,8 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         return null;
       }
       if (request === null) return null;
+      // MUTATION-ANCHOR: M-SUBJ-PROV-REQUEST(不核 -> 声明与批准的不同的判定请求进入装配)
+      if (!sameDeclaration(request.source_subject)) return null;
       const f = findCandidate(request.chunk_text, request.quote);
       if (f === null) return null;
       return Object.freeze({ send: 'verify', chunk: f.chunk, candidate: f.cand, request });

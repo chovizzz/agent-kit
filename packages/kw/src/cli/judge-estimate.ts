@@ -16,6 +16,7 @@ import { REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-EST-CLOSURE(改引组合根 `eval-judge` 取对集 -> 传递闭包依赖闸红)
 import { loadFrozenPairs } from './judge-pairs-load.js';
 import { syntheticPlansOf, syntheticWireOf } from './synthetic-plans.js';
+import { declaresSubject } from '../util/source-subject.js';
 
 /** 宿主侧入参:只读 fs 与对集根;没有 env、时钟、写类 fs 方法。 */
 export type JudgeEstimateHost = { fs: ReadOnlyFs; fixtureRoot: string };
@@ -44,7 +45,10 @@ export async function runJudgeEstimate(
   // MUTATION-ANCHOR: M-SYNBATCH-NO-READ(此处对 `cfg.egress.synthetic_batch` 的两个路径做 stat / 打开 / 读 -> P22 的 fs 调用计数红;本入口只许读冻结对集)
   const { wire, verifyModel, boundModels, retryMax } = syntheticWireOf(cfg.model);
   const fs = fsPortOfReadOnly(readOnlyFsOf(host.fs));
-  const { freeze, pairs } = await loadFrozenPairs({ fs, fixtureRoot: host.fixtureRoot });
+  const { freeze, pairs } = await loadFrozenPairs(
+    { fs, fixtureRoot: host.fixtureRoot },
+    declaresSubject(cfg.sources),
+  );
   // 与 `verifyBatchBudget` 同一函数算计划(同源)
   const { quality, smoke } = syntheticPlansOf({
     wire,

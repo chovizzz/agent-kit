@@ -6,6 +6,7 @@ import type { Manifest } from '../ports/types.js';
 import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../util/hash.js';
 import { isReadableManifestVersion } from '../util/versions.js';
 import { assertManifestCurrency, manifestVersionFor } from './currency.js';
+import { assertManifestSubjects } from './subject.js';
 import { isParseShapeOk } from './parse-params.js';
 
 const MANIFEST = 'MANIFEST.json';
@@ -30,6 +31,7 @@ export function buildManifest(
   // MUTATION-ANCHOR: M-CONTRACT-WRITE-2
   const base = { kw_contract: manifestVersionFor(body.sources), ...body };
   // 写出前按读回同一套规则自核:不产出读端必拒的清单(估算的内存快照不经 verifySnapshot,也在这里核)
+  assertManifestSubjects(base);
   assertManifestCurrency(base);
   const sha = manifestDigest(base);
   return { ...base, snapshot_id: snapshotIdOf(body.generation, sha), manifest_sha256: sha };
@@ -229,6 +231,8 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   const m = parsed;
   if (!sourcesParseShapeOk(m)) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'parse_shape' });
   // MUTATION-ANCHOR: M-CUR-VERIFY-CALLED(去掉 -> 版本与 currency 键的配对、版本 4 的加核都不执行)
+  // MUTATION-ANCHOR: M-SUBJ-VERIFY-CALLED(去掉 -> 读回时不核主体声明的版本配对与形状)
+  assertManifestSubjects(m);
   assertManifestCurrency(m);
   const { snapshot_id: _sid, manifest_sha256: _msha, ...rest } = m;
   void _sid;

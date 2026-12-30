@@ -13,8 +13,8 @@ import {
   extractUser,
 } from '../model/extract.js';
 import {
-  JUDGE_SYSTEM,
   VERIFY_OUTPUT_CAP,
+  judgePromptOf,
   judgeUser,
   worstCaseJudgeRequest,
 } from '../model/judge.js';
@@ -31,6 +31,8 @@ import type { Clock, FsPort } from '../ports/fs.js';
 import type { ModelAdapter } from '../ports/model.js';
 import { parseParamsOf } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
+import { subjectOf } from '../source/subject.js';
+import { declaresSubject } from '../util/source-subject.js';
 import type { FactSummary } from '../render/types.js';
 
 /**
@@ -87,6 +89,7 @@ export async function estimateBuild(
   const out = d.cfg.model.params.max_output_tokens;
   // MUTATION-ANCHOR: M-EXT2-ESTIMATE-SAME-SOURCE(估算改用别的系统提示词 -> 估算与真实请求不同源,同源用例红)
   const extractSystem = extractSystemOf(extractPromptCfgOf(d.cfg));
+  const verifySystem = judgePromptOf(declaresSubject(d.cfg.sources)).system;
   for (const f of m.files) {
     const b = await snap.readVerified(f.path);
     let cs;
@@ -98,6 +101,7 @@ export async function estimateBuild(
         f.format,
         b,
         parseParamsOf(m, f.source_id),
+        subjectOf(m, f.source_id),
       );
     } catch (e) {
       if (e instanceof ParseReject) continue;
@@ -111,7 +115,11 @@ export async function estimateBuild(
       });
       const one = reservationOf(
         d.adapter,
-        { system: JUDGE_SYSTEM, user: judgeUser(worstCaseJudgeRequest(c.text)) },
+        // MUTATION-ANCHOR: M-SUBJ-ESTIMATE(上界里不带声明 -> 估算低于真实判定请求)
+        {
+          system: verifySystem,
+          user: judgeUser(worstCaseJudgeRequest(c.text, c.source_subject)),
+        },
         VERIFY_OUTPUT_CAP,
       );
       for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', ...one });

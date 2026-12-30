@@ -6,13 +6,9 @@
 import { httpWireVersion } from '../adapters/codecs.js';
 import { roleModelNames, wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
+import { pairRequestOf, pairsDeclareSubject } from '../eval/judge-pairs.js';
 import type { JudgePair } from '../eval/judge-pairs.js';
-import {
-  JUDGE_PROMPT_VERSION,
-  JUDGE_SYSTEM,
-  judgeUser,
-  VERIFY_OUTPUT_CAP,
-} from '../model/judge.js';
+import { judgePromptOf, judgeUser, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
 import { qualityPlanOf, smokePlanOf } from '../realcorpus/synthetic-plan.js';
 import type { QualityPlan, SmokePlan } from '../realcorpus/synthetic-plan.js';
@@ -54,13 +50,14 @@ export type SyntheticPlanInput = {
   pairs: readonly JudgePair[];
 };
 
-/** 每一对的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名表 = 运行期三个角色名(extract / curate 名更长时,只取 verify 会让估算低于真实预留)。 */
+/** 每一对的输入上界:与真发送同一请求构造(`judgeUser` + `judgePromptOf`)、同一上界公式;模型名表 = 运行期三个角色名(extract / curate 名更长时,只取 verify 会让估算低于真实预留)。 */
 function inputBoundsOf(i: Pick<SyntheticPlanInput, 'wire' | 'boundModels' | 'pairs'>): number[] {
+  const { system } = judgePromptOf(pairsDeclareSubject(i.pairs));
   return i.pairs.map((p) =>
     // MUTATION-ANCHOR: M-WIRE-BOUND-ROLES(改回只取 verify 名 -> 长 extract / curate 名用例上界偏小红)
     wireInputUpperBound(i.wire, i.boundModels, {
-      system: JUDGE_SYSTEM,
-      user: judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields }),
+      system,
+      user: judgeUser(pairRequestOf(p)),
     }),
   );
 }
@@ -83,7 +80,7 @@ export function syntheticPlansOf(i: SyntheticPlanInput): {
   const common = {
     pairs_sha256: i.pairs_sha256,
     wire_version: i.wire,
-    judge_prompt_version: JUDGE_PROMPT_VERSION,
+    judge_prompt_version: judgePromptOf(pairsDeclareSubject(i.pairs)).version,
     model: i.verifyModel,
     output_cap: VERIFY_OUTPUT_CAP,
     retry_max_attempts: i.retryMax,

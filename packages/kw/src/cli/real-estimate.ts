@@ -22,8 +22,9 @@ import { readLockPinOnly, REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 import { buildPlanOf } from '../realcorpus/run-plan.js';
 import type { BuildPlan } from '../realcorpus/run-plan.js';
 import type { SourceReader } from '../source/reader.js';
-import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf, extractSystemOf } from '../model/extract.js';
-import { JUDGE_PROMPT_VERSION, JUDGE_SYSTEM, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { extractPromptCfgOf, extractPromptVersionOf, extractSystemOf } from '../model/extract.js';
+import { judgePromptOf, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { sha256Hex } from '../util/hash.js';
 import { CHUNKER_VERSION } from '../util/versions.js';
 import { sealedReaderFromVerified } from './real-estimate-reader.js';
@@ -160,6 +161,8 @@ export function buildPlanFromEstimate(
   // 与 `estimateBuildOf` 同口径:没有模型表就没有计划(不依赖调用方先调过 `estimateBuildOf`)
   if (models === undefined)
     throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
+  const extractCfg = extractPromptCfgOf(c);
+  const judge = judgePromptOf(declaresSubject(c.sources));
   // MUTATION-ANCHOR: M-CUR-PLAN-INDEPENDENT(把来源现行口径混进任一计划字段 -> 拨开关就得到新额度,real-plan 用例红)
   return buildPlanOf({
     corpus_lock_sha256: corpusLockSha256,
@@ -167,10 +170,10 @@ export function buildPlanFromEstimate(
     protocol: c.model.protocol ?? null,
     wire_version: wire,
     models: { extract: models.extract, verify: models.verify },
-    prompt_versions: { extract: EXTRACT_PROMPT_VERSION, verify: JUDGE_PROMPT_VERSION },
+    prompt_versions: { extract: extractPromptVersionOf(extractCfg), verify: judge.version },
     templates_sha256: {
-      extract: sha256Hex(extractSystemOf(extractPromptCfgOf(c))),
-      verify: sha256Hex(JUDGE_SYSTEM),
+      extract: sha256Hex(extractSystemOf(extractCfg)),
+      verify: sha256Hex(judge.system),
     },
     chunker_version: CHUNKER_VERSION,
     output_caps: { extract: c.model.params.max_output_tokens, verify: VERIFY_OUTPUT_CAP },

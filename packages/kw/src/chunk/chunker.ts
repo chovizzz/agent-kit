@@ -2,11 +2,12 @@ import type { ValidatedSource } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
-import type { Chunk, FileRejection, Format } from '../ports/types.js';
+import type { Chunk, FileRejection, Format, SourceSubject } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { decodeWithTable } from '../parse/bytes.js';
 import { parseParamsOf } from '../source/parse-params.js';
 import { verifySnapshot } from '../source/snapshot.js';
+import { subjectOf } from '../source/subject.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 import { mdBlocks } from './markdown.js';
 import { packRecords, parseStructured } from './structured.js';
@@ -29,17 +30,27 @@ export function createChunker(deps: {
 }): Chunker {
   return {
     async *chunk(snap: SealedSnapshot): AsyncGenerator<Chunk | FileRejection> {
-      const onDisk = await verifySnapshot(snap.dir, deps.fs);
-      const m = snap.manifest;
+      // 文件归属、解析参数与主体声明都取刚从磁盘核对过的这份,不取句柄:句柄只比了摘要字段
+      const m = await verifySnapshot(snap.dir, deps.fs);
+      const handle = snap.manifest;
       // 传入的快照对象必须就是磁盘上通过核对的那一份(清单摘要一致),否则 fail closed
-      if (onDisk.manifest_sha256 !== m.manifest_sha256 || onDisk.snapshot_id !== m.snapshot_id) {
+      if (m.manifest_sha256 !== handle.manifest_sha256 || m.snapshot_id !== handle.snapshot_id) {
         throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'handle_manifest' });
       }
       for (const f of m.files) {
         const src = parseParamsOf(m, f.source_id);
         const bytes = await snap.readVerified(f.path);
         try {
-          for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src))
+          for (const c of chunkFile(
+            m.snapshot_id,
+            f.path,
+            f.frozen_sha256,
+            f.format,
+            bytes,
+            src,
+            // MUTATION-ANCHOR: M-SUBJ-CHUNK(不带 -> 抽取请求里没有声明)
+            subjectOf(m, f.source_id),
+          ))
             yield c;
         } catch (e) {
           if (e instanceof ParseReject) {
@@ -64,6 +75,8 @@ export function chunkFile(
   format: Format,
   bytes: Uint8Array,
   src: ChunkSourceCfg,
+  /** 来源在清单里封存的主体声明(§29);只随 markdown / text 块带出,不影响切块与 `chunk_id`。 */
+  subject?: SourceSubject,
 ): Chunk[] {
   if (format === 'markdown' || format === 'text') {
     const { text, table } = decodeWithTable(bytes);
@@ -83,6 +96,7 @@ export function chunkFile(
         text: body,
         context: { headings: b.headings },
         blocks: [{ source_block_id: blockId, stable_key: stable, text_sha256: sha256Hex(body) }],
+        ...(subject !== undefined ? { source_subject: subject } : {}),
       };
     });
   }

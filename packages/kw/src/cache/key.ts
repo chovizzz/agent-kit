@@ -19,6 +19,8 @@ export type ExtractKeyInput = {
   system_sha256: string;
   /** CONTRACT §19.11:仅 responses 时进键;缺省不含该键(旧键逐字节不变)。 */
   protocol?: 'responses' | undefined;
+  /** CONTRACT §29:来源主体声明的规范 JSON;没有声明时不含该键(旧键逐字节不变)。 */
+  source_subject?: string | undefined;
 };
 
 /** 显式逐项取值:多传的字段(账号 / 凭据 / 原始端点)不会混进键。 */
@@ -38,6 +40,8 @@ export function extractCacheKey(i: ExtractKeyInput): string {
       system_sha256: i.system_sha256,
       // MUTATION-ANCHOR: M-RESP-CACHE-KEY
       ...(i.protocol === 'responses' ? { protocol: 'responses' } : {}),
+      // MUTATION-ANCHOR: M-SUBJ-CACHE-KEY(不进键 -> 换主体后命中旧主体的候选)
+      ...(i.source_subject !== undefined ? { source_subject: i.source_subject } : {}),
     }),
   );
 }
@@ -51,19 +55,24 @@ export type ExtractRun = {
   endpoint: string;
   /** 本次构建的抽取系统提示词全文(`extractSystemOf(配置)`)。 */
   system: string;
+  /** 该提示词的版本(`extractPromptVersionOf(配置)`);缺省 = 没有主体声明的版本。 */
+  prompt_version?: string;
   protocol?: 'responses' | undefined;
 };
 
 /**
  * 某块的键;目的地为空 / 不可规范化返回 null(调用方绕过缓存:不读不写,交给 inner 走审批拒绝)。
  */
-export function buildExtractKey(chunk: Pick<Chunk, 'text'>, run: ExtractRun): string | null {
+export function buildExtractKey(
+  chunk: Pick<Chunk, 'text' | 'source_subject'>,
+  run: ExtractRun,
+): string | null {
   const dest = normalizeEndpoint(run.endpoint);
   if (dest === null) return null;
   return extractCacheKey({
     // MUTATION-ANCHOR: M-CACHE-KEY-VERSIONS
     chunker_version: CHUNKER_VERSION,
-    prompt_version: EXTRACT_PROMPT_VERSION,
+    prompt_version: run.prompt_version ?? EXTRACT_PROMPT_VERSION,
     contract_version: CONTRACT_VERSION,
     // MUTATION-ANCHOR: M-CACHE-KEY-MODEL
     adapter: run.adapter,
@@ -74,5 +83,8 @@ export function buildExtractKey(chunk: Pick<Chunk, 'text'>, run: ExtractRun): st
     destination_sha256: sha256Hex(dest),
     system_sha256: sha256Hex(run.system),
     ...(run.protocol === 'responses' ? { protocol: 'responses' as const } : {}),
+    ...(chunk.source_subject !== undefined
+      ? { source_subject: canonicalJson(chunk.source_subject) }
+      : {}),
   });
 }

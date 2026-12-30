@@ -1,0 +1,10 @@
+{
+  "pairs_sha256": "73247cee81a7e95586a5655e265949878ccfeeed080c9658f6b06a327bfc4871",
+  "dev_sha256": "a60d6dfb165f7e9c521e6167f59e5068ad61ce6b8b42e2cb9b3987f585a02c1a",
+  "thresholds": {
+    "unsupported_recall_min": 0.9,
+    "supported_false_reject_max": 0.2
+  },
+  "judge_prompt_version": "kw verify v2",
+  "frozen_at": "2026-12-29"
+}

@@ -9,15 +9,12 @@
  * 本模块只经注入的端口(预算闸 / 管线 / 登记写入口 / 报告落盘闭包 / 时钟)工作,不碰环境与进程。
  */
 import { judgePairs, buildQualityReport } from '../eval/judge-run.js';
+import { pairRequestOf, pairsDeclareSubject } from '../eval/judge-pairs.js';
 import type { Freeze, JudgePair } from '../eval/judge-pairs.js';
 import { verifyQualityReport } from '../eval/judge-quality.js';
 import type { QualityReport } from '../eval/judge-quality.js';
 import type { BudgetGate } from '../budget/gate.js';
-import {
-  createModelSupportJudge,
-  JUDGE_PROMPT_VERSION,
-  VERIFY_OUTPUT_CAP,
-} from '../model/judge.js';
+import { createModelSupportJudge, judgePromptOf, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import type { VerifySendSource } from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
 import type { DenyLayer, ModelPipeline } from '../ports/model.js';
@@ -110,7 +107,7 @@ export async function runSyntheticBatch(i: SyntheticRunInput): Promise<Synthetic
             model: i.identity.model,
             endpoint_kind: i.identity.endpoint_kind,
             endpoint_origin_sha256: i.identity.endpoint_origin_sha256,
-            prompt_version: JUDGE_PROMPT_VERSION,
+            prompt_version: judgePromptOf(pairsDeclareSubject(i.pairs)).version,
             wire_version: i.identity.wire_version,
             tokens_charged: usage.build_charged,
             run_at: i.now().toISOString(),
@@ -128,7 +125,7 @@ export async function runSyntheticBatch(i: SyntheticRunInput): Promise<Synthetic
     } else {
       // MUTATION-ANCHOR: M-WIRE-SMOKE-ONE(冒烟发多次 / 发全对集 -> 冒烟恰 1 次请求的用例红)
       const p = smokePairOf(i.pairs);
-      const r = await guarded.judge({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields });
+      const r = await guarded.judge(pairRequestOf(p));
       roundTrip = r.kind === 'ok';
       failReasons = roundTrip ? null : 'round_trip';
     }

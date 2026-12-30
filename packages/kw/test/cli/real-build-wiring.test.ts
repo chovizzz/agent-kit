@@ -216,7 +216,7 @@ async function legit(
     freeze,
     counts,
     identity: { ...identity, tool_version: TOOL_VERSION },
-    current_prompt_version: freeze.judge_prompt_version,
+    prompt_versions: { plain: 'kw verify v1', subject: 'kw verify v2' },
   };
   s.writeQuality({
     ...identity,
@@ -1579,5 +1579,170 @@ describe('KW5 W9:runCli 的 build 真路径旗标', () => {
     expect(reads).toContain('KW_REAL_PIN_LOCK');
     expect(s.mem.walk('/').join('\n')).toBe(before);
     expect(s.mem.exists(`${W9_REG}/${W9_RUN}`)).toBe(false);
+  });
+});
+
+describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约束', () => {
+  type Subject = { type: string; key: string };
+  const CRANE: Subject = { type: 'repo', key: 'Paper Crane' };
+  const BOAT: Subject = { type: 'repo', key: 'Paper Boat' };
+  const declare = (s: Scenario, subject: Subject | undefined): void => {
+    const src = s.cfg.sources[0] as { subject?: Subject };
+    if (subject === undefined) delete src.subject;
+    else src.subject = subject;
+  };
+  const pinFor = (subject?: Subject): string =>
+    sourcesCurrencySha256([
+      { id: 'repo-docs', format: 'markdown', ...(subject === undefined ? {} : { subject }) },
+    ]);
+  const V2 = 'kw verify v2';
+  /** 主体版提示词的冻结与报告(生产由 `qualityInputsOf` 给,最后两条用例走真入口)。 */
+  const withSubjectQuality = (s: Scenario): void => {
+    s.quality = { ...s.quality, freeze: { ...s.quality.freeze, judge_prompt_version: V2 } };
+    const rc = s.cfg.egress.real_corpus as { judge_quality_report: { prompt_version: string } };
+    rc.judge_quality_report.prompt_version = V2;
+    const { tool_version: _t, ...identity } = s.quality.identity;
+    void _t;
+    s.writeQuality({
+      ...identity,
+      pairs_sha256: s.quality.freeze.pairs_sha256,
+      prompt_version: V2,
+      thresholds: s.quality.freeze.thresholds,
+      ...s.quality.counts,
+      missed: 0,
+      false_rejected: 0,
+      recall: 1,
+      false_reject: 0,
+      verdict: 'PASS',
+    });
+  };
+  /** 声明了主体的场景,质量材料同步换成主体版。 */
+  const world = (subject?: Subject, pin?: string): ReturnType<typeof w9World> =>
+    w9World({
+      prep: (s) => {
+        declare(s, subject);
+        if (subject !== undefined) withSubjectQuality(s);
+        s.over.acceptance = pin === undefined ? {} : { sources_currency_sha256: pin };
+      },
+    });
+  const REFUSED = { ok: false, code: 'E_REAL_CORPUS_GATE', reason: 'sources_currency' };
+  const untouched = (w: Awaited<ReturnType<typeof w9World>>, name: string): void => {
+    expect(w.s.mem.exists(`${W9_REG}/${W9_RUN}`), name).toBe(false);
+    expect(wireSpy.calls, name).toHaveLength(0);
+    expect(w.t.adapterCalls, name).toBe(0);
+  };
+
+  it('声明了而记录缺键、记录批的是另一个主体、记录批的是没有声明 -> 登记之前拒,零请求', async () => {
+    const rows: Array<[string, Subject | undefined, string | undefined]> = [
+      ['缺键', CRANE, undefined],
+      ['另一个主体', CRANE, pinFor(BOAT)],
+      ['批的是没有声明', CRANE, pinFor()],
+      ['批了声明而配置没有', undefined, pinFor(CRANE)],
+    ];
+    for (const [name, subject, pin] of rows) {
+      const w = await world(subject, pin);
+      expect(await settle9(w.run()), name).toEqual(REFUSED);
+      untouched(w, name);
+    }
+  });
+  it('相符 -> 登记,登记里是带主体声明的两个提示词版本;没有声明的登记仍是原版本', async () => {
+    for (const [subject, versions] of [
+      [CRANE, { extract: 'kw-extract-4', judge: 'kw_verify_v2' }],
+      [undefined, { extract: 'kw-extract-3', judge: 'kw_verify_v1' }],
+    ] as const) {
+      const w = await world(subject, pinFor(subject));
+      await settle9(w.run());
+      expect(parseStart(w.s.mem.readBytes(startPathOf())).prompt_versions).toEqual(versions);
+    }
+  });
+  it('声明了主体,质量材料却整套是没有声明的那一版 -> 拒,即使彼此自洽', async () => {
+    const { s } = await legit();
+    declare(s, CRANE);
+    s.over.acceptance = { sources_currency_sha256: pinFor(CRANE) };
+    s.seal();
+    expect(await outcome(s.run())).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing', part: 'prompt_version' },
+    });
+  });
+  it('核的是通过物里的声明:过闸后从调用方配置里删掉仍拒;换成别的主体不影响封存', async () => {
+    const w = await world(CRANE);
+    declare(w.s, undefined);
+    expect(await settle9(w.run())).toEqual(REFUSED);
+    untouched(w, 'removed');
+    const x = await world(CRANE, pinFor(CRANE));
+    declare(x.s, BOAT);
+    const snap = await sealedSourceReaderOf(x.host, x.pass, true).freeze(x.s.cfg, 1);
+    expect(snap.manifest.kw_contract).toBe(5);
+    expect(snap.manifest.sources[0]?.subject).toEqual(CRANE);
+  });
+  it('来源标签实例:提示词视图与通过物一边有声明一边没有 -> 拒', async () => {
+    const { pass, s } = await world(CRANE, pinFor(CRANE));
+    expect(gateReason(() => provenanceOf(pass, extractPromptCfgOf(s.cfg)))).toBe('NO_ERROR');
+    declare(s, undefined);
+    expect(gateReason(() => provenanceOf(pass, extractPromptCfgOf(s.cfg)))).toBe(
+      'sources_currency',
+    );
+  });
+  it('--rebuild:封存的声明与当前配置不同 -> 登记之前拒,即使记录与封存相符', async () => {
+    const w = await world(CRANE, pinFor(CRANE));
+    const snap = await sealedSourceReaderOf(w.host, w.pass, false).freeze(w.s.cfg, 1);
+    declare(w.s, BOAT);
+    const r = await settle9(w.run(() => Promise.resolve(), W9_RUN, snap.manifest.snapshot_id));
+    expect(r).toEqual({ ok: false, code: 'E_CONFIG', reason: 'subject_drift' });
+    untouched(w, 'drift');
+  });
+  it('选完对集之后配置才补上或删掉声明:闸按自己的快照再核,拒', async () => {
+    const DENIED = {
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing', part: 'prompt_version' },
+    };
+    const late = async (before: Subject | undefined, after: Subject | undefined) => {
+      const { s } = await legit();
+      for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality-subject')))
+        s.mem.writeFile(`${FX}/judge-quality-subject/${rel}`, b);
+      declare(s, before);
+      s.over.acceptance = { sources_currency_sha256: pinFor(after) };
+      s.seal();
+      const { host } = hostOf(s);
+      // 入口同步取完「有没有声明」就让出;这里在它等读对集时改写调用方的配置
+      const p = outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      declare(s, after);
+      return p;
+    };
+    expect(await late(undefined, CRANE)).toEqual(DENIED);
+    expect(await late(CRANE, undefined)).toEqual(DENIED);
+  });
+  it('原版本的质量报告不能放行声明了主体的真构建;换成主体对集的报告后越过质量闸', async () => {
+    const { s } = await legit();
+    for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality-subject')))
+      s.mem.writeFile(`${FX}/judge-quality-subject/${rel}`, b);
+    declare(s, CRANE);
+    s.over.acceptance = { sources_currency_sha256: pinFor(CRANE) };
+    s.seal();
+    const { host } = hostOf(s); // 带外摘要在这里取,要在重新封存之后
+    const gate = () => outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+    expect(await gate()).toMatchObject({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing' },
+    });
+    const { freeze } = await loadFrozenPairs(host, true);
+    expect(freeze.judge_prompt_version).toBe('kw verify v2');
+    const rc = s.cfg.egress.real_corpus as { judge_quality_report: { prompt_version: string } };
+    rc.judge_quality_report.prompt_version = freeze.judge_prompt_version;
+    s.writeQuality({
+      ...s.quality.identity,
+      tool_version: undefined,
+      pairs_sha256: freeze.pairs_sha256,
+      prompt_version: freeze.judge_prompt_version,
+      thresholds: freeze.thresholds,
+      ...s.quality.counts,
+      missed: 0,
+      false_rejected: 0,
+      recall: 1,
+      false_reject: 0,
+      verdict: 'PASS',
+    });
+    expect(await gate()).toMatchObject({ code: 'E_REAL_BUDGET_UNCONFIRMED' });
   });
 });

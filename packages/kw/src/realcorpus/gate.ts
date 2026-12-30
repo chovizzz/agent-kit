@@ -33,6 +33,7 @@ import { assertQualityPrerequisite, REPORT_MAX } from './quality.js';
 import type { QualityInputs } from './quality.js';
 import { parseAcceptanceRecord, parseOwnerGrant } from './records.js';
 import type { Parsed, AcceptanceRecord, OwnerGrant } from './records.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { verifyRealCorpus } from './verified-corpus.js';
 import type { VerifiedCorpus } from './verified-corpus.js';
 
@@ -245,7 +246,12 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   }
 
   // ---- 判定质量前置 ----
-  assertQualityPrerequisite(readOf('judge_quality_report'), rc.judge_quality_report, quality);
+  assertQualityPrerequisite(
+    readOf('judge_quality_report'),
+    rc.judge_quality_report,
+    quality,
+    declaresSubject(cfg.sources),
+  );
 
   // ---- G9:预算(记录绑定 + 额度端口) ----
   const budget = await verifyBudget({

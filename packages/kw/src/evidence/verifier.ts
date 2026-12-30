@@ -8,10 +8,12 @@ import type {
   FieldName,
   RejectedHint,
   StatedReject,
+  SourceSubject,
   SupportJudge,
 } from '../ports/types.js';
 import { currencyOf } from '../source/currency.js';
 import { parseParamsOf } from '../source/parse-params.js';
+import { subjectOf } from '../source/subject.js';
 import { scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
 import { compileSafeRegex } from '../util/regex.js';
@@ -84,7 +86,7 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       compileSafeRegex(et.key.pattern, `project.entity_types.${name}.key.pattern`, 'u'),
     );
   }
-  type LoadedFile = BindFile & { stated?: StatedContext };
+  type LoadedFile = BindFile & { stated?: StatedContext; subject?: SourceSubject };
   const fileCache = new Map<string, LoadedFile>();
 
   const loadFile = async (snap: SealedSnapshot, path: string): Promise<LoadedFile | undefined> => {
@@ -117,6 +119,8 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
             snapshot_date: snap.manifest.created_at.slice(0, 10),
           }
         : undefined;
+    // 主体声明同样只读封存清单(§29)
+    const subject = subjectOf(snap.manifest, entry.source_id);
     const f: LoadedFile = {
       path,
       sha256: entry.frozen_sha256,
@@ -125,6 +129,7 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       bytes,
       ...(parsed ? { parsed } : {}),
       ...(stated ? { stated } : {}),
+      ...(subject !== undefined ? { subject } : {}),
     };
     fileCache.set(key, f);
     return f;
@@ -190,6 +195,7 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
         language: cfg.project.language,
         project: cfg.project.name,
         ...(file?.stated ? { stated: file.stated } : {}),
+        ...(file?.subject !== undefined ? { subject: file.subject } : {}),
       });
       if (out.kind === 'issued' && out.record.stated_reject !== undefined)
         return { ...out, diag: ['stated_reject', `stated_reject.${out.record.stated_reject}`] };
