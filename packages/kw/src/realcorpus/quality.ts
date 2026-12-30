@@ -20,6 +20,8 @@ export type QualityInputs = {
   identity: JudgerIdentity & { tool_version: string };
   /** 本次运行的判定器实际使用的提示词版本(取自判定器定义,不取登记 / 冻结 / 报告自带)。 */
   current_prompt_version: string;
+  /** 选对集与提示词版本时,配置里至少一个来源声明了主体(§29)。闸用自己的配置快照再核一次,见 `gate.ts`。 */
+  declares_subject?: true;
 };
 
 export const REPORT_MAX = 256 * 1024;
@@ -30,7 +32,12 @@ export function assertQualityPrerequisite(
   read: ControlRead,
   entry: RealCorpusCfg['judge_quality_report'],
   q: QualityInputs,
+  /** 闸入口快照里的配置有没有主体声明。 */
+  declaresSubject: boolean,
 ): void {
+  // 质量输入在过闸之前按当时的配置选;闸用的是稍后的快照。两者对「有没有声明」的回答必须相同
+  // MUTATION-ANCHOR: M-SUBJ-QUALITY-SNAPSHOT(去掉 -> 选完对集之后才补上声明的配置拿 v1 报告过闸)
+  if ((q.declares_subject === true) !== declaresSubject) throw missing('prompt_version');
   if (!read.ok) throw missing(read.why === 'missing' ? 'file' : 'unreadable');
   const bytes = read.bytes;
   if (sha256Hex(bytes) !== entry.sha256) throw missing('digest');

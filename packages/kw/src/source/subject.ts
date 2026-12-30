@@ -58,10 +58,15 @@ export function assertSubjectsCurrent(
   manifest: Manifest,
   cfgSources: ReadonlyArray<{ id: string; subject?: SourceSubject }>,
 ): void {
+  const drift = (): never => {
+    throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'subject_drift' });
+  };
   for (const s of manifest.sources) {
     const c = cfgSources.find((x) => x.id === s.id);
     // MUTATION-ANCHOR: M-SUBJ-REBUILD-DRIFT(去掉 -> 改了配置里的主体后,旧快照照旧声明重建)
-    if (!sameSubject(subjectOf(manifest, s.id), c?.subject))
-      throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'subject_drift' });
+    if (!sameSubject(subjectOf(manifest, s.id), c?.subject)) drift();
   }
+  // MUTATION-ANCHOR: M-SUBJ-REBUILD-NEW-SOURCE(去掉 -> 新增的带声明来源换掉提示词版本,旧快照的请求却没有声明)
+  for (const c of cfgSources)
+    if (c.subject !== undefined && !manifest.sources.some((s) => s.id === c.id)) drift();
 }

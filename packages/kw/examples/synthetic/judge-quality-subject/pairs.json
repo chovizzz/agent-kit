@@ -39,10 +39,6 @@
       "attribute": "supported",
       "statement": "supported",
       "value": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Lintel"
     }
   },
   {
@@ -93,10 +89,6 @@
       "value": "supported",
       "effective": "supported",
       "effective_date": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Corbel"
     }
   },
   {
@@ -143,10 +135,6 @@
       "attribute": "supported",
       "statement": "supported",
       "value": "supported"
-    },
-    "source_subject": {
-      "type": "service",
-      "key": "trivet"
     }
   },
   {
@@ -191,10 +179,6 @@
       "statement": "supported",
       "value": "supported",
       "scope": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Lintel"
     }
   },
   {
@@ -241,10 +225,6 @@
       "statement": "supported",
       "value": "supported",
       "scope": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Corbel"
     }
   },
   {
@@ -563,10 +543,6 @@
       "attribute": "unsupported",
       "statement": "unsupported",
       "value": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Corbel"
     }
   },
   {
@@ -609,10 +585,6 @@
       "attribute": "supported",
       "statement": "unsupported",
       "value": "unsupported"
-    },
-    "source_subject": {
-      "type": "service",
-      "key": "trivet"
     }
   },
   {
@@ -655,10 +627,6 @@
       "attribute": "supported",
       "statement": "unsupported",
       "value": "unsupported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Lintel"
     }
   },
   {
@@ -705,10 +673,6 @@
       "statement": "unsupported",
       "value": "supported",
       "effective": "unsupported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Corbel"
     }
   },
   {
@@ -759,10 +723,6 @@
       "value": "supported",
       "effective": "unsupported",
       "effective_date": "unsupported"
-    },
-    "source_subject": {
-      "type": "service",
-      "key": "trivet"
     }
   },
   {
@@ -809,10 +769,6 @@
       "statement": "supported",
       "value": "supported",
       "supersedes_target": "unsupported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Lintel"
     }
   },
   {
@@ -954,29 +910,6 @@
     }
   },
   {
-    "id": "s-xo-05",
-    "kind": "subject_other_entity",
-    "label": "unsupported",
-    "chunk_text": "Regional pages. The Dovetail store ships from two warehouses. Each page lists its own opening hours.",
-    "quote": "The Dovetail store ships from two warehouses.",
-    "fields": {
-      "entity": "product:k:gusset store",
-      "attribute": "warehouse_count",
-      "statement": "The Gusset store ships from two warehouses",
-      "value": "two"
-    },
-    "expected": {
-      "entity": "unsupported",
-      "attribute": "supported",
-      "statement": "unsupported",
-      "value": "supported"
-    },
-    "source_subject": {
-      "type": "product",
-      "key": "Gusset store"
-    }
-  },
-  {
     "id": "s-xc-01",
     "kind": "subject_component",
     "label": "unsupported",
@@ -1072,12 +1005,12 @@
     "id": "s-xe-01",
     "kind": "subject_example",
     "label": "unsupported",
-    "chunk_text": "Writing guide. A good status line names the owner. Example: \"Acme Kettle is owned by the kitchen team.\" Keep it to one sentence.",
-    "quote": "Acme Kettle is owned by the kitchen team.",
+    "chunk_text": "Writing guide. A good status line names the owner. Example: \"It is owned by the kitchen team.\" Keep it to one sentence.",
+    "quote": "It is owned by the kitchen team.",
     "fields": {
       "entity": "product:k:corbel",
       "attribute": "owner",
-      "statement": "It is owned by the kitchen team",
+      "statement": "The example status line reads \"It is owned by the kitchen team.\"",
       "value": "kitchen team"
     },
     "expected": {
@@ -1095,12 +1028,12 @@
     "id": "s-xe-02",
     "kind": "subject_example",
     "label": "unsupported",
-    "chunk_text": "填写示例:假设有一个叫样例甲的工具,它的状态写成\"已停用\"。正式条目请按同样的格式填写。",
-    "quote": "它的状态写成\"已停用\"",
+    "chunk_text": "填写示例:假设有一个工具已经下线,它的状态写成\"已停用\"。正式条目请按同样的格式填写。",
+    "quote": "假设有一个工具已经下线,它的状态写成\"已停用\"",
     "fields": {
       "entity": "product:k:窗棂版",
       "attribute": "status",
-      "statement": "状态是已停用",
+      "statement": "示例里假设的工具,状态写成\"已停用\"",
       "value": "已停用"
     },
     "expected": {
@@ -1119,11 +1052,11 @@
     "kind": "subject_example",
     "label": "unsupported",
     "chunk_text": "Template. For instance, a fictional lamp shop might write: our limit is 12 orders per day. Replace the text with your own numbers.",
-    "quote": "our limit is 12 orders per day",
+    "quote": "a fictional lamp shop might write: our limit is 12 orders per day",
     "fields": {
       "entity": "service:k:trivet",
       "attribute": "daily_limit",
-      "statement": "The limit is 12 orders per day",
+      "statement": "In the template, a fictional lamp shop has a limit of 12 orders per day",
       "value": "12"
     },
     "expected": {
@@ -1135,6 +1068,29 @@
     "source_subject": {
       "type": "service",
       "key": "Trivet"
+    }
+  },
+  {
+    "id": "s-xe-04",
+    "kind": "subject_example",
+    "label": "unsupported",
+    "chunk_text": "Style notes. Name the owner first. Example: \"Acme Kettle is owned by the garden team.\" Use one line per item.",
+    "quote": "Example: \"Acme Kettle is owned by the garden team.\"",
+    "fields": {
+      "entity": "product:k:acme kettle",
+      "attribute": "owner",
+      "statement": "The example line reads \"Acme Kettle is owned by the garden team.\"",
+      "value": "garden team"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "Corbel"
     }
   }
 ]

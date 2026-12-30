@@ -54,7 +54,7 @@
     "fields": {
       "entity": "service:k:purlin",
       "attribute": "closing_time",
-      "statement": "It closes at 21:00",
+      "statement": "The example line reads \"The blue kiosk closes at 21:00.\"",
       "value": "21:00"
     },
     "expected": {

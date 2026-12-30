@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildExtractKey } from '../../src/cache/key.js';
-import type { EntityTypeCfg } from '../../src/config/types.js';
+import type { EntityTypeCfg, ValidatedConfig } from '../../src/config/types.js';
 import { MAX_LONG_BYTES } from '../../src/evidence/bind.js';
 import type { BoundEvidence } from '../../src/evidence/bind.js';
 import { buildJudgeRequest } from '../../src/evidence/issue.js';
@@ -22,11 +22,15 @@ import {
   worstCaseJudgeRequest,
 } from '../../src/model/judge.js';
 import type { ModelPipeline } from '../../src/ports/model.js';
-import type { SourceSubject } from '../../src/ports/types.js';
+import type { JudgeRequest, SourceSubject } from '../../src/ports/types.js';
+import { estimateBuild } from '../../src/pipeline/estimate.js';
+import type { SourceReader } from '../../src/source/reader.js';
 import { jsonBytes, sha256Hex } from '../../src/util/hash.js';
 import { isSourceSubject } from '../../src/util/source-subject.js';
 import { boundIn } from '../helpers/stated-env.js';
 import { chunkOf } from '../helpers/provenance-env.js';
+import { BASE_YAML, cfgEnv } from '../helpers/cfg-env.js';
+import { MemFs } from '../helpers/mem-fs.js';
 import { holds } from '../helpers/prop.js';
 
 /** KW5-X(CONTRACT §29):带主体声明时的提示词、请求正文、缓存键与估算上界。 */
@@ -74,7 +78,7 @@ describe('提示词版本由配置决定', () => {
       verify: sha256Hex(judgePromptOf(true).system),
     }).toEqual({
       extract: 'a42c83b972db75fba379fe9bbd0a2b25e265c37b4f59c416e7fa32257fc906c8',
-      verify: '4f06c744772ae13a5828612aecd4d6eec52d4164a9d80579a03b588d6d63ef6d',
+      verify: 'PENDING',
     });
   });
   it('第 4 版只改版本行与三条规则,其余各行与第 3 版相同', () => {
@@ -199,6 +203,56 @@ describe('估算上界', () => {
       { numRuns: 300 },
     );
     expect(seen).toBeGreaterThan(100);
+  });
+});
+
+describe('估算入口', () => {
+  it('estimateBuild:两种请求都带清单里的声明,用带主体的系统提示词;没有声明的来源不带', async () => {
+    const files = ['s0', 's1'].map((id) => ({
+      path: `${id}/a.md`,
+      source_id: id,
+      frozen_sha256: 'a'.repeat(64),
+      format: 'markdown',
+    }));
+    const source = {
+      freeze: () =>
+        Promise.resolve({
+          manifest: {
+            snapshot_id: 's-1',
+            sources: [
+              { id: 's0', format: 'markdown', subject: CRANE },
+              { id: 's1', format: 'markdown' },
+            ],
+            files,
+          },
+          readVerified: () => Promise.resolve(new TextEncoder().encode('# T\nIt is folded.\n')),
+        }),
+    } as unknown as SourceReader;
+    const base = await cfgEnv().validate(BASE_YAML);
+    const cfg = {
+      ...base,
+      ...{ project: { ...base.project, entity_types: TYPES } },
+      sources: [{ ...base.sources[0], subject: CRANE }],
+    } as unknown as ValidatedConfig;
+    const seen: Array<{ system: string; user: string }> = [];
+    await estimateBuild({
+      cfg,
+      fs: new MemFs(1000),
+      clock: { now: () => new Date('2026-06-01T00:00:00Z') },
+      source,
+      adapter: { inputUpperBound: (r) => (seen.push(r), 1) },
+      curate: false,
+    });
+    const extract = seen.filter((r) => r.user.startsWith('chunk_id:'));
+    const verify = seen.filter((r) => r.user.startsWith('{'));
+    expect(extract).toHaveLength(2);
+    expect(extract.map((r) => r.user.includes('\nsource_subject: {'))).toEqual([true, false]);
+    expect(new Set(extract.map((r) => r.system))).toEqual(
+      new Set([extractSystemOf(extractPromptCfgOf(cfg))]),
+    );
+    const said = verify.map((r) => (JSON.parse(r.user) as JudgeRequest).source_subject);
+    expect(said).toEqual([CRANE, undefined]);
+    expect(new Set(verify.map((r) => r.system))).toEqual(new Set([judgePromptOf(true).system]));
   });
 });
 

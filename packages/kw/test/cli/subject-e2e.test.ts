@@ -105,9 +105,24 @@ describe('主体声明端到端', () => {
         .slice(before.length)
         .split('\n')
         .filter((l) => l !== '');
-      const kinds = added.map((l) => (JSON.parse(l) as { t: string }).t);
-      expect(kinds.filter((t) => t !== 'build_open' && t !== 'build_close')).toEqual([]);
+      // 与既有的重建拒绝同一个次序(下一条用例对照):开账一行,之后没有预留,也没有结算
+      expect(added.map((l) => (JSON.parse(l) as { t: string }).t)).toEqual(['build_open']);
     }
+  });
+});
+
+describe('对照:既有的重建拒绝', () => {
+  it('快照不存在 -> 账本同样只多一行 build_open', async () => {
+    const e = await fresh('Paper Crane');
+    const snap = String((await okBuild(e))['release_id']).replace(/\.r\d+$/, '');
+    const before = await ledger(e);
+    const gone = snap.replace(/[0-9a-f]$/, (c) => (c === '0' ? '1' : '0'));
+    expect((await build(e, '--rebuild', gone)).code).not.toBe(0);
+    const added = (await ledger(e))
+      .slice(before.length)
+      .split('\n')
+      .filter((l) => l !== '');
+    expect(added.map((l) => (JSON.parse(l) as { t: string }).t)).toEqual(['build_open']);
   });
 });
 

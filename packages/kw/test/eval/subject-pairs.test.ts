@@ -4,6 +4,7 @@ import { loadFrozenPairs } from '../../src/cli/judge-pairs-load.js';
 import { syntheticPlansOf } from '../../src/cli/synthetic-plans.js';
 import {
   digestOf,
+  pairCaught,
   pairRequestOf,
   parsePairs,
   SUBJECT_SUPPORTED_KINDS,
@@ -67,8 +68,12 @@ describe('主体对集', () => {
     expect(pairs.filter((p) => p.label === 'unsupported')).toHaveLength(28);
     expect(pairs).toHaveLength(48);
   });
-  it('每一对都带声明;新种类各多到整类判错就过不了放行线,原有种类各至少 2 对', () => {
-    expect(pairs.every((p) => p.source_subject !== undefined)).toBe(true);
+  it('专项种类每对都带声明;不带声明的对两个极性都有,也多到整组判错就过不了;新种类各多到整类判错就过不了放行线,原有种类各至少 2 对', () => {
+    const special: readonly string[] = [...SUBJECT_UNSUPPORTED_KINDS, ...SUBJECT_SUPPORTED_KINDS];
+    const bare = pairs.filter((p) => p.source_subject === undefined);
+    expect(bare.filter((p) => special.includes(p.kind))).toEqual([]);
+    expect(bare.filter((p) => p.label === 'unsupported').length).toBeGreaterThanOrEqual(3);
+    expect(bare.filter((p) => p.label === 'supported').length).toBeGreaterThanOrEqual(5);
     for (const k of SUBJECT_UNSUPPORTED_KINDS)
       expect(count(pairs.filter(entityOnly), k), k).toBeGreaterThanOrEqual(3);
     for (const k of SUBJECT_SUPPORTED_KINDS) expect(count(pairs, k), k).toBeGreaterThanOrEqual(5);
@@ -87,8 +92,9 @@ describe('主体对集', () => {
       (SUBJECT_UNSUPPORTED_KINDS as readonly string[]).includes(p.kind),
     );
     expect(wrong.length).toBeGreaterThanOrEqual(12);
+    // 唯一的例外:候选直接用示例里的虚构名字
+    expect(wrong.filter((p) => !same(p)).map((p) => p.id)).toEqual(['s-xe-04']);
     for (const p of wrong) {
-      expect(same(p), p.id).toBe(true);
       expect(p.expected.entity, p.id).toBe('unsupported');
       // 错的只是归属:值确实在引文里
       expect(p.expected.value, p.id).toBe('supported');
@@ -131,7 +137,15 @@ describe('加载核对', () => {
     const { source_subject: _s, ...bare } = first;
     void _s;
     expect(await reasonOf(load(rewritten(raw)))).toBe('no-throw');
-    expect(await reasonOf(load(rewritten([bare, ...rest])))).toBe('pair[0]:keys');
+    // 原种类可以不带;专项种类不带即拒
+    expect(await reasonOf(load(rewritten([bare, ...rest])))).toBe('no-throw');
+    const stripped = raw.map((p) => {
+      if (p['id'] !== 's-xo-01') return p;
+      const { source_subject: _x, ...q } = p;
+      void _x;
+      return q;
+    });
+    expect(await reasonOf(load(rewritten(stripped)))).toBe('s-xo-01:source_subject');
     expect(
       await reasonOf(load(rewritten([{ ...first, source_subject: { type: 'a' } }, ...rest]))),
     ).toBe(`${String(first['id'])}:source_subject`);
@@ -159,6 +173,15 @@ describe('加载核对', () => {
         p.kind === kind && left-- <= 0 ? { ...p, kind: 'paraphrase' } : p,
       );
       expect(await reasonOf(load(rewritten(few)))).toBe(`subject_coverage:${kind}`);
+    }
+  });
+  it('没有不带声明的对 -> 拒', async () => {
+    const raw = JSON.parse(text('pairs.json')) as JudgePair[];
+    for (const label of ['unsupported', 'supported'] as const) {
+      const all = raw.map((p) =>
+        p.label === label ? { ...p, source_subject: { type: 'product', key: 'Corbel' } } : p,
+      );
+      expect(await reasonOf(load(rewritten(all)))).toBe('subject_coverage:undeclared');
     }
   });
   it('原对集不收声明,也不收新种类', () => {
@@ -227,6 +250,27 @@ describe('报告与计划', () => {
       expect(report.verdict, kinds.join()).toBe('FAIL');
       expect(v.ok).toBe(false);
     }
+  });
+  it('接受了错实体、靠误拒陈述凑成整对拒绝的判定器 -> 不通过', async () => {
+    const { report } = await run({
+      judge: (r) => {
+        const p = expectedOf(r);
+        const wrong = (SUBJECT_UNSUPPORTED_KINDS as readonly string[]).includes(p.kind);
+        const swap = { entity: 'supported' as const, statement: 'unsupported' as const };
+        return Promise.resolve({
+          kind: 'ok',
+          verdicts: { ...p.expected, ...(wrong ? swap : {}) },
+        });
+      },
+    });
+    expect(report.verdict).toBe('FAIL');
+    expect(report.missed).toBe(12);
+  });
+  it('原对集的计分不变:整对被拒即算判对', () => {
+    const p = plain.pairs.find((x) => x.expected.entity === 'unsupported') as JudgePair;
+    const v = { ...p.expected, entity: 'supported', statement: 'unsupported' } as const;
+    expect(pairCaught(p, v)).toBe(true);
+    expect(pairCaught({ ...p, source_subject: { type: 'a', key: 'b' } }, v)).toBe(false);
   });
   it('见到别的具名实体就拒的判定器 -> 不通过', async () => {
     const { report } = await run({

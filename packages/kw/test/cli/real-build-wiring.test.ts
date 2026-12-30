@@ -1595,10 +1595,12 @@ describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约�
     sourcesCurrencySha256([
       { id: 'repo-docs', format: 'markdown', ...(subject === undefined ? {} : { subject }) },
     ]);
+  /** 质量输入与配置对「有没有声明」的回答一致(生产由 `qualityInputsOf` 给,最后两条用例走真入口)。 */
   const world = (subject?: Subject, pin?: string): ReturnType<typeof w9World> =>
     w9World({
       prep: (s) => {
         declare(s, subject);
+        if (subject !== undefined) s.quality = { ...s.quality, declares_subject: true };
         s.over.acceptance = pin === undefined ? {} : { sources_currency_sha256: pin };
       },
     });
@@ -1658,6 +1660,27 @@ describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约�
     const r = await settle9(w.run(() => Promise.resolve(), W9_RUN, snap.manifest.snapshot_id));
     expect(r).toEqual({ ok: false, code: 'E_CONFIG', reason: 'subject_drift' });
     untouched(w, 'drift');
+  });
+  it('选完对集之后配置才补上或删掉声明:闸按自己的快照再核,拒', async () => {
+    const DENIED = {
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing', part: 'prompt_version' },
+    };
+    const late = async (before: Subject | undefined, after: Subject | undefined) => {
+      const { s } = await legit();
+      for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality-subject')))
+        s.mem.writeFile(`${FX}/judge-quality-subject/${rel}`, b);
+      declare(s, before);
+      s.over.acceptance = { sources_currency_sha256: pinFor(after) };
+      s.seal();
+      const { host } = hostOf(s);
+      // 入口同步取完「有没有声明」就让出;这里在它等读对集时改写调用方的配置
+      const p = outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      declare(s, after);
+      return p;
+    };
+    expect(await late(undefined, CRANE)).toEqual(DENIED);
+    expect(await late(CRANE, undefined)).toEqual(DENIED);
   });
   it('原版本的质量报告不能放行声明了主体的真构建;换成主体对集的报告后越过质量闸', async () => {
     const { s } = await legit();

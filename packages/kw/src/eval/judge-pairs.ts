@@ -45,7 +45,7 @@ export type JudgePair = {
   quote: string;
   fields: Partial<Record<FieldName, string>>;
   expected: Partial<Record<FieldName, Verdict>>;
-  /** 只有主体对集带,且每一对都带。 */
+  /** 只有主体对集带:专项种类必带;沿用的原种类可以不带(同一构建里没有声明的来源发的就是这种请求)。 */
   source_subject?: SourceSubject;
 };
 
@@ -60,7 +60,7 @@ export function pairRequestOf(p: JudgePair): JudgeRequest {
   };
 }
 
-/** 对集是不是主体对集(加载时已核:要么每一对都带声明,要么都不带)。 */
+/** 对集是不是主体对集(加载时已核:原对集不得带声明,主体对集的专项种类必带)。 */
 export function pairsDeclareSubject(pairs: readonly JudgePair[]): boolean {
   return pairs.some((p) => p.source_subject !== undefined);
 }
@@ -117,8 +117,19 @@ export function pairRejected(
 }
 
 /**
+ * 一对算不算判对了「不支持」。原对集只看整对有没有被拒;主体对集里期望实体不支持的对,还要求**实体字段本身**没有被判支持:
+ * 靠误拒别的字段得来的拒绝,证明不了判定器核过归属。
+ */
+export function pairCaught(p: JudgePair, verdicts: Partial<Record<FieldName, Verdict>>): boolean {
+  const entityPair = p.source_subject !== undefined && p.expected.entity === 'unsupported';
+  // MUTATION-ANCHOR: M-SUBJ-PAIR-ENTITY-SCORED(去掉 -> 接受了错实体、只误拒陈述的判定器照样得满分)
+  if (entityPair && verdicts.entity === 'supported') return false;
+  return pairRejected(p.fields, verdicts);
+}
+
+/**
  * 解析并校验一个对集(pairs.json / dev.json):摘要先行,不符不读;逐对严格形状;
- * label 必须与 expected 一致;引文必须是块文本的子串;id 唯一。`subject` = 主体对集:每一对必须带合法的声明;否则任何一对都不得带。
+ * label 必须与 expected 一致;引文必须是块文本的子串;id 唯一。`subject` = 主体对集:专项种类必须带合法的声明,原种类可以不带;否则任何一对都不得带。
  */
 export function parsePairs(
   bytes: Uint8Array,
@@ -138,9 +149,9 @@ export function parsePairs(
     const at = `pair[${i}]`;
     if (!isObj(raw)) return bad(`${at}:shape`);
     const keys = Object.keys(raw).sort().join();
-    // MUTATION-ANCHOR: M-SUBJ-PAIR-KEYS(声明改成可有可无 -> 主体对集里混进没有声明的对)
+    const carries = subject && Object.hasOwn(raw, 'source_subject');
     if (
-      keys !== `chunk_text,expected,fields,id,kind,label,quote${subject ? ',source_subject' : ''}`
+      keys !== `chunk_text,expected,fields,id,kind,label,quote${carries ? ',source_subject' : ''}`
     )
       return bad(`${at}:keys`);
     const { id, kind, label, chunk_text, quote, fields, expected } = raw;
@@ -149,7 +160,9 @@ export function parsePairs(
     if (typeof kind !== 'string' || !(subject ? SUBJECT_KINDS : KINDS).includes(kind))
       return bad(`${id}:kind`);
     const declared = raw['source_subject'];
-    if (subject && !isSourceSubject(declared)) return bad(`${id}:source_subject`);
+    // MUTATION-ANCHOR: M-SUBJ-PAIR-KEYS(专项种类的声明改成可有可无 -> 主体对集里混进没有声明的专项对)
+    if ((carries || !KINDS.includes(kind)) && !isSourceSubject(declared))
+      return bad(`${id}:source_subject`);
     if (label !== 'supported' && label !== 'unsupported') return bad(`${id}:label`);
     if (typeof chunk_text !== 'string' || typeof quote !== 'string' || quote === '')
       return bad(`${id}:text`);
@@ -199,7 +212,7 @@ export const CONTRACT_THRESHOLDS = {
 } as const;
 
 /**
- * 主体对集的构成(CONTRACT §29 第 10 条):每个专项种类都要多到「整类判错就过不了放行线」。评分按整对计,所以不支持的只数
+ * 主体对集的构成(CONTRACT §29 第 10 条):每个专项种类、以及不带声明的那一组,都要多到「整类判错就过不了放行线」。评分按整对计,所以不支持的只数
  * **只有实体错**的对:陈述也错的对,判定器不核实体也能判对,证明不了它核了归属。支持的种类同理,按误拒线算。
  */
 export function assertSubjectCoverage(pairs: readonly JudgePair[]): void {
@@ -208,18 +221,21 @@ export function assertSubjectCoverage(pairs: readonly JudgePair[]): void {
     (Object.keys(p.expected) as FieldName[]).every(
       (k) => (p.expected[k] === 'supported') === (k !== 'entity'),
     );
-  const n = (kind: string, f: (p: JudgePair) => boolean): number =>
-    pairs.filter((p) => p.kind === kind && f(p)).length;
+  const bare = (label: PairLabel) => (p: JudgePair) =>
+    p.source_subject === undefined && p.label === label;
+  const needU = (name: string, f: (p: JudgePair) => boolean): void => {
+    const left = (unsupported - pairs.filter(f).length) / unsupported;
+    if (left >= CONTRACT_THRESHOLDS.unsupported_recall_min) bad(`subject_coverage:${name}`);
+  };
+  const needS = (name: string, f: (p: JudgePair) => boolean): void => {
+    const lost = pairs.filter(f).length / supported;
+    if (lost <= CONTRACT_THRESHOLDS.supported_false_reject_max) bad(`subject_coverage:${name}`);
+  };
   // MUTATION-ANCHOR: M-SUBJ-PAIR-COVERAGE(去掉 -> 不核实体归属的判定器也能拿到合格报告)
-  for (const k of SUBJECT_UNSUPPORTED_KINDS)
-    if (
-      (unsupported - n(k, entityOnly)) / unsupported >=
-      CONTRACT_THRESHOLDS.unsupported_recall_min
-    )
-      bad(`subject_coverage:${k}`);
-  for (const k of SUBJECT_SUPPORTED_KINDS)
-    if (n(k, () => true) / supported <= CONTRACT_THRESHOLDS.supported_false_reject_max)
-      bad(`subject_coverage:${k}`);
+  for (const k of SUBJECT_UNSUPPORTED_KINDS) needU(k, (p) => p.kind === k && entityOnly(p));
+  for (const k of SUBJECT_SUPPORTED_KINDS) needS(k, (p) => p.kind === k);
+  needU('undeclared', bare('unsupported'));
+  needS('undeclared', bare('supported'));
 }
 
 /** 解析 FREEZE.json(文件输入:未知键 / 形状错误 / 阈值越界 -> 拒绝)。 */

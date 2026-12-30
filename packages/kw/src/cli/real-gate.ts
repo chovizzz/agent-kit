@@ -151,6 +151,7 @@ async function qualityInputsOf(
       tool_version: TOOL_VERSION,
     },
     current_prompt_version: judgePromptOf(subject).version,
+    ...(subject ? { declares_subject: true as const } : {}),
   };
 }
 

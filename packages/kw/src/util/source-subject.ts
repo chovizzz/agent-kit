@@ -24,6 +24,7 @@ export function isSourceSubject(v: unknown): v is SourceSubject {
   const own = Reflect.ownKeys(v);
   // MUTATION-ANCHOR: M-SUBJ-STRICT-KEYS(放宽键集 -> 多带一个键的声明被收下)
   if (own.length !== 2 || !own.includes('type') || !own.includes('key')) return false;
+  // MUTATION-ANCHOR: M-SUBJ-OWN-DATA(改回直接读属性 -> 访问器被执行,不可枚举的键被收下)
   // 只读可枚举的数据属性:访问器不执行;不可枚举的键不会进规范 JSON,收下会让两份不同的声明比成相同
   const text = (name: 'type' | 'key', maxBytes: number): boolean => {
     const d = Reflect.getOwnPropertyDescriptor(v, name);
