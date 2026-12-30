@@ -35,12 +35,12 @@ describe('不写来源主体:逐字节冻结', () => {
         tagged_verify: JSON.stringify([v.system, v.user, v.exempt, v.tags.map((t) => t.slot)]),
       }),
     ).toEqual({
-      extract_system: 'PENDING',
-      extract_user: 'PENDING',
-      verify_system: 'PENDING',
-      verify_user: 'PENDING',
-      tagged_extract: 'PENDING',
-      tagged_verify: 'PENDING',
+      extract_system: 'f1b3160fec6abb3fc5cc9f3f5cc74bbcdc672f29803118a49c4fd0c221470952',
+      extract_user: 'ada35f737b812171185f0d2583981df89c5bdee1ee03e69f95ea83bb13326b3b',
+      verify_system: '3048a59c327dea056e93b228a3800cc0aaeb8552ea16a512c3c2dceee28cfed8',
+      verify_user: '20ee911e6d228b16e2dc13a055037f41796254da84beee50e665b3d39563eb57',
+      tagged_extract: '08695d73dc361fa0da1fe77da61fa2e6b39f3db8f0ef95512c06c7c2f771e156',
+      tagged_verify: '423b8a453054c9255ccd7373e69282f569363bf04349ca14a03ae48f8e08ef6b',
     });
   });
   it('抽取缓存键', () => {
@@ -53,7 +53,7 @@ describe('不写来源主体:逐字节冻结', () => {
         endpoint: 'https://gw.example.invalid/v1',
         system: EXTRACT_SYSTEM,
       }),
-    ).toBe('PENDING');
+    ).toBe('7e4f145e2081838e46a8d20e9456d91ed7fcc2d7a03b6bc817939f54678ae4b6');
   });
   it('构建计划的摘要(估算端到端)', async () => {
     const w = await estimateWorld();
@@ -66,7 +66,9 @@ describe('不写来源主体:逐字节冻结', () => {
       '--json',
     ]);
     expect(r.code, r.err).toBe(0);
-    expect(w.mem.list(`${DATA_DIR}/eval`)).toEqual(['PENDING']);
+    expect(w.mem.list(`${DATA_DIR}/eval`)).toEqual([
+      'estimate-build-83f48f13103d5585f8644cc5a1677502e243f99032e7d98c51a02ad60ac4fdd5.json',
+    ]);
   });
   it('质量批与冒烟的计划摘要', async () => {
     const { freeze, pairs } = await loadFrozenPairs(cliEnv().host);
@@ -78,6 +80,9 @@ describe('不写来源主体:逐字节冻结', () => {
       pairs_sha256: freeze.pairs_sha256,
       pairs,
     });
-    expect([planDigest(p.quality), planDigest(p.smoke)]).toEqual(['PENDING', 'PENDING']);
+    expect([planDigest(p.quality), planDigest(p.smoke)]).toEqual([
+      'e5ab9bb00bbaed60d9880bf75521ae8abf3583e314f7a354c3d279c43a0969a5',
+      '736684e216b311161ca70f77d206cdba370babd5e5396449d0898be64c6389c8',
+    ]);
   });
 });
