@@ -348,7 +348,8 @@ function clausesOf(
 const isUnitOnly = (t: string): boolean =>
   /^[^\p{L}\p{N}]*(?:(?:\p{Script=Han}{1,4}|[a-z]+)[^\p{L}\p{N}]*)?$/u.test(foldText(t));
 
-const NUMBER_HEAD = /^(?:\p{Nd}[\p{Nd}.,:]*|[〇零一二两三四五六七八九十百千万亿半]+)/u;
+const HAN_DIGITS = '〇零一二两三四五六七八九十百千万亿半';
+const NUMBER_HEAD = new RegExp(`^(?:\\p{Nd}[\\p{Nd}.,:]*|[${HAN_DIGITS}]+)`, 'u');
 /** 值是一个数,可带单位。 */
 const isNumeric = (value: string): boolean =>
   NUMBER_HEAD.test(value) && isUnitOnly(value.replace(NUMBER_HEAD, ''));
@@ -372,13 +373,21 @@ function isListItem({ text, numeric }: Clause): boolean {
       return words.length <= 1;
     });
 }
-const LEADING_NUMBER = /^[^\p{L}\p{N}\0]*(?:第[^\p{L}\p{N}\0]*)?(?:\0|\p{Nd}[\p{Nd}.]*)/u;
+const LEADING_NUMBER = new RegExp(
+  `^[^\\p{L}\\p{N}\\0]*(?:第[^\\p{L}\\p{N}\\0]*)?(?:\\0|\\p{Nd}[\\p{Nd}.]*|[${HAN_DIGITS}]+)`,
+  'u',
+);
+const UPTO_DIGIT = /^[\s\S]*[\p{Nd}\0]/u;
+const UPTO_HAN_DIGIT = new RegExp(`^[\\s\\S]*[${HAN_DIGITS}]`, 'u');
 /** 逗号两边是并列的数:后一个只是「数 + 单位」,或两个数后面跟着同样的词(「16 批, 24 批都没有」)。 */
 function sameSeries(a: Clause, b: Clause): boolean {
   if (!a.numeric || !/[,;\uff0c\uff1b]/u.test(a.cut)) return false;
-  if (!LEADING_NUMBER.test(b.text) || !/[\p{Nd}\0]/u.test(a.text)) return false;
+  // 汉字数字只在没有别的数时才看:「16 个统一批次」里的「一」不是数
+  // MUTATION-ANCHOR: M-CURN-HAN-SERIES(只认阿拉伯数字 -> 「可选的十六批,二十四批都没有写进配置」里的十六照常提升)
+  const upto = [UPTO_DIGIT, UPTO_HAN_DIGIT].find((re) => re.test(a.text));
+  if (!LEADING_NUMBER.test(b.text) || upto === undefined) return false;
   const rest = foldText(b.text).replace(LEADING_NUMBER, '').trim();
-  const unit = foldText(a.text.replace(/^[\s\S]*[\p{Nd}\0]/u, '')).trim();
+  const unit = foldText(a.text.replace(upto, '')).trim();
   // MUTATION-ANCHOR: M-CURN-SERIES(去掉 -> 「16 批, 24 批都没有写进配置」里的 16 照常提升)
   return isUnitOnly(rest) || (unit !== '' && rest.startsWith(unit));
 }
@@ -441,26 +450,29 @@ function closeOf(cs: readonly Clause[], from: number): number {
 /** 左右括号是不是同一类;全角半角混用算同类。 */
 const isPair = (open: string, close: string): boolean =>
   ['()', '[]', '{}', '\u3010\u3011'].includes((open + close).normalize('NFKC'));
-/** `sure`:括号都配得上。配不上时说不清哪段是括注,重接前后两种读法都要查。 */
+/** `sure`:这一段里到此为止的括号都配得上。配不上时说不清哪段是括注,重接前后两种读法都要查。 */
 type Rejoined = { text: string; sure: boolean };
 /** 括注不切断它前后的文字:去掉括注后重新接上的整段,按起头分句的下标存。 */
 function rejoined(cs: readonly Clause[]): Map<number, Rejoined> {
   const out = new Map<number, Rejoined>();
   const headOf = new Map<number, number>();
   let opens: number[] = [];
+  let sure = true;
   cs.forEach(({ cut, ends }, i) => {
-    if (ends || cut === '|') opens = [];
-    else if (OPENS.test(cut)) opens.push(i);
+    if (ends || cut === '|') {
+      opens = [];
+      sure = true;
+    } else if (OPENS.test(cut)) opens.push(i);
     else if (CLOSES.test(cut)) {
       const open = opens.pop();
+      // MUTATION-ANCHOR: M-CURN-MISPAIR(一律当作配得上 -> 标题「Do not (even in tests] continue」不拦)
+      if (open !== undefined && !isPair((cs[open] as Clause).cut, cut)) sure = false;
       const next = cs[i + 1];
       if (open === undefined || next === undefined) return;
       const head = headOf.get(open) ?? open;
       headOf.set(i + 1, head);
-      const before = out.get(head) ?? { text: (cs[head] as Clause).text, sure: true };
-      // MUTATION-ANCHOR: M-CURN-MISPAIR(一律当作配得上 -> 标题「Do not (even in tests] continue」不拦)
-      const sure = before.sure && isPair((cs[open] as Clause).cut, cut);
-      out.set(head, { text: `${before.text} ${next.text}`, sure });
+      const before = out.get(head)?.text ?? (cs[head] as Clause).text;
+      out.set(head, { text: `${before} ${next.text}`, sure });
     }
   });
   return out;

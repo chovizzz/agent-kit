@@ -151,7 +151,7 @@ describe('对抗样例:一律不提升', () => {
     ['英文括注', en('The rate is 64 requests (retries do not count).'), '64 requests', '64', NU],
     [
       '括注前的英文单位很长',
-      en('The cap is 24 microtransactions (not counting spares).'),
+      en('The cap is 24 microtransactions (spares do not count).'),
       '24 microtransactions',
       '24',
       NU,
@@ -256,6 +256,34 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       '24',
       NU,
     ],
+    [
+      '汉字数字,值是第一项',
+      zh('可选的十六批,二十四批都没有写进配置。'),
+      '可选的十六批',
+      '十六',
+      NU,
+    ],
+    [
+      '汉字数字,三项',
+      zh('可选的十六批,二十四批,三十二批都没有写进配置。'),
+      '可选的十六批',
+      '十六',
+      NU,
+    ],
+    [
+      '数后面的单位里有「一」',
+      zh('可选的 16 个统一批次, 24 个统一批次都没有写进配置。'),
+      '16 个统一批次',
+      '16',
+      NU,
+    ],
+    [
+      '英文单位很长,前面有 or',
+      en('There are no 16 shards, or 24 microtransactions.'),
+      '24 microtransactions',
+      '24',
+      NU,
+    ],
     ['值与单位自成一段', zh('没有写进配置,24 批。'), '24 批', '24', NU],
     ['带「第」', zh('文档里没有第 16 批, 第 24 批。'), '第 24 批', '24', NU],
     ['英文', en('There are no 16 shards, 64 shards or 128 shards.'), '64 shards', '64', NU],
@@ -275,6 +303,7 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       '24 个并发写入连接同时工作',
       '24',
     ],
+    ['后一分句以汉字数字开头,单位不同', zh('最多排队 7 批,三次后不会重试。'), '最多排队 7 批', '7'],
     ['谓语很短', zh('没有重试机制,24 批已就绪。'), '24 批已就绪', '24'],
     ['后一分句以数开头,有谓语', zh('最多排队 7 批,3 次后不会重试。'), '最多排队 7 批', '7'],
     [
@@ -321,11 +350,14 @@ describe('括号配不上时,重接前后两种读法都查', () => {
   // MUTATION-ANCHOR: M-CURN-MISPAIR
   it.each<Block>([
     ['标题', under('Do not (even in tests] continue'), L, '24', NU],
-    ['同句', en(`The ${E}, never (even in tests] mind.`), E, '64', NU],
+    ['同句', en(`The ${E}, spares were never (even in tests] mentioned.`), E, '64', NU],
     ['先错配,后面又有配得上的', under('Do not (even] ever (in tests) continue'), L, '24', NU],
     ['内层错配', under('Do not (even [in tests) here] continue'), L, '24', NU],
+    ['内层错配,外层配得上', under('Do not (even [in tests} here) continue'), L, '24', NU],
     ['重接后才有值和否定', zh(`${L}(按请求统计]并没有保留。`), L, '24', NU],
   ])('拦:%s', (_n, text, quote, value, hits) => expect(hitsOf(text, quote, value)).toEqual(hits));
+  it('错配只影响它所在的那一句', () =>
+    expect(hitsOf(under('甲(乙]丙。Do not (even in tests) continue'), L, '24')).toEqual([]));
   it('全角半角混用算配得上', () =>
     expect(hitsOf(under('Do not \uff08even in tests) continue'), L, '24')).toEqual([]));
 });
@@ -433,9 +465,12 @@ describe('统领文字里作定语的否定', () => {
   it.each([
     ['逗号后', `${L},${'+'.repeat(100_000)}备用机房没有跟进。`],
     ['数之后', `${L},32${'+'.repeat(100_000)}备用机房没有跟进。`],
+    ['「非」后的数带很长的点', `${L},非 32${'.'.repeat(100_000)}x`],
+    ['「not」后的数带很长的点', `${L},not 32${'.'.repeat(100_000)}x`],
   ])('很长的符号串不会拖垮判断:%s', (_n, s) => {
     const t0 = performance.now();
     guard(zh(s), L, '24');
+    guard(under(s), L, '24');
     expect(performance.now() - t0).toBeLessThan(2_000);
   });
   it('同一句里后面的话太长,看不全有没有统称:拦', () => {
