@@ -9,11 +9,8 @@ import { verifyQualityReport } from '../eval/judge-quality.js';
 import type { QualityReport } from '../eval/judge-quality.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { mkdirs, writeNewFile } from '../fs/util.js';
-import {
-  createModelSupportJudge,
-  JUDGE_PROMPT_VERSION,
-  VERIFY_OUTPUT_CAP,
-} from '../model/judge.js';
+import { createModelSupportJudge, judgePromptOf, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { KwError } from '../ports/errors.js';
 import { isLoopbackHost, splitEndpoint } from '../util/endpoint.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
@@ -28,7 +25,9 @@ export async function cmdEvalJudge(
   cfg: ValidatedConfig,
   emit: (fields: Record<string, unknown>) => void,
 ): Promise<void> {
-  const { freeze, pairs } = await loadFrozenPairs(host);
+  const subject = declaresSubject(cfg.sources);
+  const prompt = judgePromptOf(subject);
+  const { freeze, pairs } = await loadFrozenPairs(host, subject);
   // 审批 / 凭据 / 传输安全先于任何构造与发送(失败即停,工厂与传输都未被调用)
   const approved = approveForJudgeEval(cfg, host);
   const m = cfg.model;
@@ -56,6 +55,7 @@ export async function cmdEvalJudge(
     buildId: runId,
     categories: [JUDGE_EVAL_CATEGORY],
     maxOutputTokens: VERIFY_OUTPUT_CAP,
+    prompt,
   });
   let outcome: 'stopped' | 'failed' = 'failed';
   let report: QualityReport;
@@ -68,7 +68,7 @@ export async function cmdEvalJudge(
       // 自报字段:由组合根按解析出的 origin 写入;不可独证(验收另核提交与网关登记)
       endpoint_kind: isLoopbackHost(ep.hostname) ? 'loopback' : 'remote',
       endpoint_origin_sha256: sha256Hex(ep.origin),
-      prompt_version: JUDGE_PROMPT_VERSION,
+      prompt_version: prompt.version,
       wire_version: httpWireVersion(adapter, m.protocol),
       tokens_charged: usage.build_charged,
       run_at: host.clock.now().toISOString(),

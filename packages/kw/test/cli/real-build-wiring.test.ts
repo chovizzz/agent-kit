@@ -1581,3 +1581,113 @@ describe('KW5 W9:runCli 的 build 真路径旗标', () => {
     expect(s.mem.exists(`${W9_REG}/${W9_RUN}`)).toBe(false);
   });
 });
+
+describe('KW5-X(§29):主体声明经验收记录与判定质量报告两道约束', () => {
+  type Subject = { type: string; key: string };
+  const CRANE: Subject = { type: 'repo', key: 'Paper Crane' };
+  const BOAT: Subject = { type: 'repo', key: 'Paper Boat' };
+  const declare = (s: Scenario, subject: Subject | undefined): void => {
+    const src = s.cfg.sources[0] as { subject?: Subject };
+    if (subject === undefined) delete src.subject;
+    else src.subject = subject;
+  };
+  const pinFor = (subject?: Subject): string =>
+    sourcesCurrencySha256([
+      { id: 'repo-docs', format: 'markdown', ...(subject === undefined ? {} : { subject }) },
+    ]);
+  const world = (subject?: Subject, pin?: string): ReturnType<typeof w9World> =>
+    w9World({
+      prep: (s) => {
+        declare(s, subject);
+        s.over.acceptance = pin === undefined ? {} : { sources_currency_sha256: pin };
+      },
+    });
+  const REFUSED = { ok: false, code: 'E_REAL_CORPUS_GATE', reason: 'sources_currency' };
+  const untouched = (w: Awaited<ReturnType<typeof w9World>>, name: string): void => {
+    expect(w.s.mem.exists(`${W9_REG}/${W9_RUN}`), name).toBe(false);
+    expect(wireSpy.calls, name).toHaveLength(0);
+    expect(w.t.adapterCalls, name).toBe(0);
+  };
+
+  it('声明了而记录缺键、记录批的是另一个主体、记录批的是没有声明 -> 登记之前拒,零请求', async () => {
+    const rows: Array<[string, Subject | undefined, string | undefined]> = [
+      ['缺键', CRANE, undefined],
+      ['另一个主体', CRANE, pinFor(BOAT)],
+      ['批的是没有声明', CRANE, pinFor()],
+      ['批了声明而配置没有', undefined, pinFor(CRANE)],
+    ];
+    for (const [name, subject, pin] of rows) {
+      const w = await world(subject, pin);
+      expect(await settle9(w.run()), name).toEqual(REFUSED);
+      untouched(w, name);
+    }
+  });
+  it('相符 -> 登记,登记里是带主体声明的两个提示词版本;没有声明的登记仍是原版本', async () => {
+    for (const [subject, versions] of [
+      [CRANE, { extract: 'kw-extract-4', judge: 'kw_verify_v2' }],
+      [undefined, { extract: 'kw-extract-3', judge: 'kw_verify_v1' }],
+    ] as const) {
+      const w = await world(subject, pinFor(subject));
+      await settle9(w.run());
+      expect(parseStart(w.s.mem.readBytes(startPathOf())).prompt_versions).toEqual(versions);
+    }
+  });
+  it('核的是通过物里的声明:过闸后从调用方配置里删掉仍拒;换成别的主体不影响封存', async () => {
+    const w = await world(CRANE);
+    declare(w.s, undefined);
+    expect(await settle9(w.run())).toEqual(REFUSED);
+    untouched(w, 'removed');
+    const x = await world(CRANE, pinFor(CRANE));
+    declare(x.s, BOAT);
+    const snap = await sealedSourceReaderOf(x.host, x.pass, true).freeze(x.s.cfg, 1);
+    expect(snap.manifest.kw_contract).toBe(5);
+    expect(snap.manifest.sources[0]?.subject).toEqual(CRANE);
+  });
+  it('来源标签实例:提示词视图与通过物一边有声明一边没有 -> 拒', async () => {
+    const { pass, s } = await world(CRANE, pinFor(CRANE));
+    expect(gateReason(() => provenanceOf(pass, extractPromptCfgOf(s.cfg)))).toBe('NO_ERROR');
+    declare(s, undefined);
+    expect(gateReason(() => provenanceOf(pass, extractPromptCfgOf(s.cfg)))).toBe(
+      'sources_currency',
+    );
+  });
+  it('--rebuild:封存的声明与当前配置不同 -> 登记之前拒,即使记录与封存相符', async () => {
+    const w = await world(CRANE, pinFor(CRANE));
+    const snap = await sealedSourceReaderOf(w.host, w.pass, false).freeze(w.s.cfg, 1);
+    declare(w.s, BOAT);
+    const r = await settle9(w.run(() => Promise.resolve(), W9_RUN, snap.manifest.snapshot_id));
+    expect(r).toEqual({ ok: false, code: 'E_CONFIG', reason: 'subject_drift' });
+    untouched(w, 'drift');
+  });
+  it('原版本的质量报告不能放行声明了主体的真构建;换成主体对集的报告后越过质量闸', async () => {
+    const { s, host } = await legit();
+    for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality-subject')))
+      s.mem.writeFile(`${FX}/judge-quality-subject/${rel}`, b);
+    declare(s, CRANE);
+    s.over.acceptance = { sources_currency_sha256: pinFor(CRANE) };
+    s.seal();
+    const gate = () => outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+    expect(await gate()).toMatchObject({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'judge_quality_missing' },
+    });
+    const { freeze } = await loadFrozenPairs(host, true);
+    expect(freeze.judge_prompt_version).toBe('kw verify v2');
+    const rc = s.cfg.egress.real_corpus as { judge_quality_report: { prompt_version: string } };
+    rc.judge_quality_report.prompt_version = freeze.judge_prompt_version;
+    s.writeQuality({
+      ...s.quality.identity,
+      tool_version: undefined,
+      pairs_sha256: freeze.pairs_sha256,
+      prompt_version: freeze.judge_prompt_version,
+      thresholds: freeze.thresholds,
+      ...s.quality.counts,
+      missed: 0,
+      false_rejected: 0,
+      recall: 1,
+      false_reject: 0,
+      verdict: 'PASS',
+    });
+    expect(await gate()).toMatchObject({ code: 'E_REAL_BUDGET_UNCONFIRMED' });
+  });
+});

@@ -11,6 +11,7 @@ import { createScanner, redactText, scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
 import { canonicalJson, decodeStrict, sha256Hex, utf8 } from '../util/hash.js';
 import { sealedCurrencyOf } from './currency.js';
+import { sealedSubjectOf } from './subject.js';
 import { buildManifest, openSealed, sealSnapshot } from './snapshot.js';
 import { redactStructuredFields, structureSignature } from './redact-structured.js';
 import type { StructuredRedactor } from './redact-structured.js';
@@ -321,6 +322,8 @@ async function freeze(
         scope_rule: s.scope,
         ...parseOf(s),
         ...sealedCurrencyOf(s.currency),
+        // MUTATION-ANCHOR: M-SUBJ-SEAL(去掉 -> 配置声明了主体,清单与请求里都没有)
+        ...sealedSubjectOf(s.subject),
       })),
     files: accepted.map((a) => a.entry),
     private_sha256: sha256Hex(privateBytes),

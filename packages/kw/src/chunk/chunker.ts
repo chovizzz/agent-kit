@@ -2,11 +2,12 @@ import type { ValidatedSource } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
-import type { Chunk, FileRejection, Format } from '../ports/types.js';
+import type { Chunk, FileRejection, Format, SourceSubject } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { decodeWithTable } from '../parse/bytes.js';
 import { parseParamsOf } from '../source/parse-params.js';
 import { verifySnapshot } from '../source/snapshot.js';
+import { subjectOf } from '../source/subject.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 import { mdBlocks } from './markdown.js';
 import { packRecords, parseStructured } from './structured.js';
@@ -39,7 +40,16 @@ export function createChunker(deps: {
         const src = parseParamsOf(m, f.source_id);
         const bytes = await snap.readVerified(f.path);
         try {
-          for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src))
+          for (const c of chunkFile(
+            m.snapshot_id,
+            f.path,
+            f.frozen_sha256,
+            f.format,
+            bytes,
+            src,
+            // MUTATION-ANCHOR: M-SUBJ-CHUNK(不带 -> 抽取请求里没有声明)
+            subjectOf(m, f.source_id),
+          ))
             yield c;
         } catch (e) {
           if (e instanceof ParseReject) {
@@ -64,6 +74,8 @@ export function chunkFile(
   format: Format,
   bytes: Uint8Array,
   src: ChunkSourceCfg,
+  /** 来源在清单里封存的主体声明(§29);只随 markdown / text 块带出,不影响切块与 `chunk_id`。 */
+  subject?: SourceSubject,
 ): Chunk[] {
   if (format === 'markdown' || format === 'text') {
     const { text, table } = decodeWithTable(bytes);
@@ -83,6 +95,7 @@ export function chunkFile(
         text: body,
         context: { headings: b.headings },
         blocks: [{ source_block_id: blockId, stable_key: stable, text_sha256: sha256Hex(body) }],
+        ...(subject !== undefined ? { source_subject: subject } : {}),
       };
     });
   }

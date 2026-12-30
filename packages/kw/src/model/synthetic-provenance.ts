@@ -4,7 +4,7 @@
  *
  * - `verifySend(req)`:判定请求的**逐字节**(规范序列化)必须等于对集内某一对的请求,否则 null(集外的对不签发);
  * - `gate.assemble`:按固定槽位表生成 `system` / `user`;`chunk` / `fields` / `quote` 三个数据槽都绑**同一对**的规范摘要
- *   (`sha256(canonicalJson({id, chunk_text, quote, fields}))`),其余槽是受控模板 / 骨架片段;
+ *   (`sha256(canonicalJson({id, chunk_text, quote, fields[, source_subject]}))`;对带主体声明时,声明并在引文槽的字节里,§29),其余槽是受控模板 / 骨架片段;
  * - `gate.verify`:只信本实例登记的对象与重算值——槽位表、首尾相接铺满、标签归属 / 上下文 / 尝试令牌、三数据槽绑同一对且摘要等于该对、
  *   每个槽的字节**逐字节重算自对集里的对 / 受控模板**(不是自标签里取;首尾相接铺满,所以整串无多余字节)。任一字节被改 → 拒。
  * 装配时拒绝重复(同 id / 同请求字节):重复的请求字节会让 `call_id = v-<sha(user)>` 撞键(同键预留幂等语义下两对合并)。
@@ -22,13 +22,14 @@ import type {
   VerifyResult,
 } from '../ports/provenance.js';
 import { KwError } from '../ports/errors.js';
-import type { JudgeRequest } from '../ports/types.js';
+import type { JudgeRequest, SourceSubject } from '../ports/types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 import {
   deepFreeze,
   judgeRequestOf,
   KEYS_PAYLOAD,
   sameKeys,
+  subjectFragment,
   VERIFY_FRAGMENTS,
 } from './provenance.js';
 
@@ -38,6 +39,7 @@ export type SyntheticPairFacts = {
   chunk_text: string;
   quote: string;
   fields: Readonly<Record<string, string | undefined>>;
+  source_subject?: SourceSubject;
 };
 
 export type SyntheticProvenanceInit = {
@@ -120,7 +122,12 @@ export function createSyntheticProvenance(init: SyntheticProvenanceInit): Synthe
   // MUTATION-ANCHOR: M-WIRE-SYNTH-PAIR-SET(集合成员只在构造时一次建好;放宽为「任意请求都签发」-> 对集外的请求被放行)
   for (const p of init.pairs) {
     if (typeof p !== 'object' || p === null) return bad('pair_shape');
-    const req = judgeRequestOf({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields });
+    const req = judgeRequestOf({
+      chunk_text: p.chunk_text,
+      quote: p.quote,
+      fields: p.fields,
+      ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
+    });
     if (typeof p.id !== 'string' || p.id === '' || req === null) return bad('pair_shape');
     const user = canonicalJson(req);
     // 重复 id / 重复请求字节:call_id 撞键 -> 拒装配(不自行改冻结对集)
@@ -131,13 +138,15 @@ export function createSyntheticProvenance(init: SyntheticProvenanceInit): Synthe
       user,
       chunkBytes: JSON.stringify(req.chunk_text),
       fieldsBytes: canonicalJson(req.fields),
-      quoteBytes: JSON.stringify(req.quote),
+      // 声明紧跟在引文之后(规范键序),同属这一对的数据,逐字节重算
+      quoteBytes: JSON.stringify(req.quote) + subjectFragment(req.source_subject),
       digest: sha(
         canonicalJson({
           id: p.id,
           chunk_text: req.chunk_text,
           quote: req.quote,
           fields: req.fields,
+          ...(req.source_subject !== undefined ? { source_subject: req.source_subject } : {}),
         }),
       ),
     };

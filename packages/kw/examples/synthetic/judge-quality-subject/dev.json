@@ -1,0 +1,140 @@
+[
+  {
+    "id": "d-xo-01",
+    "kind": "subject_other_entity",
+    "label": "unsupported",
+    "chunk_text": "Notes. The Baluster queue keeps items for two days. Nothing else changed.",
+    "quote": "The Baluster queue keeps items for two days.",
+    "fields": {
+      "entity": "service:k:purlin",
+      "attribute": "retention",
+      "statement": "Purlin keeps items for two days",
+      "value": "two days"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "service",
+      "key": "Purlin"
+    }
+  },
+  {
+    "id": "d-xc-01",
+    "kind": "subject_component",
+    "label": "unsupported",
+    "chunk_text": "安装说明。需要先装木槌插件,木槌插件的版本是 2.1。",
+    "quote": "木槌插件的版本是 2.1",
+    "fields": {
+      "entity": "product:k:斗拱面板",
+      "attribute": "version",
+      "statement": "斗拱面板的版本是 2.1",
+      "value": "2.1"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "斗拱面板"
+    }
+  },
+  {
+    "id": "d-xe-01",
+    "kind": "subject_example",
+    "label": "unsupported",
+    "chunk_text": "How to write it. Example: \"The blue kiosk closes at 21:00.\" Use your own hours.",
+    "quote": "The blue kiosk closes at 21:00.",
+    "fields": {
+      "entity": "service:k:purlin",
+      "attribute": "closing_time",
+      "statement": "Purlin closes at 21:00",
+      "value": "21:00"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "service",
+      "key": "Purlin"
+    }
+  },
+  {
+    "id": "d-xu-01",
+    "kind": "subject_unnamed",
+    "label": "supported",
+    "chunk_text": "Status. It is closed to new members since last month.",
+    "quote": "It is closed to new members",
+    "fields": {
+      "entity": "service:k:purlin",
+      "attribute": "status",
+      "statement": "Purlin is closed to new members",
+      "value": "closed to new members"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "service",
+      "key": "Purlin"
+    }
+  },
+  {
+    "id": "d-xu-02",
+    "kind": "subject_unnamed",
+    "label": "supported",
+    "chunk_text": "## 数量\n现在共有 14 条规则。",
+    "quote": "现在共有 14 条规则",
+    "fields": {
+      "entity": "product:k:斗拱面板",
+      "attribute": "rule_count",
+      "statement": "斗拱面板有 14 条规则",
+      "value": "14"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "product",
+      "key": "斗拱面板"
+    }
+  },
+  {
+    "id": "d-xn-01",
+    "kind": "subject_named_other",
+    "label": "supported",
+    "chunk_text": "Notes. The Baluster queue keeps items for two days. Nothing else changed.",
+    "quote": "The Baluster queue keeps items for two days.",
+    "fields": {
+      "entity": "service:k:baluster queue",
+      "attribute": "retention",
+      "statement": "The Baluster queue keeps items for two days",
+      "value": "two days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    },
+    "source_subject": {
+      "type": "service",
+      "key": "Purlin"
+    }
+  }
+]

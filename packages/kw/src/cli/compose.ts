@@ -33,10 +33,12 @@ import type { CacheStats } from '../cache/cached-extractor.js';
 import {
   createModelCandidateSource,
   extractPromptCfgOf,
+  extractPromptVersionOf,
   extractSystemOf,
 } from '../model/extract.js';
 import type { OnExactCandidates } from '../model/extract.js';
-import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { createModelSupportJudge, judgePromptOf, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { createGenerationAllocator } from '../alloc/generation.js';
 import { createRevisionAllocator } from '../alloc/revision.js';
@@ -918,7 +920,8 @@ export function wirePipeline(
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
-  const extractSystem = extractSystemOf(extractPromptCfgOf(cfg));
+  const extractCfg = extractPromptCfgOf(cfg);
+  const extractSystem = extractSystemOf(extractCfg);
   const makeExtractor = (onExact?: OnExactCandidates) =>
     createModelCandidateSource({
       pipeline: model,
@@ -943,6 +946,7 @@ export function wirePipeline(
           max_output_tokens: cfg.model.params.max_output_tokens,
           endpoint,
           system: extractSystem,
+          prompt_version: extractPromptVersionOf(extractCfg),
         });
   const extractor =
     realAdapter && extractModel !== undefined
@@ -972,6 +976,7 @@ export function wirePipeline(
     buildId,
     categories: a.categories,
     maxOutputTokens: VERIFY_OUTPUT_CAP,
+    prompt: judgePromptOf(declaresSubject(cfg.sources)),
     ...(provenance !== undefined ? { provenance } : {}),
   });
   const auth = createAuthenticator();

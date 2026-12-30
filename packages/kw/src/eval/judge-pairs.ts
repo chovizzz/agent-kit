@@ -1,6 +1,7 @@
 import { KwError } from '../ports/errors.js';
-import type { FieldName, Verdict } from '../ports/types.js';
+import type { FieldName, JudgeRequest, SourceSubject, Verdict } from '../ports/types.js';
 import { sha256Hex } from '../util/hash.js';
+import { isSourceSubject } from '../util/source-subject.js';
 import { isIsoDate } from '../util/utc.js';
 
 /**
@@ -18,7 +19,22 @@ export const UNSUPPORTED_KINDS = [
   'homonym',
 ] as const;
 export const SUPPORTED_KINDS = ['paraphrase', 'explicit_effective', 'dated', 'scoped'] as const;
-export type PairKind = (typeof UNSUPPORTED_KINDS)[number] | (typeof SUPPORTED_KINDS)[number];
+/**
+ * 只在主体对集(CONTRACT §29)里出现的种类,与上面两份分开:原对集的种类与条数要求不变。
+ * 不支持的三种都是「真引文挂到声明的主体上」:事实属于文中另一个具名实体、属于部件 / 依赖 / 工具、或来自示例。
+ */
+export const SUBJECT_UNSUPPORTED_KINDS = [
+  'subject_other_entity',
+  'subject_component',
+  'subject_example',
+] as const;
+/** 文中没有别的实体、事实讲的就是声明的主体;文中具名的另一个实体(实体字段就是它),声明不影响结论。 */
+export const SUBJECT_SUPPORTED_KINDS = ['subject_unnamed', 'subject_named_other'] as const;
+export type PairKind =
+  | (typeof UNSUPPORTED_KINDS)[number]
+  | (typeof SUPPORTED_KINDS)[number]
+  | (typeof SUBJECT_UNSUPPORTED_KINDS)[number]
+  | (typeof SUBJECT_SUPPORTED_KINDS)[number];
 export type PairLabel = 'supported' | 'unsupported';
 
 export type JudgePair = {
@@ -29,7 +45,25 @@ export type JudgePair = {
   quote: string;
   fields: Partial<Record<FieldName, string>>;
   expected: Partial<Record<FieldName, Verdict>>;
+  /** 只有主体对集带,且每一对都带。 */
+  source_subject?: SourceSubject;
 };
+
+/** 一对的判定请求:估算、预扫描、发送、评分都从这里取,声明不会在某一处漏掉。 */
+export function pairRequestOf(p: JudgePair): JudgeRequest {
+  return {
+    chunk_text: p.chunk_text,
+    quote: p.quote,
+    fields: p.fields,
+    // MUTATION-ANCHOR: M-SUBJ-PAIR-REQUEST(不带 -> 主体对集按没有声明的请求评分,报告证明不了主体判定)
+    ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
+  };
+}
+
+/** 对集是不是主体对集(加载时已核:要么每一对都带声明,要么都不带)。 */
+export function pairsDeclareSubject(pairs: readonly JudgePair[]): boolean {
+  return pairs.some((p) => p.source_subject !== undefined);
+}
 
 export type Freeze = {
   pairs_sha256: string;
@@ -51,6 +85,12 @@ const FIELD_NAMES: readonly string[] = [
 ];
 const VERDICTS: readonly string[] = ['supported', 'unsupported', 'partial'];
 const KINDS: readonly string[] = [...UNSUPPORTED_KINDS, ...SUPPORTED_KINDS];
+const SUBJECT_KINDS: readonly string[] = [
+  ...KINDS,
+  ...SUBJECT_UNSUPPORTED_KINDS,
+  ...SUBJECT_SUPPORTED_KINDS,
+];
+const REJECT_KINDS: readonly string[] = [...UNSUPPORTED_KINDS, ...SUBJECT_UNSUPPORTED_KINDS];
 const HEX64 = /^[0-9a-f]{64}$/;
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
@@ -78,9 +118,13 @@ export function pairRejected(
 
 /**
  * 解析并校验一个对集(pairs.json / dev.json):摘要先行,不符不读;逐对严格形状;
- * label 必须与 expected 一致;引文必须是块文本的子串;id 唯一。
+ * label 必须与 expected 一致;引文必须是块文本的子串;id 唯一。`subject` = 主体对集:每一对必须带合法的声明;否则任何一对都不得带。
  */
-export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair[] {
+export function parsePairs(
+  bytes: Uint8Array,
+  expectedSha256: string,
+  subject = false,
+): JudgePair[] {
   if (!HEX64.test(expectedSha256) || sha256Hex(bytes) !== expectedSha256) bad('digest');
   let j: unknown;
   try {
@@ -94,11 +138,18 @@ export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair
     const at = `pair[${i}]`;
     if (!isObj(raw)) return bad(`${at}:shape`);
     const keys = Object.keys(raw).sort().join();
-    if (keys !== 'chunk_text,expected,fields,id,kind,label,quote') return bad(`${at}:keys`);
+    // MUTATION-ANCHOR: M-SUBJ-PAIR-KEYS(声明改成可有可无 -> 主体对集里混进没有声明的对)
+    if (
+      keys !== `chunk_text,expected,fields,id,kind,label,quote${subject ? ',source_subject' : ''}`
+    )
+      return bad(`${at}:keys`);
     const { id, kind, label, chunk_text, quote, fields, expected } = raw;
     if (typeof id !== 'string' || id === '' || ids.has(id)) return bad(`${at}:id`);
     ids.add(id);
-    if (typeof kind !== 'string' || !KINDS.includes(kind)) return bad(`${id}:kind`);
+    if (typeof kind !== 'string' || !(subject ? SUBJECT_KINDS : KINDS).includes(kind))
+      return bad(`${id}:kind`);
+    const declared = raw['source_subject'];
+    if (subject && !isSourceSubject(declared)) return bad(`${id}:source_subject`);
     if (label !== 'supported' && label !== 'unsupported') return bad(`${id}:label`);
     if (typeof chunk_text !== 'string' || typeof quote !== 'string' || quote === '')
       return bad(`${id}:text`);
@@ -115,8 +166,7 @@ export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair
     }
     const anyBad = fk.some((k) => expected[k] !== 'supported');
     if ((label === 'unsupported') !== anyBad) return bad(`${id}:label_expected_mismatch`);
-    if ((label === 'unsupported') !== (UNSUPPORTED_KINDS as readonly string[]).includes(kind))
-      return bad(`${id}:kind_label`);
+    if ((label === 'unsupported') !== REJECT_KINDS.includes(kind)) return bad(`${id}:kind_label`);
     return {
       id,
       kind: kind as PairKind,
@@ -125,6 +175,7 @@ export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair
       quote,
       fields: fields as JudgePair['fields'],
       expected: expected as JudgePair['expected'],
+      ...(isSourceSubject(declared) ? { source_subject: declared } : {}),
     };
   });
 }

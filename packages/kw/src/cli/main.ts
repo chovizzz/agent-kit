@@ -62,8 +62,9 @@ import { buildIdOfRun, runBuildAttempt } from './build-attempt.js';
 import { assertCurrencyApproved, sealedCurrencyGuardOf } from './currency-approval.js';
 import { buildFlagsOf, hasBuildRegistryFlags } from './build-flags.js';
 import type { BuildFlags } from './build-flags.js';
-import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js';
-import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
+import { extractPromptCfgOf, extractPromptVersionOf } from '../model/extract.js';
+import { judgePromptOf } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { cmdMcp } from './mcp.js';
 import { runRemoteStoreMain } from './remote-store.js';
 import {
@@ -236,8 +237,8 @@ export async function cmdBuild(
       protocol: p.protocol ?? 'default',
       wire_version: p.judge.wire_version,
       endpoint_origin_sha256: p.judge.endpoint_origin_sha256,
-      extract_prompt_version: EXTRACT_PROMPT_VERSION,
-      judge_prompt_version: JUDGE_PROMPT_VERSION,
+      extract_prompt_version: extractPromptVersionOf(extractPromptCfgOf(cfg)),
+      judge_prompt_version: judgePromptOf(declaresSubject(cfg.sources)).version,
       started_at: startedAt,
       quota_id: p.budget.quota_id,
       plan_sha256: p.budget.plan_sha256,

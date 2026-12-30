@@ -1,6 +1,11 @@
 import { KwError } from '../ports/errors.js';
 import type { Format, Manifest, SourceCurrency } from '../ports/types.js';
-import { CONTRACT_VERSION, MANIFEST_VERSION_STATED } from '../util/versions.js';
+import {
+  CONTRACT_VERSION,
+  MANIFEST_VERSION_STATED,
+  MANIFEST_VERSION_SUBJECT,
+} from '../util/versions.js';
+import type { ManifestVersion } from '../util/versions.js';
 
 /**
  * 来源的现行口径(CONTRACT §24):配置取值、清单写法与清单核对。
@@ -29,16 +34,16 @@ export function sealedCurrencyOf(currency: SourceCurrency | undefined): { curren
 const carriesKey = (s: unknown): boolean =>
   typeof s === 'object' && s !== null && (s as { currency?: unknown }).currency !== undefined;
 
-/** 清单该写的版本:任一来源为 `stated` -> 4,否则仍是 3。 */
-export function manifestVersionFor(
-  sources: Manifest['sources'],
-): typeof CONTRACT_VERSION | typeof MANIFEST_VERSION_STATED {
+/** 清单该写的版本:任一来源声明了主体 -> 5(§29);否则任一来源为 `stated` -> 4;再否则仍是 3。 */
+export function manifestVersionFor(sources: Manifest['sources']): ManifestVersion {
+  // MUTATION-ANCHOR: M-SUBJ-MANIFEST-V5(含声明仍写 3 或 4 -> 旧工具忽略声明并照没有声明重建)
+  if (sources.some((s) => s.subject !== undefined)) return MANIFEST_VERSION_SUBJECT;
   // MUTATION-ANCHOR: M-CUR-MANIFEST-V4(含 stated 仍写 3 -> 旧工具会忽略新键并照旧规则重建)
   return sources.some((s) => s.currency === 'stated') ? MANIFEST_VERSION_STATED : CONTRACT_VERSION;
 }
 
 /**
- * 键与版本的配对(**对所有可读版本**):带 `currency` 键 <=> 版本 4。返回违反时的原因,配对成立返回 null。
+ * 键与版本的配对(**对所有可读版本**):版本 4 必带 `currency` 键;版本 1 到 3 不得带;版本 5(§29)可带可不带。返回违反时的原因,配对成立返回 null。
  * 版本 4 而没有任何来源带键 = `manifest_shape`(与「版本不可读」同一原因,既有用例钉住);旧版本带键 = `currency_shape`。
  */
 export function currencyPairingError(
@@ -49,12 +54,13 @@ export function currencyPairingError(
   // MUTATION-ANCHOR: M-CUR-PAIR-V4-NEEDS-KEY(去掉 -> 版本 4 不带键的清单被当作可读)
   if (version === MANIFEST_VERSION_STATED && !keyed) return 'manifest_shape';
   // MUTATION-ANCHOR: M-CUR-PAIR-OLD-NO-KEY(去掉 -> 版本 1 到 3 带 stated 被读回并按宽松口径处理)
-  if (version !== MANIFEST_VERSION_STATED && keyed) return 'currency_shape';
+  if (version !== MANIFEST_VERSION_STATED && version !== MANIFEST_VERSION_SUBJECT && keyed)
+    return 'currency_shape';
   return null;
 }
 
 /**
- * 版本 4 的加核:每个来源的 `format` 是已知格式;取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
+ * 版本 4 与版本 5 的加核:每个来源的 `format` 是已知格式;取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
  * 每个文件的来源存在且 `format` 一致(否则 CSV 文件可以挂到 Markdown 来源下绕过格式限制);文件路径不重复。
  */
 export function statedManifestOk(m: { sources: unknown; files: unknown }): boolean {
@@ -97,7 +103,11 @@ export function assertManifestCurrency(m: {
 }): void {
   const pairing = currencyPairingError(m.kw_contract, m.sources);
   if (pairing !== null) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: pairing });
-  if (m.kw_contract === MANIFEST_VERSION_STATED && !statedManifestOk(m))
+  // MUTATION-ANCHOR: M-SUBJ-V5-CURRENCY-CHECKS(版本 5 不做加核 -> 带声明的清单里 stated 配 json、文件挂错来源都可读)
+  if (
+    (m.kw_contract === MANIFEST_VERSION_STATED || m.kw_contract === MANIFEST_VERSION_SUBJECT) &&
+    !statedManifestOk(m)
+  )
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'currency_shape' });
 }
 

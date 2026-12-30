@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import { loadFrozenPairs } from '../../src/cli/judge-pairs-load.js';
+import { syntheticPlansOf } from '../../src/cli/synthetic-plans.js';
+import {
+  digestOf,
+  pairRequestOf,
+  parsePairs,
+  SUBJECT_SUPPORTED_KINDS,
+  SUBJECT_UNSUPPORTED_KINDS,
+  SUPPORTED_KINDS,
+  UNSUPPORTED_KINDS,
+} from '../../src/eval/judge-pairs.js';
+import type { JudgePair } from '../../src/eval/judge-pairs.js';
+import { buildQualityReport, judgePairs } from '../../src/eval/judge-run.js';
+import { verifyQualityReport } from '../../src/eval/judge-quality.js';
+import { judgePromptOf } from '../../src/model/judge.js';
+import type { JudgeRequest, SupportJudge } from '../../src/ports/types.js';
+import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
+import { cliEnv, readExamples } from '../helpers/cli-env.js';
+
+/** KW5-X(CONTRACT §29):主体对集。对集自洽不等于判定器过关;真模型的报告要另跑。 */
+const ex = readExamples();
+const DIR = 'judge-quality-subject';
+const bytes = (n: string): Uint8Array => ex.get(`${DIR}/${n}`) as Uint8Array;
+const text = (n: string): string => new TextDecoder().decode(bytes(n));
+const load = (examples = ex, subject = true) => loadFrozenPairs(cliEnv({ examples }).host, subject);
+const { freeze, pairs } = await load();
+const plain = await load(ex, false);
+const count = (ps: readonly JudgePair[], kind: string): number =>
+  ps.filter((p) => p.kind === kind).length;
+
+/** 自洽改写:重算摘要。 */
+function rewritten(ps: unknown[], fz: Record<string, unknown> = {}): Map<string, Uint8Array> {
+  const b = utf8(JSON.stringify(ps));
+  const sha = sha256Hex(b);
+  const m = new Map(ex);
+  m.set(`${DIR}/pairs.json`, b);
+  m.set(
+    `${DIR}/FREEZE.json`,
+    utf8(JSON.stringify({ ...JSON.parse(text('FREEZE.json')), pairs_sha256: sha, ...fz })),
+  );
+  m.set(
+    `${DIR}/PAIRS.sha256`,
+    utf8(text('PAIRS.sha256').replace(/^[0-9a-f]{64}( {2}pairs\.json)$/m, `${sha}$1`)),
+  );
+  return m;
+}
+const reasonOf = async (p: Promise<unknown>): Promise<unknown> =>
+  p.then(
+    () => 'no-throw',
+    (e: unknown) => (e as { detail?: { reason?: unknown } }).detail?.reason,
+  );
+
+describe('主体对集', () => {
+  it('摘要互相一致;为新版本判定提示词冻结;规模与阈值同契约', () => {
+    expect(sha256Hex(bytes('pairs.json'))).toBe(freeze.pairs_sha256);
+    expect(sha256Hex(bytes('dev.json'))).toBe(freeze.dev_sha256);
+    expect(digestOf(text('PAIRS.sha256'), 'dev.json')).toBe(freeze.dev_sha256);
+    expect(freeze.judge_prompt_version).toBe(judgePromptOf(true).version);
+    expect(freeze.thresholds).toEqual(plain.freeze.thresholds);
+    expect(pairs.filter((p) => p.label === 'unsupported')).toHaveLength(28);
+    expect(pairs).toHaveLength(48);
+  });
+  it('每一对都带声明;五个新种类各至少 3 对,原有种类各至少 2 对', () => {
+    expect(pairs.every((p) => p.source_subject !== undefined)).toBe(true);
+    for (const k of [...SUBJECT_UNSUPPORTED_KINDS, ...SUBJECT_SUPPORTED_KINDS])
+      expect(count(pairs, k), k).toBeGreaterThanOrEqual(3);
+    for (const k of [...UNSUPPORTED_KINDS, ...SUPPORTED_KINDS])
+      expect(count(pairs, k), k).toBeGreaterThanOrEqual(2);
+  });
+  it('真引文挂错实体:实体字段等于声明的主体、期望不支持,且文中写着另一个归属', () => {
+    const same = (p: JudgePair): boolean => {
+      const [type, ...rest] = (p.fields.entity ?? '').split(':');
+      return (
+        type === p.source_subject?.type &&
+        rest.join(':').replace(/^k:/, '') === p.source_subject?.key.toLowerCase()
+      );
+    };
+    const wrong = pairs.filter((p) =>
+      (SUBJECT_UNSUPPORTED_KINDS as readonly string[]).includes(p.kind),
+    );
+    expect(wrong.length).toBeGreaterThanOrEqual(12);
+    for (const p of wrong) {
+      expect(same(p), p.id).toBe(true);
+      expect(p.expected.entity, p.id).toBe('unsupported');
+      // 错的只是归属:值确实在引文里
+      expect(p.expected.value, p.id).toBe('supported');
+    }
+    for (const p of pairs.filter((x) => x.kind === 'subject_unnamed')) {
+      expect(same(p), p.id).toBe(true);
+      expect(p.chunk_text.toLowerCase(), p.id).not.toContain(p.source_subject?.key.toLowerCase());
+    }
+    for (const p of pairs.filter((x) => x.kind === 'subject_named_other'))
+      expect(same(p), p.id).toBe(false);
+  });
+  it('同一段原文两个极性都有:只换实体字段,期望就反过来', () => {
+    const by = new Map<string, Set<string>>();
+    for (const p of pairs) by.set(p.quote, (by.get(p.quote) ?? new Set()).add(p.label));
+    expect([...by.values()].filter((s) => s.size === 2).length).toBeGreaterThanOrEqual(3);
+  });
+  it('请求字节互不重复;与开发集不相交', () => {
+    const dev = parsePairs(bytes('dev.json'), freeze.dev_sha256, true);
+    const keys = pairs.map((p) => canonicalJson(pairRequestOf(p)));
+    expect(new Set(keys).size).toBe(keys.length);
+    const chunks = new Set(pairs.map((p) => p.chunk_text));
+    expect(dev.filter((p) => chunks.has(p.chunk_text))).toEqual([]);
+  });
+});
+
+describe('加载核对', () => {
+  it('缺声明、声明形状不对、规模不对、版本不对 -> 拒', async () => {
+    const raw = JSON.parse(text('pairs.json')) as Array<Record<string, unknown>>;
+    const [first, ...rest] = raw as [Record<string, unknown>, ...Array<Record<string, unknown>>];
+    const { source_subject: _s, ...bare } = first;
+    void _s;
+    expect(await reasonOf(load(rewritten(raw)))).toBe('no-throw');
+    expect(await reasonOf(load(rewritten([bare, ...rest])))).toBe('pair[0]:keys');
+    expect(
+      await reasonOf(load(rewritten([{ ...first, source_subject: { type: 'a' } }, ...rest]))),
+    ).toBe(`${String(first['id'])}:source_subject`);
+    expect(await reasonOf(load(rewritten(rest)))).toBe('pair_scale');
+    expect(await reasonOf(load(rewritten(raw, { judge_prompt_version: 'kw verify v1' })))).toBe(
+      'freeze_prompt_version',
+    );
+  });
+  it('原对集不收声明,也不收新种类', () => {
+    const p = plain.pairs[0] as JudgePair;
+    const parse = (x: unknown): unknown => {
+      const b = utf8(JSON.stringify([x]));
+      return parsePairs(b, sha256Hex(b));
+    };
+    expect(() => parse(p)).not.toThrow();
+    expect(() => parse({ ...p, source_subject: { type: 'a', key: 'b' } })).toThrow();
+    expect(() => parse({ ...p, kind: 'subject_unnamed' })).toThrow();
+  });
+});
+
+describe('报告与计划', () => {
+  const run = async (judge: SupportJudge) => {
+    const { rejected } = await judgePairs(pairs, judge);
+    const meta = {
+      adapter: 'gateway' as const,
+      model: 'm',
+      endpoint_kind: 'remote' as const,
+      endpoint_origin_sha256: 'e'.repeat(64),
+      prompt_version: judgePromptOf(true).version,
+      wire_version: 'w',
+      tokens_charged: 1,
+      run_at: '2026-12-29T00:00:00.000Z',
+    };
+    const report = buildQualityReport(pairs, rejected, freeze, meta);
+    const counts = { n_unsupported: report.n_unsupported, n_supported: report.n_supported };
+    return { report, v: verifyQualityReport(report, freeze, counts), counts };
+  };
+  const byReq = new Map(pairs.map((p) => [canonicalJson(pairRequestOf(p)), p]));
+  const expectedOf = (r: JudgeRequest): JudgePair => byReq.get(canonicalJson(r)) as JudgePair;
+  it('评分用的请求带声明;按期望作答的判定器通过,且报告不能拿去充当原对集的报告', async () => {
+    const { report, v, counts } = await run({
+      judge: (r) => Promise.resolve({ kind: 'ok', verdicts: expectedOf(r).expected }),
+    });
+    expect(v.ok).toBe(true);
+    const cross = verifyQualityReport(report, plain.freeze, counts);
+    expect(cross.ok).toBe(false);
+  });
+  it('只要实体等于声明的主体就判支持的判定器 -> 不通过', async () => {
+    const { report, v } = await run({
+      judge: (r) => {
+        const p = expectedOf(r);
+        const lenient = (SUBJECT_UNSUPPORTED_KINDS as readonly string[]).includes(p.kind);
+        const all = Object.fromEntries(Object.keys(r.fields).map((k) => [k, 'supported' as const]));
+        return Promise.resolve({ kind: 'ok', verdicts: lenient ? all : p.expected });
+      },
+    });
+    expect(report.verdict).toBe('FAIL');
+    expect(v.ok).toBe(false);
+  });
+  it('两份对集的计划各带自己的提示词版本,摘要不同', () => {
+    const planOf = (x: { freeze: typeof freeze; pairs: JudgePair[] }) =>
+      syntheticPlansOf({
+        wire: 'chat-completions-v1',
+        verifyModel: 'm',
+        boundModels: ['m'],
+        retryMax: 1,
+        pairs_sha256: x.freeze.pairs_sha256,
+        pairs: x.pairs,
+      }).quality.judge_prompt_version;
+    expect([planOf(plain), planOf({ freeze, pairs })]).toEqual(['kw verify v1', 'kw verify v2']);
+  });
+});

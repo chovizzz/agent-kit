@@ -35,6 +35,7 @@ export function prescanSyntheticPairs(i: {
       chunk_text: p.chunk_text,
       quote: p.quote,
       fields: p.fields as Record<string, string>,
+      ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
     });
     if (spec === null)
       throw new KwError('E_REAL_CORPUS_GATE', { reason: 'synth_prescan_not_member' });

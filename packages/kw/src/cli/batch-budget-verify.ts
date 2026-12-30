@@ -24,6 +24,7 @@ import {
 import type { SyntheticKind } from '../realcorpus/synthetic-plan.js';
 import { loadFrozenPairs } from './judge-pairs-load.js';
 import { syntheticPlansOf, syntheticWireOf } from './synthetic-plans.js';
+import { declaresSubject } from '../util/source-subject.js';
 
 /** 通过合成批预算核对的凭证(品牌化:只由 `verifyBatchBudget` 签发)。 */
 declare const BATCH_BUDGET_APPROVAL: unique symbol;
@@ -76,6 +77,7 @@ export async function verifyBatchBudget(i: VerifyBatchBudgetInput): Promise<Batc
     structuredClone({
       model: i.cfg.model,
       sources: i.cfg.sources.map((s) => ({ root: s.root })),
+      subject: declaresSubject(i.cfg.sources),
       synthetic: i.cfg.egress.synthetic_batch,
       real: i.cfg.egress.real_corpus,
     }),
@@ -101,7 +103,7 @@ export async function verifyBatchBudget(i: VerifyBatchBudgetInput): Promise<Batc
   // MUTATION-ANCHOR: M-BATCHQUOTA-ACC-BOUND(确认不绑验收记录 -> 换验收记录后旧确认仍有效)
   if (conf.value.acceptance_sha256 !== acc.sha256) throw budgetFail('acceptance_binding');
   // 从冻结对集直接重算计划(与 `eval-judge --estimate` 同一函数;本函数不接受调用方给的计划)
-  const { freeze, pairs } = await loadFrozenPairs({ fs, fixtureRoot });
+  const { freeze, pairs } = await loadFrozenPairs({ fs, fixtureRoot }, cfg.subject);
   // MUTATION-ANCHOR: M-BATCHQUOTA-PAIRS-BOUND(验收记录不绑对集摘要 -> 换对集后旧验收仍有效)
   if (acc.value.pairs_sha256 !== freeze.pairs_sha256) throw budgetFail('pairs_binding');
   const plans = syntheticPlansOf({ ...w, pairs_sha256: freeze.pairs_sha256, pairs });

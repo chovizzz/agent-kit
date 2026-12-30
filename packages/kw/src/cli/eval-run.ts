@@ -28,7 +28,8 @@ import { runEvaluation } from '../eval/harness.js';
 import { alwaysPresent, rawCitations, releaseFactOracle, wikiCitations } from '../eval/judge.js';
 import { mkdirs, readSmallFile, writeNewFile } from '../fs/util.js';
 import { extractPromptCfgOf, extractSystemOf } from '../model/extract.js';
-import { JUDGE_SYSTEM } from '../model/judge.js';
+import { judgePromptOf } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { createAnswerSender } from '../model/answer-send.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { createProvenance } from '../model/provenance.js';
@@ -322,7 +323,7 @@ export async function cmdEvalFake(
     files: new Map(frozen.lock.corpus.map((e) => [e.path, e.sha256])),
     templates: {
       extract_system: extractSystemOf(extractPromptCfgOf(cfg)),
-      verify_system: JUDGE_SYSTEM,
+      verify_system: judgePromptOf(declaresSubject(cfg.sources)).system,
     },
     answer: {
       templates: ANSWER_TEMPLATES,

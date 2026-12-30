@@ -6,18 +6,25 @@ import { assertNoOverlap, PathGuard } from '../paths/guard.js';
 import { DEFAULT_SCAN } from '../scan/scanner.js';
 import { isValidGlob } from '../source/glob.js';
 import { currencyFitsFormat, isSourceCurrency } from '../source/currency.js';
+import { subjectFitsFormat } from '../source/subject.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
 import { CATEGORY_RE } from '../util/category.js';
 import { CLI_ACCOUNT } from '../util/cli-dest.js';
 import { CONFIG_VERSION, CONTRACT_VERSION } from '../util/versions.js';
 import { normalizeEndpoint, normalizeStorageEndpoint } from '../util/endpoint.js';
+import { normalizeKey } from '../util/norm.js';
 import { compileSafeRegex } from '../util/regex.js';
+import {
+  isSubjectText,
+  MAX_SUBJECT_KEY_BYTES,
+  MAX_SUBJECT_TYPE_BYTES,
+} from '../util/source-subject.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
 import { parseRealCorpusBlock } from './real-corpus.js';
 import { parseSyntheticBatchBlock } from './synthetic-batch.js';
 import { parseStrictYaml } from './yaml.js';
-import type { Format, ScopeRule } from '../ports/types.js';
+import type { Format, ScopeRule, SourceSubject } from '../ports/types.js';
 
 export type ValidateDeps = {
   fs: FsPort;
@@ -114,6 +121,9 @@ const SECRET_NAME_EXEMPT = new Set([
   'eval_max_tokens', // KW5 §19.2:评测预算确认字段(精确名,不放宽通配)
 ]);
 
+/** 主体声明里的实体键(§29)只按**完整路径**放行:它是公开的实体名,不是凭据;别处叫 `key` 的字面量照拒。 */
+const SUBJECT_PATH = /^sources\[\d+\]\.subject\.key$/;
+
 /** 配置里出现名字含 key / token / secret / password 且值是字面量(字段名不以 _env 结尾)即拒绝。 */
 export function scanSecretLiterals(v: unknown, path = ''): void {
   if (Array.isArray(v)) {
@@ -127,6 +137,8 @@ export function scanSecretLiterals(v: unknown, path = ''): void {
       SECRET_NAME.test(k) &&
       !k.endsWith('_env') &&
       !SECRET_NAME_EXEMPT.has(k) &&
+      // MUTATION-ANCHOR: M-SUBJ-LITERAL-PATH(改成按名字放行 `key` -> 别处的凭据字面量不再被拒)
+      !SUBJECT_PATH.test(p) &&
       (typeof x === 'string' || typeof x === 'number')
     ) {
       throw new KwError('E_CONFIG_SECRET_LITERAL', { path: p });
@@ -228,12 +240,48 @@ function validateScope(raw: unknown, path: string): ScopeRule {
   return bad(`${path}.kind`, 'bad_enum');
 }
 
+/**
+ * 来源主体声明(§29):严格两键;类型必须已在 `project.entity_types` 登记;键要能通过绑定阶段对模型所给键的同一套规则,
+ * 否则声明了也只会让每条候选被拒。
+ */
+function validateSubject(
+  raw: unknown,
+  path: string,
+  format: Format,
+  entityTypes: Readonly<Record<string, EntityTypeCfg>>,
+): SourceSubject {
+  const o = asObj(raw, path);
+  noUnknown(o, path, ['type', 'key']);
+  if (o['type'] === undefined) half([`${path}.type`]);
+  if (o['key'] === undefined) half([`${path}.key`]);
+  const type = o['type'];
+  const name = o['key'];
+  if (!isSubjectText(type, MAX_SUBJECT_TYPE_BYTES)) return bad(`${path}.type`, 'bad_text');
+  if (!isSubjectText(name, MAX_SUBJECT_KEY_BYTES)) return bad(`${path}.key`, 'bad_text');
+  // MUTATION-ANCHOR: M-SUBJ-TYPE-REGISTERED(去掉 -> 未登记的类型被收下)
+  const et = Object.hasOwn(entityTypes, type) ? entityTypes[type] : undefined;
+  if (et === undefined) return bad(`${path}.type`, 'unknown_entity_type');
+  // MUTATION-ANCHOR: M-SUBJ-FORMAT(去掉 -> 结构化来源声明主体,记录的实体可能被换成声明的主体)
+  if (!subjectFitsFormat(format)) return bad(path, 'not_for_format');
+  // MUTATION-ANCHOR: M-SUBJ-KEY-RULE(去掉 -> 不合键规则或占用保留前缀的声明被收下,对应候选全部在绑定阶段被拒)
+  if (/^[dr]:/.test(name)) return bad(`${path}.key`, 'reserved_key_prefix');
+  if (!compileSafeRegex(et.key.pattern, `${path}.type`, 'u').test(name))
+    return bad(`${path}.key`, 'key_pattern');
+  const norm = normalizeKey(name, et.key.normalize);
+  if (!isSubjectText(norm, MAX_SUBJECT_KEY_BYTES)) return bad(`${path}.key`, 'bad_text');
+  return { type, key: name };
+}
+
 type RawSource = {
   cfg: Omit<ValidatedSource, 'root' | 'rootIdentity' | 'allowed'>;
   rootRaw: string;
 };
 
-function validateSource(raw: unknown, i: number): RawSource {
+function validateSource(
+  raw: unknown,
+  i: number,
+  entityTypes: Readonly<Record<string, EntityTypeCfg>>,
+): RawSource {
   const p = `sources[${i}]`;
   const o = asObj(raw, p);
   noUnknown(o, p, [
@@ -245,6 +293,7 @@ function validateSource(raw: unknown, i: number): RawSource {
     'format',
     'authority',
     'currency',
+    'subject',
     'scope',
     'follow_symlinks',
     'max_file_bytes',
@@ -267,6 +316,10 @@ function validateSource(raw: unknown, i: number): RawSource {
   const currency = o['currency'] === undefined ? 'explicit' : asStr(o['currency'], `${p}.currency`);
   if (!isSourceCurrency(currency)) return bad(`${p}.currency`, 'bad_enum');
   if (!currencyFitsFormat(currency, format)) bad(`${p}.currency`, 'not_for_format');
+  const subject =
+    o['subject'] === undefined
+      ? undefined
+      : validateSubject(o['subject'], `${p}.subject`, format, entityTypes);
   const scope = validateScope(o['scope'], `${p}.scope`);
   if (o['follow_symlinks'] !== undefined) {
     if (o['follow_symlinks'] !== false)
@@ -327,6 +380,7 @@ function validateSource(raw: unknown, i: number): RawSource {
       format,
       authority,
       currency,
+      ...(subject !== undefined ? { subject } : {}),
       scope,
       max_file_bytes,
       csv,
@@ -557,7 +611,9 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       : asBool(pa['allow_inside_git'], 'paths.allow_inside_git');
 
   // sources
-  const rawSources = asList(top['sources'], 'sources', 1, 64).map((s, i) => validateSource(s, i));
+  const rawSources = asList(top['sources'], 'sources', 1, 64).map((s, i) =>
+    validateSource(s, i, entity_types),
+  );
   const ids = new Set<string>();
   for (const s of rawSources) {
     if (ids.has(s.cfg.id)) bad('sources', 'duplicate_id');

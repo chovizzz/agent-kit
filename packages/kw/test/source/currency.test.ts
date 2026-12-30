@@ -12,6 +12,7 @@ import { canonicalJson } from '../../src/util/hash.js';
 import {
   CONTRACT_VERSION,
   MANIFEST_VERSION_STATED,
+  MANIFEST_VERSION_SUBJECT,
   READ_CONTRACT_VERSIONS,
   READ_MANIFEST_VERSIONS,
   isReadableContractVersion,
@@ -91,14 +92,16 @@ const bad = (reason: string) => ({ code: 'E_SNAPSHOT_MISMATCH', reason });
 const srcsIn = (m: Record<string, unknown>) => m['sources'] as Array<Record<string, unknown>>;
 const filesIn = (m: Record<string, unknown>) => m['files'] as Array<Record<string, unknown>>;
 
-describe('版本常量:清单读取集合单独扩到 4,RELEASE.json 的集合与写版本不变', () => {
-  it('写 3、读 {1,2,3};清单读 {1,2,3,4};旧读取集合不认 4', () => {
+describe('版本常量:清单读取集合单独扩到 5(5 见 §29),RELEASE.json 的集合与写版本不变', () => {
+  it('写 3、读 {1,2,3};清单读 {1,2,3,4,5};旧读取集合不认 4 与 5', () => {
     expect(CONTRACT_VERSION).toBe(3);
     expect([...READ_CONTRACT_VERSIONS]).toEqual([1, 2, 3]);
     expect(MANIFEST_VERSION_STATED).toBe(4);
-    expect([...READ_MANIFEST_VERSIONS]).toEqual([1, 2, 3, 4]);
+    expect(MANIFEST_VERSION_SUBJECT).toBe(5);
+    expect([...READ_MANIFEST_VERSIONS]).toEqual([1, 2, 3, 4, 5]);
     expect(isReadableContractVersion(4)).toBe(false);
-    for (const v of [0, 5, '4', 4.5, [4], null, undefined, NaN])
+    expect(isReadableContractVersion(5)).toBe(false);
+    for (const v of [0, 6, '4', 4.5, [4], null, undefined, NaN])
       expect(isReadableManifestVersion(v)).toBe(false);
   });
 });

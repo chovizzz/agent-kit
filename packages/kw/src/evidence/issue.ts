@@ -6,6 +6,7 @@ import type {
   JudgeResult,
   RecordAuthenticator,
   RejectedHint,
+  SourceSubject,
   StatedBlock,
   StatedHold,
   SupportJudge,
@@ -24,6 +25,8 @@ export type IssueDeps = {
   project: string;
   /** §24:来源在封存清单里是 `stated` 时才给。缺席 = `explicit`,走原路径,记录逐字节不变。 */
   stated?: StatedContext;
+  /** §29:来源在封存清单里的主体声明。只写进判定请求,本函数的任何规则都不看它:没有免判,实体照样逐项核。 */
+  subject?: SourceSubject;
 };
 
 /**
@@ -60,7 +63,7 @@ export function factIdOf(
 }
 
 /** 判定请求:`fields` 恒含 entity 与 attribute,其余按候选实际携带的字段加入(§5.4)。 */
-export function buildJudgeRequest(b: BoundEvidence): JudgeRequest {
+export function buildJudgeRequest(b: BoundEvidence, subject?: SourceSubject): JudgeRequest {
   const fields: Partial<Record<FieldName, string>> = {
     entity: `${b.entity_type}:${b.entity_key}`,
     attribute: b.attribute,
@@ -71,7 +74,13 @@ export function buildJudgeRequest(b: BoundEvidence): JudgeRequest {
   if (b.effective_date !== undefined) fields.effective_date = b.effective_date;
   if (b.scope_claimed) fields.scope = b.scope;
   if (b.supersedes) fields.supersedes_target = b.supersedes.target_value;
-  return { chunk_text: b.chunk_text, quote: b.quote, fields };
+  return {
+    chunk_text: b.chunk_text,
+    quote: b.quote,
+    fields,
+    // MUTATION-ANCHOR: M-SUBJ-JUDGE-REQ(不带声明 -> 判定器看不到主体从哪来)
+    ...(subject !== undefined ? { source_subject: subject } : {}),
+  };
 }
 
 /** 判定器契约:ok 的 verdicts 必须覆盖 req.fields 的每个键,否则 E_JUDGE_INCOMPLETE(fake 与真判定器同样被拒)。 */
@@ -139,7 +148,7 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
       : // MUTATION-ANCHOR: M-CUR-HOLD-BLOCKS(只给 other_value -> 判定器越是认出旧值、未来值,同值阻断反而丢失)
         { holds: holdsOf(b, deps.project, 'not_verified', blocksOf(guard.hits)) };
   // MUTATION-ANCHOR: M-JUDGE-SKIP
-  const req = buildJudgeRequest(b);
+  const req = buildJudgeRequest(b, deps.subject);
   const res = await deps.judge.judge(req);
   if (res.kind === 'failed') {
     if (res.cause === 'policy_refusal')

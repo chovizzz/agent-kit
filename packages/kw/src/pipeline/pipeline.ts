@@ -29,6 +29,7 @@ import type { GenerationAllocator } from '../alloc/generation.js';
 import type { RevisionAllocator } from '../alloc/revision.js';
 import { createChunker } from '../chunk/chunker.js';
 import { currencyDrift, currencyOf } from '../source/currency.js';
+import { assertSubjectsCurrent } from '../source/subject.js';
 import { parseParamsDrift } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
 import { openSealed, verifySnapshot } from '../source/snapshot.js';
@@ -133,6 +134,8 @@ export async function openRebuildSnapshot(
   const snap = await openSealed(stagedDir(cfg, snapshotId), fs);
   if (snap.manifest.snapshot_id !== snapshotId)
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+  // 主体声明(§29)是例外:它必须与当前配置相同,在登记、分配修订号与任何请求之前核
+  assertSubjectsCurrent(snap.manifest, cfg.sources);
   return snap;
 }
 

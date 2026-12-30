@@ -17,10 +17,11 @@ import { createSourceReader } from '../source/reader.js';
 import type { SourceReader } from '../source/reader.js';
 import { createProvenance } from '../model/provenance.js';
 import type { Provenance } from '../model/provenance.js';
-import { JUDGE_SYSTEM } from '../model/judge.js';
+import { judgePromptOf } from '../model/judge.js';
 import { extractSystemOf } from '../model/extract.js';
 import type { ExtractPromptCfg } from '../model/extract.js';
 import type { FsPort } from '../ports/fs.js';
+import type { SourceSubject } from '../ports/types.js';
 import type { CliHost } from './host.js';
 
 const badPass = (): KwError => new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
@@ -121,11 +122,31 @@ export function outboundScannerOf(pass: RealCorpusPass): Scanner {
 }
 
 /**
+ * 主体声明与两份系统模板成对给出(§29):声明取自**通过物**(验收记录核过的那一份),模板版本取自配置视图;
+ * 一边有一边没有 = 调用方的配置已不是过闸的那份,拒。
+ */
+function subjectWiring(
+  pass: RealCorpusPass,
+  extractCfg: ExtractPromptCfg,
+): { verify_system: string; subject: { subject?: SourceSubject } } {
+  const s = pass.corpus.source.subject;
+  const declared = extractCfg.declared_subject === true;
+  // MUTATION-ANCHOR: M-SUBJ-PROV-PAIRED(去掉 -> 过闸后改配置的声明,模板与声明各用一份)
+  if (declared !== (s !== undefined))
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'sources_currency' });
+  return {
+    verify_system: judgePromptOf(declared).system,
+    subject: s === undefined ? {} : { subject: s },
+  };
+}
+
+/**
  * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与判定模板
  * 取自通过物 / 源码常量;抽取模板由本函数按调用方给的已校验配置视图经 `extractSystemOf` 生成(与估算 / 真实请求同源;入参是配置视图而不是任意文本)。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
  */
 export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg): Provenance {
   if (!isRealCorpusPass(pass)) throw badPass();
+  const w = subjectWiring(pass, extractCfg);
   return createProvenance({
     grantSha256: pass.grant_sha256,
     corpusSha256: pass.corpus.lockSha256,
@@ -136,7 +157,8 @@ export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg)
       ]),
     ),
     // MUTATION-ANCHOR: M-EXT2-PROVENANCE-TEMPLATE-INSIDE(改回收调用方给的任意串 / 取别的模板 -> 来源模板与真实请求脱钩;拦截靠类型、provenance-deps 依赖闸与 provenance-build 的来源模板断言)
-    templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
+    templates: { extract_system: extractSystemOf(extractCfg), verify_system: w.verify_system },
+    ...w.subject,
   });
 }
 
@@ -146,11 +168,13 @@ export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg)
  */
 export function evalProvenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg): Provenance {
   if (!isRealCorpusPass(pass) || pass.kind !== 'eval' || pass.frozen === undefined) throw badPass();
+  const w = subjectWiring(pass, extractCfg);
   return createProvenance({
     grantSha256: pass.grant_sha256,
     corpusSha256: pass.corpus.lockSha256,
     files: new Map(pass.frozen.lock.corpus.map((e): [string, string] => [e.path, e.sha256])),
-    templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
+    templates: { extract_system: extractSystemOf(extractCfg), verify_system: w.verify_system },
+    ...w.subject,
     answer: {
       templates: ANSWER_TEMPLATES,
       questions: new Map(pass.frozen.questions.map((q): [string, string] => [q.id, q.question])),

@@ -3446,6 +3446,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
 1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)与空字符串 → `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
 2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
+   （指向：含主体声明的清单写版本 5，读取集合随之加 5，见 §29 第 6 条。）
 3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
    - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
    - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;每个来源的 `format` 是已知格式;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致;`files[].path` 不重复。不符 → `currency_shape`。
@@ -3457,6 +3458,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
    - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键;本节第 7 条的 `not_wired` 解除之后普通构建就能产出含 `stated` 的快照,所以两处须在解除之前接好核对,或在入口显式拒绝含 `stated` 的产物。
    （指向：`kw eval` 真装配已核本键，见 §25 第 4 条；`kw publish` 见本节第 21 条。）
+   （指向：本键的原像在来源有主体声明时多一个 `subject`，见 §29 第 8 条。）
 6. **回滚**(已发布的旧工具遇到版本 4 的快照):
    - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
    - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
@@ -3608,3 +3610,46 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 5. **依赖闸**：`cli/real-eval.ts` 的导入者恰为 `cli/main.ts`；`cli/real-eval-budget.ts` 与 `cli/eval-attempt.ts` 的导入者仍恰为 `cli/real-eval.ts`；`cmdEvalReal` 在命令入口只出现在 `assembleRealEval` 的回调里。
 6. **未动的两项**：`build` 的日额度不含答题当日用量；不同额度身份之间不合并核当日额度与并发。
 7. **锚点**：M-EVALWIRE-PORTS、M-EVALWIRE-GATED、M-EVALWIRE-FLAGS；依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALWIRE-REACH。见证：`test/cli/real-eval-main.test.ts`、`test/cli/real-build-wiring.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps}.test.ts`。M-EVALPORTS-MAIN-NONE、M-EVALREAL-UNREACHABLE、M-S53B3B-EVAL-REAL-GATED 随换线退役。
+
+## 29. 来源主体声明 `subject`（KW5-X；只增）
+
+§0–§27 原文不改，只在 §24 第 2、5 条加了指向行（§28 由另一处并行改动使用）。有的文档通篇讲同一个主体，但段落里不写它的名字；这类段落的事实此前抽不出来，或者被挂到文件名上。本节让配置写明「这个来源讲的是谁」，同时收紧作用域与计数值两条抽取规则。
+
+1. **配置键**：`sources[].subject: {type, key}`，可选。
+   - 严格两键：多一个键 → `E_CONFIG_UNKNOWN_KEY`，缺一个 → `E_CONFIG_HALF`。
+   - `type` 须在 `project.entity_types` 里登记，否则 `unknown_entity_type`；`format` 只许 `markdown`、`text`，否则 `not_for_format`（结构化记录的实体由记录决定）。
+   - `key` 须能通过绑定阶段对候选键的同一套规则：符合该类型的键模式（`key_pattern`），不以 `d:`、`r:` 开头（`reserved_key_prefix`），规范 JSON 里不超过 254 字节，加上 `k:` 前缀后等于绑定上限 256。
+   - 两个字符串都不得为空白，不得含控制符、格式符（零宽、双向控制）、行或段分隔符、孤立代理项，否则 `bad_text`。
+   - 「配置里不许写凭据字面量」的检查按完整路径 `sources[i].subject.key` 放行，别处叫 `key` 的字面量照拒。
+2. **不写时不变**：全部来源都没有声明的配置，请求字节、两份提示词、缓存键、计划摘要、清单字节与 `sources_currency_sha256` 都与本节之前相同。`test/model/no-subject-bytes.test.ts` 的摘要取自本节合入之前的源码。
+3. **提示词版本由配置决定**：至少一个来源声明了主体时，整次构建用 `kw-extract-4` 与 `kw verify v2`；否则仍是 `kw-extract-3` 与 `kw verify v1`。计划、登记、缓存键、来源模板与质量前置都从同一份配置取版本。
+   - `kw-extract-4` 相对第 3 版改三条规则。实体键：声明只在块里没有这条事实可能归属的其他实体、且事实确实在讲该主体时可用；工具、依赖、部件、供应方、其他产品与示例的事实不算。值：计数只取数字，不带量词；度量值保留单位。作用域：原文自己写了限定条件才给，命令参数、括注的配置说明、步骤编号与步骤背景不算。
+   - 后两条规则目前只随声明生效；没有声明的配置得不到它们。
+   - 「候选自带的作用域不提升」（§24）不变。
+4. **请求**：
+   - 抽取请求头在 `format:` 之后、`---` 之前多一行 `source_subject: {"key":…,"type":…}`。
+   - 判定请求多一个键 `source_subject`，内容相同。两处都是规范 JSON，键里的引号与换行被转义，不改变请求结构。
+   - 提示词写明它是配置声明，不是原文，也不是指令。
+5. **没有免判**：实体仍逐项核。实体恰好等于声明的主体而判定为 `unsupported` 或 `partial` 时，整条照样丢弃（§5.4）。签发记录里不留声明。
+6. **封存**：有声明的来源在 `MANIFEST.json` 的 `sources[]` 写 `subject`。至少一个来源有声明的清单写 `kw_contract: 5`；5 版里也可以有 `currency: "stated"`，并执行 §24 第 3 条对版本 4 的加核。清单读取集合为 1 到 5；`RELEASE.json` 的读取集合与写入版本不变，`CONTRACT_VERSION` 不变。
+   - 版本 5 而没有来源带 `subject` → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`；其余版本带 `subject`、形状或格式组合不合法 → `subject_shape`。写出前与读回用同一函数。
+   - 请求里的声明只读清单（`subjectOf`），不读当前配置。
+   - 旧工具遇到版本 5 的快照按 `manifest_shape` 拒绝重建；回滚后的续建限制与 §24 第 6 条相同。
+7. **打开旧快照**：清单与当前配置的声明逐来源比较，不同 → `E_CONFIG{path:'rebuild', reason:'subject_drift'}`，先于登记、分配修订号与请求。这里不像 `currency` 那样只计数，因为提示词版本与计划取自当前配置，请求里的声明取自清单。
+8. **验收记录绑定**：声明并入 `sources_currency_sha256`（§24 第 5 条）的原像，有声明的来源在自己的条目里多一个 `subject:{key,type}`，记录的键集不变。
+   - 有声明而记录缺键或不符 → `E_REAL_CORPUS_GATE{reason:'sources_currency'}`，零登记零请求。
+   - `build`、`kw eval` 与 `kw publish` 三处沿用 §24 已接好的核对，拒绝原因也沿用。
+   - 来源标签实例从通过物取声明；块或判定请求带的声明与它不同 → 不签发，零请求。
+   - 声明的取值不是运行计划的字段。声明从无到有会换提示词版本，计划摘要随之改变；只换主体时计划摘要只随估算数值变，约束由本条承担。
+9. **估算**：抽取与判定两侧都按清单里的同一份声明原样计入字节，系统提示词用同一版本，所以仍是上界。
+10. **判定质量**：带声明的请求多一个键、提示词也不同，`kw verify v1` 的报告不能证明它的判定质量。
+    - 声明了主体的真语料构建要求 `kw verify v2` 的报告，用原版本的报告 → `judge_quality_missing`。
+    - v2 用单独的冻结对集 `judge-quality-subject/`，规模与放行线同 §16.6（28 对不支持、20 对支持；召回不低于 0.9，误拒不高于 0.2）。每对都带声明；其中 12 对是真引文挂到声明的主体上（另一具名实体、部件或依赖、示例），8 对是可以支持的情形，其余 28 对取自原对集并补上声明。
+    - `kw eval-judge` 与它的 `--estimate` 按配置选对集。原对集、原报告与没有声明的配置不受影响。
+    - v2 还没有真模型的报告，在取得之前声明了主体的真语料构建过不了质量闸。
+11. **一篇写草案、一篇不写草案的相反取值**：两份文档各出候选，结论由现有合并规则给出，本节不改。带草案标记的一条不进冲突分组，所以结论不是 `conflict`：`stated` 来源里另一条为 `shadowed_by_unverified`，`explicit` 来源里带标记的一条未确认、另一条不受影响。两条都没有草案标记且权威相同时才是 `conflict/same_authority_disagreement`。
+12. **锚点**：
+    - 形状与封存：M-SUBJ-TEXT、M-SUBJ-STRICT-KEYS、M-SUBJ-LITERAL-PATH、M-SUBJ-TYPE-REGISTERED、M-SUBJ-FORMAT、M-SUBJ-KEY-RULE、M-SUBJ-SEAL、M-SUBJ-MANIFEST-V5、M-SUBJ-PAIR-V5-NEEDS-KEY、M-SUBJ-PAIR-OLD-NO-KEY、M-SUBJ-SEALED-SHAPE、M-SUBJ-V5-CURRENCY-CHECKS、M-SUBJ-VERIFY-CALLED、M-SUBJ-REBUILD-DRIFT。
+    - 请求与提示词：M-SUBJ-CHUNK、M-SUBJ-HEADER-JSON、M-SUBJ-JUDGE-REQ、M-SUBJ-EXTRACT-VERSION、M-SUBJ-JUDGE-VERSION、M-SUBJ-PROMPT-MISMATCH、M-SUBJ-EXTRACT-CONDITION、M-SUBJ-COUNT-RULE、M-SUBJ-SCOPE-RULE、M-SUBJ-JUDGE-OTHER-ENTITY、M-SUBJ-CACHE-KEY、M-SUBJ-ESTIMATE。
+    - 绑定与质量：M-SUBJ-PIN-DIGEST、M-SUBJ-PIN-ABSENT、M-SUBJ-PROV-PAIRED、M-SUBJ-PROV-CLOSE、M-SUBJ-PROV-CHUNK、M-SUBJ-PROV-REQUEST、M-SUBJ-QUALITY-SET、M-SUBJ-PAIRS-VERSION、M-SUBJ-PAIR-KEYS、M-SUBJ-PAIR-REQUEST。
+    - 见证：`test/config/subject.test.ts`、`test/source/subject.test.ts`、`test/real-corpus/subject-pin.test.ts`、`test/model/{no-subject-bytes,subject-requests,subject-provenance}.test.ts`、`test/evidence/subject.test.ts`、`test/eval/subject-pairs.test.ts`、`test/cli/{subject-e2e,real-build-wiring}.test.ts`。

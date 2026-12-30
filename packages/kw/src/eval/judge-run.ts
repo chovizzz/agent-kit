@@ -1,5 +1,5 @@
 import type { SupportJudge } from '../ports/types.js';
-import { pairRejected } from './judge-pairs.js';
+import { pairRejected, pairRequestOf } from './judge-pairs.js';
 import type { Freeze, JudgePair } from './judge-pairs.js';
 import { scorePairs } from './judge-quality.js';
 import type { QualityReport } from './judge-quality.js';
@@ -19,7 +19,7 @@ export async function judgePairs(
   for (const p of pairs) {
     let r;
     try {
-      r = await judge.judge({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields });
+      r = await judge.judge(pairRequestOf(p));
     } catch {
       failed++;
       continue;

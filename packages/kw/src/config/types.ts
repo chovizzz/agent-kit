@@ -1,4 +1,4 @@
-import type { Format, ScopeRule, SourceCurrency } from '../ports/types.js';
+import type { Format, ScopeRule, SourceCurrency, SourceSubject } from '../ports/types.js';
 import type { ScanConfig } from '../scan/scanner.js';
 import type { RealCorpusCfg } from './real-corpus.js';
 import type { SyntheticBatchCfg } from './synthetic-batch.js';
@@ -22,6 +22,8 @@ export type ValidatedSource = {
   authority: number;
   /** 现行口径(§24);缺省 `explicit`。只用于封存,判定一律读清单。 */
   currency: SourceCurrency;
+  /** 来源主体声明(§29);没写则没有这个键。只用于封存、验收核对与提示词版本的选择,请求里的声明一律读清单。 */
+  subject?: SourceSubject;
   scope: ScopeRule;
   max_file_bytes: number;
   csv: { delimiter: string; header: boolean; key_column?: string | number };

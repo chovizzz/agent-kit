@@ -11,7 +11,8 @@
 import { httpWireVersion } from '../adapters/registry.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { SECRET_NAME_WORDS } from '../config/validate.js';
-import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
+import { judgePromptOf } from '../model/judge.js';
+import { declaresSubject } from '../util/source-subject.js';
 import { KwError } from '../ports/errors.js';
 import type { EvalPaths } from '../realcorpus/eval-lock.js';
 import { assembleAfterGate } from '../realcorpus/gate.js';
@@ -133,7 +134,9 @@ async function qualityInputsOf(
   )
     throw new KwError('E_CONFIG_HALF', { path: 'model' });
   // 冻结对集与计数取自受控的对集文件(`loadFrozenPairs` 已互相核对并核规模),不取报告自带
-  const { freeze, pairs } = await loadFrozenPairs(host);
+  // MUTATION-ANCHOR: M-SUBJ-QUALITY-SET(恒取 v1 对集与版本 -> 没证明过主体判定的旧报告放行声明了主体的真构建)
+  const subject = declaresSubject(cfg.sources);
+  const { freeze, pairs } = await loadFrozenPairs(host, subject);
   return {
     freeze,
     counts: {
@@ -147,7 +150,7 @@ async function qualityInputsOf(
       endpoint_origin_sha256: sha256Hex(ep.origin),
       tool_version: TOOL_VERSION,
     },
-    current_prompt_version: JUDGE_PROMPT_VERSION,
+    current_prompt_version: judgePromptOf(subject).version,
   };
 }
 
