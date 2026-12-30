@@ -28,6 +28,13 @@ const FROZEN_ROWS: readonly CompatRow[] = [
     kw_contract_read: [1, 2, 3],
     config_version: 2,
   },
+  {
+    version: '0.1.0-rc.1',
+    proto: 2,
+    kw_contract: 3,
+    kw_contract_read: [1, 2, 3],
+    config_version: 2,
+  },
 ];
 
 const current = (): CompatRow => ({
