@@ -345,12 +345,13 @@ function isListItem(clause: string): boolean {
     });
 }
 
-const OPENS = /[([{（【]/u;
+const OPENS = /[([{\uff08\u3010]/u;
+const CLOSES = /[)\]}\uff09\u3011]/u;
 /** 切在这里时话还没说完,前面那个分句统领后面:冒号、开括号、破折号、顿号。 */
 const LEADS_ON = /[:\uff1a([{\uff08\u3010\u2014\u3001]/u;
 
-/** 与值算作同一分句的范围(CONTRACT §28 第 2 条)。竖线与句末一律不越过。 */
-function valueClause(cs: readonly Clause[], k: number): [number, number] {
+/** 与值算作同一分句的各分句下标(CONTRACT §28 第 2 条)。竖线与句末一律不越过。 */
+function valueClause(cs: readonly Clause[], k: number): number[] {
   const at = (i: number): Clause => cs[i] as Clause;
   let lo = k;
   while (lo > 0) {
@@ -373,8 +374,31 @@ function valueClause(cs: readonly Clause[], k: number): [number, number] {
     // MUTATION-ANCHOR: M-CURN-ATTACHED(去掉 -> 「上限为 24(不含备用)」照常提升)
     if (cut !== '\u3001' && !attached && !item) break;
     hi++;
+    if (attached && OPENS.test(cut)) hi = closeOf(cs, hi);
   }
-  return [lo, hi];
+  const out = Array.from({ length: hi - lo + 1 }, (_x, i) => lo + i);
+  // 值在括号里:括号前的那个分句统领整个括注,中间隔着逗号也算
+  for (let i = k - 1, depth = 0; i >= 0; i--) {
+    const { cut, ends } = at(i);
+    if (ends || cut === '|') break;
+    if (CLOSES.test(cut)) depth++;
+    else if (OPENS.test(cut) && depth-- === 0) {
+      out.push(i);
+      depth = 0;
+    }
+  }
+  return out;
+}
+/** 括注从分句 `from` 开始,到配对的收尾括号为止;没有收尾就到句末或竖线。 */
+function closeOf(cs: readonly Clause[], from: number): number {
+  let i = from;
+  for (let depth = 1; i < cs.length - 1; i++) {
+    const { cut, ends } = cs[i] as Clause;
+    if (ends || cut === '|') break;
+    if (OPENS.test(cut)) depth++;
+    else if (CLOSES.test(cut) && --depth === 0) break;
+  }
+  return i;
 }
 const isUnitOnly = (t: string): boolean => {
   const u = foldText(t).trim();
@@ -388,15 +412,15 @@ function sentenceNegates(cs: readonly Clause[]): boolean {
   const own = new Set<number>();
   cs.forEach((c, k) => {
     if (!c.hit) return;
-    const [lo, hi] = valueClause(cs, k);
-    for (let i = lo; i <= hi; i++) own.add(i);
+    for (const i of valueClause(cs, k)) own.add(i);
   });
   let after = false; // 已经越过值
   let limited = false; // 值之后出现过转折或限定词
   return cs.some((c, i) => {
     // MUTATION-ANCHOR: M-CURN-OWN-CLAUSE(去掉 -> 值所在分句里对象不明的否定被放过)
     if (own.has(i) && hasNegation(c.text)) return true;
-    const tail = c.hit ? c.text.slice(c.text.lastIndexOf('\u0000') + 1) : c.text;
+    // 从第一处值往后看:引文多带一处同样的值,不能让它前面的「但」不算
+    const tail = after ? c.text : c.text.slice(c.text.indexOf('\u0000') + 1);
     after ||= c.hit;
     limited ||= after && limitsBack(tail);
     const bad =

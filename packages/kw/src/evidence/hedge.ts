@@ -614,10 +614,10 @@ const USE_ZH =
 const NEG_PREFIX_ZH = '(?:不|未|没有|没|无法|无人|没人)';
 const EFFECT_ZH_RE = new RegExp(
   [
-    `${NEG_PREFIX_ZH}(?:再|会|能|被|经过?|正式|最终|进行|完成|受)*(?:${EFFECT_PRED_ZH.join('|')})`,
-    `${NEG_PREFIX_ZH}(?:再|会|能|被)*(?:${EFFECT_VERB_ZH.join('|')})(?:$|[的了此该这其它上本]|以下|下列|以上)`,
+    `${NEG_PREFIX_ZH}(?:再|会|能|被|予以?|经过?|正式|最终|进行|完成|受)*(?:${EFFECT_PRED_ZH.join('|')})`,
+    `${NEG_PREFIX_ZH}(?:再|会|能|被)*(?:${EFFECT_VERB_ZH.join('|')})(?:$|[的了此该这它]|其(?![他它余中])|本(?:值|项|表|节|条)|上述|以下|下列|以上)`,
     `(?:不要|不得|不应|不该|不能|不可以?|不许|不准|不宜|勿|莫)(?:$|.{0,8}?(?:${USE_ZH}))`,
-    '不再|不许|不准(?!确)|不宜|未经|未获|未被|未得|未予',
+    '不再|不予|不许|不准(?!确)|不宜|未经|未获|未被|未得|未予',
     '不可(?:用|使|采|选|取|行|靠|信|接受)',
     '无效|无法(?:使用|采用)|无人(?!值守|机|驾)|没人|没有人|无权',
     '(?:无|没有?)(?:任何)?(?:依据|根据|共识|定论|结论|把握|意义|效力|效果|作用|支持|授权)',
@@ -657,7 +657,7 @@ const BARE_NEG_RE =
   /^[^\p{L}\p{N}]*(?:(?:不用|不要|不行|不对|不|未|没有|没|无|否|非|勿|not|no|none|never|false|了)[^\p{L}\p{N}]*)+$/u;
 /** 分句以「非」「not」「non-」开头,后面不是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
 const HEAD_NEG_RE =
-  /^[^\p{L}\p{N}\0]*非(?![常空零]|功能)|^[^a-z0-9\0]*(?:(?:no|not|never|none) )*(?:not (?!["'$]?\d)|non (?!functional|empty|zero))/u;
+  /^[^\p{L}\p{N}\0]*非(?! ?(?:[常空零\d]|功能))|^[^a-z0-9\0]*(?:(?:no|not|never|none) )*(?:not (?!["'$]?\d)|non (?!functional|empty|zero))/u;
 
 /** 分句里的否定说的是效力:命中词表、只有否定词,或以限定式的否定开头。 */
 export function negatesEffect(clause: string): boolean {
@@ -694,7 +694,8 @@ export function negatesForward(clause: string): boolean {
   return hasNegation(clause) && FORWARD_RE.test(foldText(clause));
 }
 
-const ADVERSE_ZH = '(?<![不非])但|不过(?![滤期])|然而|可是|只是|(?<![冷忘推退])却|除非';
+// 「不但」也算:否则在「但」前面插一个「不」反而会放行
+const ADVERSE_ZH = '但|不过(?![滤期])|然而|可是|只是|(?<![冷忘推退])却|除非';
 const ADVERSE_EN = 'but|however|though|although|except|unless';
 const ADVERSE_RE = new RegExp(`${ADVERSE_ZH}|(?<![a-z])(?:${ADVERSE_EN})(?![a-z])`, 'u');
 const LIMIT_RE = new RegExp(
@@ -712,7 +713,7 @@ const PATH_FILE = new RegExp(`^[\\p{L}\\p{N}._/\\\\*?~@{}$%#+-]+\\.(?:${FILE_EXT
 /** 有路径证据:带协议、以 `/ ./ ../ ~/` 开头、以斜线结尾、至少两级,或斜线与通配符并存。 */
 const PATH_SLASH =
   /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{0,2}\/|~\/)[\w./*?~@{}$%#+-]+$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]*)*\/$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]+){2,}$|^(?=[^*]*\*)[\w.*?@{}$%#+-]+\/[\w.*?@{}$%#+-]+$/;
-/** 多词标识符里,草案词夹在中间,或前后是说明它只是个名字的词。`pending_review`、`v3-draft` 像状态,照常算。 */
+/** 多词标识符,首尾有说明它只是个名字的词。`pending_review`、`v3-draft` 像状态,照常算。 */
 const IDENT_WORDS = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
 const IDENT_HEAD = new Set(['max', 'min', 'is', 'has', 'num', 'list', 'get', 'set', 'count']);
 const IDENT_TAIL = new Set(['dir', 'path', 'file', 'files', 'count', 'queue', 'jobs', 'id', 'ids']);
@@ -722,12 +723,7 @@ function isCodeName(token: string): boolean {
   if (PATH_FILE.test(t) || PATH_SLASH.test(t)) return true;
   if (!IDENT_WORDS.test(t)) return false;
   const words = t.split(/[_-]/);
-  const n = words.length;
-  return (
-    IDENT_HEAD.has(words[0] as string) ||
-    IDENT_TAIL.has(words[n - 1] as string) ||
-    (!hitsLexicon(words[0] as string, DRAFT) && !hitsLexicon(words[n - 1] as string, DRAFT))
-  );
+  return IDENT_HEAD.has(words[0] as string) || IDENT_TAIL.has(words[words.length - 1] as string);
 }
 
 /** 行内代码里的路径与标识符换成占位符,只供草案词匹配用;普通词加反引号(`草案`)原样留下。 */
