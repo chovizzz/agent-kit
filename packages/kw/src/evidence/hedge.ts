@@ -634,7 +634,7 @@ const EFFECT_ZH_RE = new RegExp(
 const NEG_PREFIX_EN =
   "(?:not|never|no longer|cannot|[a-z]{1,8}n't|dont|doesnt|isnt|arent|cant|wont|shouldnt|mustnt|didnt|wasnt|werent)";
 const EFFECT_FILL_EN =
-  'be|been|being|yet|to|officially|formally|actually|really|also|currently|generally|considered|it|them|this|that|these|those|the|a|an|any|is|are|fully|directly';
+  'be|been|being|yet|ever|to|officially|formally|actually|really|also|currently|generally|considered|it|them|this|that|these|those|the|a|an|any|is|are|fully|directly';
 const EFFECT_PRED_EN = [
   'support(?:s|ed)?|allow(?:s|ed)?|permit(?:s|ted)?|available|applicable|appl(?:y|ies|ied)|valid',
   'enforced?|us(?:e|ed|ing|able)|recommend(?:ed)?|rel(?:y|ied)|final|official|confirmed|approved',
@@ -658,18 +658,75 @@ const EFFECT_EN_RE = new RegExp(
 /** 整个分句只有否定词:「无」「不用」「否」「no」「none」。 */
 const BARE_NEG_RE =
   /^[^\p{L}\p{N}]*(?:(?:不用|不要|不行|不对|不|未|没有|没|无|否|非|勿|not|no|none|neither|nor|never|cannot|without|false|[a-z]{1,8}n't|了)[^\p{L}\p{N}]*)+$/u;
-/** 分句以「非」「not」「non-」开头,后面不是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
-const HEAD_NEG_RE =
-  /^[^\p{L}\p{N}\0]*非(?! ?(?:[常空零\d]|功能))|^[^a-z0-9\0]*(?:(?:no|not|never|none) )*(?:not (?!["'$]?\d)|non (?!functional|empty|zero))/u;
+/** 汉字数字:至少两位,或一位后面是「个」或结尾。「一线」「三方」「十分」不是数。 */
+const HAN_NUMBER =
+  '(?:[一二两三四五六七八九][十百千万亿]|十[一二三四五六七八九万亿])[〇零一二两三四五六七八九十百千万亿]*|[二两三四五六七八九十](?=个|[^\\p{L}\\p{N}]*$)';
+const QUANTITY = `["'$]?(?:\\d[\\d.,:]*%?|${HAN_NUMBER})(?: ?(?:个\\p{Script=Han}{0,3}|\\p{Script=Han}{1,2}|(?!bit)[a-z]+(?:(?:/| per )[a-z]+)?))?`;
+/** 后面直到结尾只是另一个数,可带单位。 */
+const ONLY_NUMBER = `${QUANTITY}(?: ?(?:or|nor|and|[或和及]) ?${QUANTITY})*[^\\p{L}\\p{N}\\0]*$`;
+/** 分句以「非」「not」「non-」开头,后面不只是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
+// MUTATION-ANCHOR: M-CURN-OTHER-NUMBER(去掉 ONLY_NUMBER -> 「24,非三十二个」「64, non-32」被拦)
+const HEAD_NEG_ZH_RE = new RegExp(`^[^\\p{L}\\p{N}\\0]*非(?!常|空|零|功能|${ONLY_NUMBER})`, 'u');
+const HEAD_NEG_EN_RE = new RegExp(
+  `^[^a-z0-9\\0]*(?:(?:no|not|never|none) )*(?:not (?!${ONLY_NUMBER})|non (?!functional|empty|zero|${ONLY_NUMBER}))`,
+  'u',
+);
+/** 分句停在否定词上,被否定的话在切点之后(「Do not, under any circumstances, use」)。 */
+const CUT_SHORT_RE = new RegExp(
+  `(?:(?:不|未|没有?|勿|无法)(?:再|会|能|被|应|可|予)*|(?<![a-z0-9'])${NEG_PREFIX_EN}(?: (?:${EFFECT_FILL_EN}))*)[^\\p{L}\\p{N}\\0]*$`,
+  'u',
+);
 
-/** 分句里的否定说的是效力:命中词表、只有否定词,或以限定式的否定开头。 */
-export function negatesEffect(clause: string): boolean {
+/** 分句里的否定说的是效力:命中词表、只有否定词,或以限定式的否定开头。`open`:分句后面还有话。 */
+export function negatesEffect(clause: string, open: boolean): boolean {
   if (!hasNegation(clause)) return false;
   const { zh, en } = effectForms(clause);
   // MUTATION-ANCHOR: M-CURN-EFFECT(去掉任一半 -> 「禁止使用下列参数」「do not use these values」照常提升)
   if (EFFECT_ZH_RE.test(zh) || EFFECT_EN_RE.test(en)) return true;
+  // MUTATION-ANCHOR: M-CURN-CUT-SHORT(去掉 -> 标题「Do not, under any circumstances, use」不拦)
+  if (open && (CUT_SHORT_RE.test(zh) || CUT_SHORT_RE.test(en))) return true;
   // MUTATION-ANCHOR: M-CURN-BARE-NEG(去掉 -> 同行的「否」、标题「非默认取值」不拦)
-  return BARE_NEG_RE.test(en) || HEAD_NEG_RE.test(zh) || HEAD_NEG_RE.test(en);
+  return BARE_NEG_RE.test(en) || HEAD_NEG_ZH_RE.test(zh) || HEAD_NEG_EN_RE.test(en);
+}
+
+/** 后面那些值的统称,以及分不清是不是统称的名词。中文按子串,宁可多收。 */
+const VALUE_NOUN_ZH = [
+  '[值数限额式法版型率键]|项(?!目)|名称|地址|端口|账号|编号|配置|设置|设定|方案|策略|规则|规格|规范|标准',
+  '默认|内容|条目|类别|种类|模型|平台|系统|环境|场景|范围|情况|情形|条件|要求|功能|特性|命令|接口|协议',
+  '字段|变量|属性|组件|插件|依赖|工具|软件|示例|例子|结论|结果|说明|约定|决定|部分|东西|记录|选项',
+  '以[上下]|[这那其该此]',
+].join('|');
+const VALUE_NOUN_EN = [
+  'value|param|parameter|argument|config|configuration|setting|version|release|option|flag|syntax|usage|use',
+  'form|format|way|method|approach|approache|practice|pattern|limit|cap|threshold|quota|number|size|default',
+  'field|key|variable|name|type|mode|kind|range|unit|case|item|entry|entrie|combination|example|platform',
+  'environment|system|model|port|protocol|algorithm|feature|command|tool|package|library|librarie|dependency',
+  'dependencie|plugin|component|setup|choice|figure|amount|count|rate|level|spec|rule|property|propertie',
+  'attribute|constant|one|thing|content|part|tier|plan|url|path|addresse|id|record|result',
+  'these|those|this|that|following|below|above',
+].join('|');
+const VALUE_NOUN_RE = new RegExp(`${VALUE_NOUN_ZH}|(?<![a-z])(?:${VALUE_NOUN_EN})s?(?![a-z])`, 'u');
+const NEG_STOP_ZH = '[不未没无非否勿莫]|禁止|严禁|拒绝';
+/** 「不合格的归档文件」:否定作定语。前面是判断词或来源(「均为」「摘自」)的不算;「非…的」多半在限定范围,也不算。 */
+const ATTRIBUTIVE_ZH_RE = new RegExp(
+  `(?<!(?:[是为属系自据照按用从]|(?<!关)于)[尚还仍并暂均都全 ]*)(?:[不未没无]|禁止|严禁|拒绝)(?:(?!${NEG_STOP_ZH}|的).){1,16}的(?! ?[是有就都也均])(?:(?!${NEG_STOP_ZH}).)*?\\p{Script=Han}(?=[^\\p{L}\\p{N}]*(?:$|${NEG_STOP_ZH}|[a-z]))`,
+  'gu',
+);
+const NOT_NOUN_EN =
+  '(?:in|on|at|for|by|to|of|via|per|over|than|as|and|or|nor|but|since|until|with|within|without|from|across|under|outside|inside|during|after|before|among|between|because|when|if|unless|is|are|was|were|has|does|its|us|status|always|sometimes|towards|besides)(?![a-z])';
+/** 「invalid archives」:形容词后面至多隔两个词就是复数名词。 */
+const ATTRIBUTIVE_EN_RE = new RegExp(
+  `(?<!(?<![a-z])(?:is|are|was|were|be|been|as|from|by|per|using) (?:(?:the|an?|all|still|also) )*)(?<![a-z0-9])(?:unsupported|invalid|incorrect|wrong|forbidden|prohibited|disallowed|banned|denied|non[- ](?:compliant|conforming|conformant|functional|existent))(?: (?!${NOT_NOUN_EN})[a-z]+){0,2} (?!${NOT_NOUN_EN})[a-z]{2,}s(?![a-z])`,
+  'gu',
+);
+/** 统领文字里的否定都只是别的名词的定语:整段没有值的统称,去掉这些定语后也不再有效力否定。 */
+export function negatesOtherNoun(phrase: string): boolean {
+  const t = foldText(phrase);
+  // MUTATION-ANCHOR: M-CURN-VALUE-NOUN(去掉 -> 「不支持的版本」「unsupported versions」标题下的值照常提升)
+  if (VALUE_NOUN_RE.test(t)) return false;
+  // MUTATION-ANCHOR: M-CURN-ATTRIBUTIVE(不去掉定语 -> 标题「等待中的任务与不合格的归档文件」下面的值被拦)
+  const rest = t.replace(ATTRIBUTIVE_ZH_RE, '\u0001').replace(ATTRIBUTIVE_EN_RE, '\u0001');
+  return !negatesEffect(rest, true);
 }
 
 /** 与值同句的其余分句另查:笼统的禁止语气,与以代词开头、回指前文的否定。 */
@@ -729,11 +786,30 @@ function isCodeName(token: string): boolean {
   return IDENT_HEAD.has(words[0] as string) || IDENT_TAIL.has(words[words.length - 1] as string);
 }
 
-/** 行内代码里的路径与标识符换成占位符,只供草案词匹配用;普通词加反引号(`草案`)原样留下。 */
+/** 转义的字符(原样越过),或同一行内成对的行内代码。 */
+const INLINE_CODE_RE = /\\[^\n]|(?<!`)(`+)(?!`)[^`\n]+\1(?!`)/gu;
+const FENCE_LINE_RE = /^ {0,3}`{3,}[^`\n]*$/gmu;
+/** 逐段改写行内代码。只要还有配不成对的反引号,就说不清哪些字在代码里:原文不动。 */
+function mapInlineCode(text: string, to: (code: string) => string): string {
+  // MUTATION-ANCHOR: M-CURN-INLINE-CODE(去掉 -> 转义的、跨行错开的反引号也豁免草案词)
+  if (text.replace(FENCE_LINE_RE, '').replace(INLINE_CODE_RE, '').includes('`')) return text;
+  return text.replace(INLINE_CODE_RE, (all: string, ticks?: string) =>
+    ticks === undefined ? all : to(all),
+  );
+}
+
+/** 行内代码里的路径与标识符换成占位符,只供草案词匹配用;普通词加反引号(`草案`)原样留下。须在 `foldText` 之前做:它会去掉反引号。 */
 export function maskCodeNames(text: string): string {
-  // 须在 `foldText` 之前做:它会去掉反引号。不成对的反引号不处理
-  return text.replace(/(?<!`)(`+)(?!`)([^`\n]+)\1(?!`)/gu, (all: string) =>
+  return mapInlineCode(text, (code) =>
     // MUTATION-ANCHOR: M-CURN-CODE-NAME(一律当作代码名 -> 反引号里的「草案」不再算草案)
-    all.replace(/[^\s`]+/gu, (t) => (isCodeName(t) ? '\u0000' : t)),
+    code.replace(/[^\s`]+/gu, (t) => (isCodeName(t) ? '\u0000' : t)),
+  );
+}
+
+/** 只含符号的行内代码(`* +`、`[]`)换成等长的占位词:它是否定的宾语,里面的符号也不是分句的切点。 */
+export function maskSymbolCode(text: string): string {
+  // MUTATION-ANCHOR: M-CURN-SYMBOL-CODE(去掉 -> 「无 `* +`」被当成整个分句只有「无」)
+  return mapInlineCode(text, (code) =>
+    /[\p{L}\p{N}]/u.test(code) || !/(?!`)[\p{P}\p{S}]/u.test(code) ? code : 'x'.repeat(code.length),
   );
 }

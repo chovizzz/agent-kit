@@ -259,6 +259,13 @@ describe('带单位的枚举:统领它的否定管到每一项', () => {
       '24 个并发写入连接同时工作',
       '24',
     ],
+    ['后一分句以数开头,有谓语', zh('命令退出 7,3 次后不会重试。'), '退出 7', '7'],
+    [
+      '值是名称,后面是谓语',
+      en('Redis handles caching, and does not persist rows.'),
+      'Redis handles caching',
+      'Redis',
+    ],
     ['英文有谓语', en('There is no cache, 64 shards handle all traffic.'), '64 shards', '64'],
   ])('放行:%s', (_n, text, quote, value) => expect(hitsOf(text, quote, value)).toEqual([]));
 });
@@ -370,7 +377,12 @@ describe('统领文字里作定语的否定', () => {
   // MUTATION-ANCHOR: M-CURN-VALUE-NOUN
   it.each([
     ...['不支持的版本', '不合规的取值', '未验证的参数', '未核实的上限', '不推荐的做法'],
-    ...['不合格的归档文件与取值', '不合格的归档文件、版本', '未验证的归档方案'],
+    ...[
+      '不合格的归档文件与取值',
+      '不合格的归档文件、版本',
+      '不合格的归档文件:版本',
+      '未验证的归档方案',
+    ],
     ...['Unsupported versions', 'Non-compliant values', 'Invalid archives, versions and flags'],
   ])('修饰的是值的统称,拦:%s', (s) => expect(hitsOf(under(s), L, '24')).toEqual(NU));
   it.each([

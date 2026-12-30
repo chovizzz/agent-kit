@@ -8,9 +8,11 @@ import {
   hasPlainNegation,
   hitsLexicon,
   limitsBack,
+  maskSymbolCode,
   negatesBackward,
   negatesEffect,
   negatesForward,
+  negatesOtherNoun,
   REFUTE,
   STALE,
   startsWithNegation,
@@ -262,7 +264,14 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
   // MUTATION-ANCHOR: M-CUR-NEG-UNCLEAR(去掉任一项 -> 否定对象不明的陈述被提升)
   const negationUnclear =
     w.sentences.some((s, i) =>
-      sentenceNegates(clausesOf(text, s, hits, value.length, w.own[i]?.lineBound === true)),
+      sentenceNegates(
+        clausesOf(
+          sliceOf(text, s),
+          w.own[i]?.lineBound === true,
+          hits.map((at) => at - s.start),
+          value,
+        ),
+      ),
     ) ||
     w.governing.some(governingNegates) ||
     [...w.own.map((o) => sliceOf(text, o)), ...w.context].some((t) => hitsLexicon(t, REFUTE));
@@ -292,22 +301,25 @@ type Clause = {
   ends: boolean;
   /** 值在这个分句里。 */
   hit: boolean;
+  /** 值是一个数(各分句相同)。 */
+  numeric: boolean;
 };
 
 function clausesOf(
-  text: string,
-  s: Span,
-  hits: readonly number[],
-  len: number,
+  raw: string,
   lineBound: boolean,
+  hits: readonly number[] = [],
+  value = '',
 ): Clause[] {
+  const text = maskSymbolCode(raw);
+  const numeric = isNumeric(value);
   const out: Clause[] = [];
-  const starts = hits.filter((at) => at >= s.start && at < s.end);
+  const starts = hits.filter((at) => at >= 0 && at < text.length);
   let next = 0;
   let buf = '';
-  let from = s.start;
+  let from = 0;
   let hit = false;
-  for (let i = s.start; i < s.end;) {
+  for (let i = 0; i < text.length;) {
     const at = starts[next];
     if (at !== undefined && at <= i) {
       next++;
@@ -315,34 +327,59 @@ function clausesOf(
       if (at < i) continue;
       buf += text.slice(from, i) + '\u0000';
       hit = true;
-      i = at + len;
+      i = at + value.length;
       from = i;
       continue;
     }
     const ends = isSentenceEnd(text, i, lineBound);
     if (ends || isClauseCut(text, i)) {
-      out.push({ text: buf + text.slice(from, i), cut: text[i] as string, ends, hit });
+      out.push({ text: buf + text.slice(from, i), cut: text[i] as string, ends, hit, numeric });
       buf = '';
       hit = false;
       from = i + 1;
     }
     i++;
   }
-  out.push({ text: buf + text.slice(Math.min(from, s.end), s.end), cut: '', ends: true, hit });
+  out.push({ text: buf + text.slice(from), cut: '', ends: true, hit, numeric });
   return out;
 }
 
-const UNIT =
-  /^(?:个|条|次|项|台|份|人|天|秒|分|分钟|小时|毫秒|ms|s|secs?|seconds?|min|minutes?|h|hours?|days?|[kmgt]?i?b|px|items?|times?|connections?)$/;
-/** 只是枚举里的一项(「6」「6 个」「or 6」):自己没有谓语,要连着前后的分句看。 */
-function isListItem(clause: string): boolean {
-  return foldText(clause)
-    .replace(/或者|以及|[或和及与&]|(?<![a-z])(?:or|and|nor|plus)(?![a-z])/gu, '\u0001')
+/** 值后面至多还有一个短词:量词、单位列不全,按长度认(「24 批(」「24 requests (」)。 */
+const isUnitOnly = (t: string): boolean =>
+  /^[^\p{L}\p{N}]*(?:\p{Script=Han}{1,4}|[a-z]{1,16})?[^\p{L}\p{N}]*$/u.test(foldText(t));
+
+const NUMBER_HEAD = /^(?:\p{Nd}[\p{Nd}.,:]*|[〇零一二两三四五六七八九十百千万亿半]+)/u;
+/** 值是一个数,可带单位。 */
+const isNumeric = (value: string): boolean =>
+  NUMBER_HEAD.test(value) && isUnitOnly(value.replace(NUMBER_HEAD, ''));
+
+/** 只是枚举里的一项(「6」「6 批」「or 6」):自己没有谓语,要连着前后的分句看。数与紧跟着的单位不计,其余(含值)至多一个词。 */
+function isListItem({ text, numeric }: Clause): boolean {
+  return foldText(text)
+    .replace(/ ?\/ ?/gu, '')
+    .replace(/或者|以及|[或和及与第&]|(?<![a-z])(?:or|and|nor|plus|per)(?![a-z])/gu, '\u0001')
     .split('\u0001')
     .every((part) => {
       const tokens = part.match(/\0|\p{Script=Han}+|[^\s\0\p{P}\p{Script=Han}]+/gu) ?? [];
-      return tokens.filter((t) => !UNIT.test(t) && !/^\p{Nd}+$/u.test(t)).length <= 1;
+      const isDigits = (t: string): boolean => /^\p{Nd}+$/u.test(t);
+      const words = tokens.filter((t, i) => {
+        const prev = tokens[i - 1] ?? '';
+        // MUTATION-ANCHOR: M-CURN-LIST-ITEM(不看 numeric -> 「没有 16 批, 24 批」里的 24 照常提升)
+        const unit = isDigits(prev) || (numeric && prev === '\u0000');
+        return !isDigits(t) && !(unit && isUnitOnly(t));
+      });
+      return words.length <= 1;
     });
+}
+const LEADING_NUMBER = /^[^\p{L}\p{N}\0]*第?[^\p{L}\p{N}\0]*(?:\0|\p{Nd}[\p{Nd}.]*)/u;
+/** 逗号两边是并列的数:后一个只是「数 + 单位」,或两个数后面跟着同样的词(「16 批, 24 批都没有」)。 */
+function sameSeries(a: Clause, b: Clause): boolean {
+  if (!a.numeric || !/[,;\uff0c\uff1b]/u.test(a.cut)) return false;
+  if (!LEADING_NUMBER.test(b.text) || !/[\p{Nd}\0]/u.test(a.text)) return false;
+  const rest = foldText(b.text).replace(LEADING_NUMBER, '').trim();
+  const unit = foldText(a.text.replace(/^[\s\S]*[\p{Nd}\0]/u, '')).trim();
+  // MUTATION-ANCHOR: M-CURN-SERIES(去掉 -> 「16 批, 24 批都没有写进配置」里的 16 照常提升)
+  return isUnitOnly(rest) || (unit !== '' && rest.startsWith(unit));
 }
 
 const OPENS = /[([{\uff08\u3010]/u;
@@ -358,7 +395,7 @@ function valueClause(cs: readonly Clause[], k: number): number[] {
     const { cut, ends } = at(lo - 1);
     if (ends || cut === '|') break;
     // MUTATION-ANCHOR: M-CURN-LEAD-ON(去掉 -> 「没有写进配置的值:24」「未提到 5、6」里的 6 照常提升)
-    if (!LEADS_ON.test(cut) && !isListItem(at(lo).text)) break;
+    if (!LEADS_ON.test(cut) && !sameSeries(at(lo - 1), at(lo)) && !isListItem(at(lo))) break;
     lo--;
   }
   let hi = k;
@@ -370,7 +407,7 @@ function valueClause(cs: readonly Clause[], k: number): number[] {
       hi === k &&
       (OPENS.test(cut) || cut === '\u2014') &&
       isUnitOnly(text.slice(text.lastIndexOf('\u0000') + 1));
-    const item = !/[:\uff1a]/u.test(cut) && isListItem(text);
+    const item = (!/[:\uff1a]/u.test(cut) && isListItem(at(hi))) || sameSeries(at(hi), at(hi + 1));
     // MUTATION-ANCHOR: M-CURN-ATTACHED(去掉 -> 「上限为 24(不含备用)」照常提升)
     if (cut !== '\u3001' && !attached && !item) break;
     hi++;
@@ -400,9 +437,25 @@ function closeOf(cs: readonly Clause[], from: number): number {
   }
   return i;
 }
-/** 值后面至多还有一个短词:量词、单位列不全,按长度认(「24 批(」「24 requests (」)。 */
-const isUnitOnly = (t: string): boolean =>
-  /^[^\p{L}\p{N}]*(?:\p{Script=Han}{1,4}|[a-z]{1,16})?[^\p{L}\p{N}]*$/u.test(foldText(t));
+/** 括注不切断它前后的文字:去掉成对括注后重新接上的整段,按起头分句的下标存。 */
+function rejoined(cs: readonly Clause[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const headOf = new Map<number, number>();
+  let opens: number[] = [];
+  cs.forEach(({ cut, ends }, i) => {
+    if (ends || cut === '|') opens = [];
+    else if (OPENS.test(cut)) opens.push(i);
+    else if (CLOSES.test(cut)) {
+      const open = opens.pop();
+      const next = cs[i + 1];
+      if (open === undefined || next === undefined) return;
+      const head = headOf.get(open) ?? open;
+      headOf.set(i + 1, head);
+      out.set(head, `${out.get(head) ?? (cs[head] as Clause).text} ${next.text}`);
+    }
+  });
+  return out;
+}
 
 /** 引文所在句(可能不止一句)里有没有拦得住这个值的否定。 */
 function sentenceNegates(cs: readonly Clause[]): boolean {
@@ -413,20 +466,23 @@ function sentenceNegates(cs: readonly Clause[]): boolean {
     if (!c.hit) return;
     for (const i of valueClause(cs, k)) own.add(i);
   });
+  const joined = rejoined(cs);
   let after = false; // 已经越过值
   let limited = false; // 值之后出现过转折或限定词
   return cs.some((c, i) => {
+    // MUTATION-ANCHOR: M-CURN-ASIDE(去掉 -> 「24 个(按请求统计)并没有保留」「不(再)支持」照常提升)
+    const texts = [c.text, ...(joined.has(i) ? [joined.get(i) as string] : [])];
     // MUTATION-ANCHOR: M-CURN-OWN-CLAUSE(去掉 -> 值所在分句里对象不明的否定被放过)
-    if (own.has(i) && hasNegation(c.text)) return true;
+    if (texts.some((t) => (own.has(i) || t.includes('\u0000')) && hasNegation(t))) return true;
     // 从第一处值往后看:引文多带一处同样的值,不能让它前面的「但」不算
     const tail = after ? c.text : c.text.slice(c.text.indexOf('\u0000') + 1);
     after ||= c.hit;
     limited ||= after && limitsBack(tail);
+    const open = !c.ends && c.cut !== '|';
     const bad =
       !own.has(i) &&
       // MUTATION-ANCHOR: M-CURN-REST-EFFECT(去掉 -> 「为 5,但不要使用」「为 5,尚无人确认」照常提升)
-      (negatesEffect(c.text) ||
-        negatesBackward(c.text) ||
+      (texts.some((t) => negatesEffect(t, open) || negatesBackward(t)) ||
         // MUTATION-ANCHOR: M-CURN-LIMITED(去掉 -> 「为 5,但重启后没有保留」照常提升)
         (limited && hasNegation(c.text)));
     if (c.ends || c.cut === '|') after = limited = false;
@@ -434,13 +490,35 @@ function sentenceNegates(cs: readonly Clause[]): boolean {
   });
 }
 
+/** 顿号、冒号、英文逗号后面还有并列或说明的词,往后最多看这么多个分句;更长的按分不清。 */
+const MAX_COORDINATES = 8;
+/** 分句 `i` 后面接着说的词;太长为 null。 */
+function coordinates(cs: readonly Clause[], i: number): string | null {
+  let out = '';
+  for (let j = i; ; j++) {
+    const next = cs[j + 1]?.text;
+    const cut = cs[j]?.cut;
+    if (next === undefined) return out;
+    if (!LEADS_ON.test(cut ?? '') && !(cut === ',' && !/\p{Script=Han}/u.test(next))) return out;
+    if (j - i >= MAX_COORDINATES) return null;
+    out += ` ${next}`;
+  }
+}
+
 /** 统领文字(标题、表头、上级项、引导段末句)里的否定管不管得到后面的值。 */
 function governingNegates(text: string): boolean {
+  const cs = clausesOf(text, false);
+  const joined = rejoined(cs);
   let turned = false;
-  return clausesOf(text, { start: 0, end: text.length }, [], 0, false).some((c) => {
+  return cs.some((c, i) => {
     turned ||= turnsBack(c.text);
-    // MUTATION-ANCHOR: M-CURN-GOVERNING(去掉 -> 「勿用的参数」标题、「以下取值禁止采用」下面的值照常提升)
-    const bad = negatesEffect(c.text) || negatesForward(c.text) || (turned && hasNegation(c.text));
+    const bad = [c.text, ...(joined.has(i) ? [joined.get(i) as string] : [])].some((t) => {
+      if (negatesForward(t) || (turned && hasNegation(t))) return true;
+      // MUTATION-ANCHOR: M-CURN-GOVERNING(去掉 -> 「勿用的参数」标题、「以下取值禁止采用」下面的值照常提升)
+      if (!negatesEffect(t, true)) return false;
+      const more = coordinates(cs, i);
+      return more === null || !negatesOtherNoun(t + more);
+    });
     if (c.ends) turned = false;
     return bad;
   });
