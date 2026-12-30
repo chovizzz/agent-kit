@@ -756,6 +756,11 @@ describe('判定质量前置(§19.5)', () => {
     const s3 = await scenario();
     s3.quality = { ...s3.quality, prompt_versions: { plain: 'jp-2', subject: 'jp-1' } };
     await expectGate(s3, 'judge_quality_missing', 'prompt_version');
+    // 登记也跟着升级,只有冻结对集还是旧版本 -> 仍拒
+    const s4 = await scenario();
+    s4.quality = { ...s4.quality, prompt_versions: { plain: 'jp-2', subject: 'jp-1' } };
+    s4.cfg.egress.real_corpus!.judge_quality_report.prompt_version = 'jp-2';
+    await expectGate(s4, 'judge_quality_missing', 'prompt_version');
     const s2 = await scenario();
     s2.cfg.egress.real_corpus!.judge_quality_report.prompt_version = 'jp-0';
     await expectGate(s2, 'judge_quality_missing', 'prompt_version');
