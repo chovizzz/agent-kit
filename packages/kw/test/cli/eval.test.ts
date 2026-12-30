@@ -422,7 +422,7 @@ describe('夹具 加 fake 的端到端', () => {
   });
 });
 
-describe('real 语料:同真 build 的完整闸,恒不可达发送', () => {
+describe('real 语料:同真 build 的完整闸,缺材料时零发送', () => {
   it('real 配置跑 eval:哨兵 env 下停在带外摘要的名字枚举;零取值、零工厂、零 fetch、无写类 fs 调用', async () => {
     const w = await estimateWorld();
     const r = await w.run(

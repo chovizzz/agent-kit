@@ -312,9 +312,10 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(reads).toContain('KW_REAL_PIN_LOCK'); // 闸确实读了带外摘要
     expect(s.mem.walk('/').join('\n')).toBe(before);
   });
-  it('runCli eval 端到端:预算确认是 1 版(没绑定被测发布版)-> 恰停在 release_unbound;零写入、零工厂、零 key 读取', async () => {
+  it('runCli eval 端到端:合法的真配置与题集锁走过全部前置闸,恰停在真计划重算的 plan_changed(场景确认的计划摘要不等于重算值);零写入、零工厂、零 key 读取', async () => {
     const { s } = await legit();
-    s.sealEval();
+    s.sealEval({ armsModel: 'm-a' });
+    Object.assign(s.cfg.model, { answer_model: 'm-a' });
     s.seal();
     const { host, reads } = hostOf(s);
     const err: string[] = [];
@@ -351,7 +352,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     } finally {
       cfgOverride.value = undefined;
     }
-    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"release_unbound"}\n');
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"plan_changed"}\n');
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(s.mem.walk('/').join('\n')).toBe(before);

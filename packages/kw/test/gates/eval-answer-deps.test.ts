@@ -97,22 +97,27 @@ describe('real 评测只经闸到达的结构闸', () => {
     expect(to).toBeGreaterThan(from);
     const one = main.slice(from, to).replace(/\s+/g, ' ');
     // MUTATION-ANCHOR: M-EVALWIRE-REACH(绕过闸直接调用真装配 / 换别的额度件 / 另开一条路 -> 此处红)
-    expect(one).toContain('const ports = realEvalPortsOf(host, cfg);');
-    expect(one).toMatch(
-      /return await assembleRealEval\( host, cfg, configPath, \{ paths, evalMaxTokens: a\.evalMaxTokens, ports \}, \(pass\) => cmdEvalReal\(host, cfg, a, pass, \{ flags, release_id, verifyRoot \}, /,
+    // 从旗标到回调是连续的一段原文:守卫、额度件的绑定与使用之间插不进别的语句(遮蔽、改写、另一个条件)
+    expect(one).toContain(
+      [
+        'const real = evalRealFlagsOf(c, cfg.project.corpus);',
+        'if (real !== null) {',
+        'const { release_id, ...flags } = real;',
+        'const verifyRoot = registryRootVerifierOf(host, cfg);',
+        'const ports = realEvalPortsOf(host, cfg);',
+        'const paths = { lock: a.evalLock, lockDigest: a.evalLockSha256, questions: a.questions, controlScript: a.controlScript, };',
+        'return await assembleRealEval( host, cfg, configPath, { paths, evalMaxTokens: a.evalMaxTokens, ports },',
+        '(pass) => cmdEvalReal(host, cfg, a, pass, { flags, release_id, verifyRoot }, (f) => emit(host, p.json, f), ), ); }',
+        'return await cmdEvalFake(',
+      ].join(' '),
     );
     // 每个名字恰出现一次(import 之外),且都在 eval 分支里
-    const body = main.replace(/^import[\s\S]*?;$/gm, '');
+    const body = main.replace(/^import\b[^;]*? from '[^']*';/gm, '');
     for (const name of ['assembleRealEval', 'cmdEvalReal', 'realEvalPortsOf'])
       expect(body.split(name).length - 1, name).toBe(1);
     expect(/createAnswerSender|createModelPipeline|approveForEval|adapterFactory/.test(one)).toBe(
       false,
     );
-    // 旗标校验在过闸(读环境变量)之前;真语料分支直接返回,不落入夹具装配
-    const at = (x: string): number => one.indexOf(x);
-    expect(at('evalRealFlagsOf(')).toBeGreaterThan(0);
-    expect(at('evalRealFlagsOf(')).toBeLessThan(at('assembleRealEval('));
-    expect(at('assembleRealEval(')).toBeLessThan(at('cmdEvalFake('));
   });
   it('只有评测装配给适配器答题模型(§19.26-c6、§25):`answerModel` 的文件清单,与组合根里仅有的几处位置', () => {
     const users = files.filter((f) => /\banswerModel\b/.test(strip(f.text))).map((f) => f.rel);

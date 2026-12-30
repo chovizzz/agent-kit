@@ -22,13 +22,14 @@ vi.mock('../../src/cli/status.js', async (orig) => {
   const actual = await orig<typeof import('../../src/cli/status.js')>();
   return { ...actual, readConfig: () => Promise.resolve(cfgOverride.value as never) };
 });
-const rootSpy = vi.hoisted(() => ({ seen: [] as string[], fail: false }));
+const rootSpy = vi.hoisted(() => ({ seen: [] as string[], fail: false, log: [] as string[] }));
 vi.mock('../../src/cli/attempt-wire.js', async (orig) => {
   const actual = await orig<typeof import('../../src/cli/attempt-wire.js')>();
   return {
     ...actual,
     registryRootVerifierOf: () => (root: string) => {
       rootSpy.seen.push(root);
+      rootSpy.log.push('root');
       return rootSpy.fail ? Promise.reject(new Error('root refused')) : Promise.resolve();
     },
   };
@@ -37,6 +38,7 @@ afterEach(() => {
   cfgOverride.value = undefined;
   rootSpy.seen.length = 0;
   rootSpy.fail = false;
+  rootSpy.log = [];
 });
 
 let made: Promise<Base> | undefined;
@@ -66,6 +68,7 @@ async function run(
       ...o.env,
     },
   });
+  rootSpy.log = c.log;
   const envReads: string[] = [];
   const env = new Proxy(c.host.env, {
     get(t, k) {
@@ -100,12 +103,22 @@ describe('kw eval 真语料:从命令行到登记的结论', () => {
     const b = await world();
     const r = await run(b);
     expect(`${r.code}|${r.err.join('')}`).toBe('0|');
-    expect(r.log.slice(0, 3).join(' ')).toBe('register reserve request');
+    // 登记根先核,再登记、预留、请求(核验在登记前可以不止一次)
+    const order = r.log.filter((x, k) => x !== r.log[k - 1]);
+    expect(order.slice(0, 2).join(' ')).toBe('root register');
+    expect(
+      r.log
+        .filter((x) => x !== 'root')
+        .slice(0, 3)
+        .join(' '),
+    ).toBe('register reserve request');
     expect(r.log.at(-1)).toBe('result');
     expect(new Set(rootSpy.seen)).toEqual(new Set([REG]));
     expect(r.mem.exists(`${REG}/${RUN_ID}/start.json`)).toBe(true);
-    const report = JSON.parse(r.mem.readText(`${OUT_DIR}/main.json`)) as Record<string, unknown>;
-    expect([report['release_id'], report['identity_source'], report['passed']]).toEqual([
+    const report = JSON.parse(r.mem.readText(`${OUT_DIR}/main.json`)) as Record<string, unknown> & {
+      verdict: { passed: boolean };
+    };
+    expect([report['release_id'], report['identity_source'], report.verdict.passed]).toEqual([
       b.release_id,
       'real',
       true,
@@ -142,15 +155,17 @@ describe('kw eval 真语料:从命令行到登记的结论', () => {
     const wrong = await run(b, { release: other });
     expect(wrong.err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"release_id"}\n');
     const noPin = await run(b, { env: { KW_REAL_PIN_BUDGET: undefined } });
-    expect(noPin.err.join('')).toContain('pins');
+    expect(noPin.err.join('')).toMatch(/^error: E_REAL_CORPUS_GATE \{[^}]*"pins"[^}]*\}\n$/);
     rootSpy.fail = true;
     const badRoot = await run(b);
     expect(badRoot.code).not.toBe(0);
-    for (const r of [wrong, noPin, badRoot]) {
-      expect(r.code).not.toBe(0);
+    for (const r of [wrong, noPin]) {
+      expect(r.code).toBe(3);
       expect(r.log).toEqual([]);
-      expect(r.built.transport === 0 || r === badRoot).toBe(true);
-      expect(r.bodies).toEqual([]);
+      expect(r.built.transport).toBe(0);
     }
+    // 传输在核登记根之前已构造(§25 第 2 条第 10 步),但没有登记、预留与请求
+    expect(new Set(badRoot.log)).toEqual(new Set(['root']));
+    for (const r of [wrong, noPin, badRoot]) expect(r.bodies).toEqual([]);
   });
 });
