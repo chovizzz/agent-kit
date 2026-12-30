@@ -185,6 +185,7 @@ describe('正向:两种批都通过;凭证与端口请求', () => {
     const w = await world();
     const est = await runJudgeEstimate({ fs: w.mem, fixtureRoot: FX }, {
       model: model(),
+      sources: [],
     } as unknown as ValidatedConfig);
     const f = est.fields as Record<string, { plan_sha256: string }>;
     expect(f['judge_quality']?.plan_sha256).toBe(planDigest(w.plans.quality));
