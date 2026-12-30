@@ -1,15 +1,20 @@
 import type { Span } from '../ports/types.js';
 import type { GuardWindow } from './guard-window.js';
-import { sentenceAround } from './guard-window.js';
+import { isSentenceEnd, sentenceAround } from './guard-window.js';
 import {
   CHANGE,
   foldText,
   hasNegation,
   hasPlainNegation,
   hitsLexicon,
+  limitsBack,
+  negatesBackward,
+  negatesEffect,
+  negatesForward,
   REFUTE,
   STALE,
   startsWithNegation,
+  turnsBack,
 } from './hedge.js';
 
 /** 值与原文的关系(CONTRACT §24,只用于 `stated` 来源):是否布尔类、是否逐字出现、是否被否定或标为旧值。纯函数。 */
@@ -256,8 +261,10 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
   }
   // MUTATION-ANCHOR: M-CUR-NEG-UNCLEAR(去掉任一项 -> 否定对象不明的陈述被提升)
   const negationUnclear =
-    w.sentences.some((s) => hasNegation(maskValue(text, s, hits, value.length))) ||
-    w.governing.some(hasNegation) ||
+    w.sentences.some((s, i) =>
+      sentenceNegates(clausesOf(text, s, hits, value.length, w.own[i]?.lineBound === true)),
+    ) ||
+    w.governing.some(governingNegates) ||
     [...w.own.map((o) => sliceOf(text, o)), ...w.context].some((t) => hitsLexicon(t, REFUTE));
   const firstHit = hits[0];
   const after = firstHit === undefined ? Infinity : firstHit + value.length;
@@ -276,14 +283,142 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
 
 const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
 
-/** 值本身可以含否定字(「磁盘未挂载」):只看值以外的部分。 */
-function maskValue(text: string, s: Span, hits: readonly number[], len: number): string {
-  let out = '';
-  let i = s.start;
-  for (const at of hits) {
-    if (at < i || at >= s.end) continue;
-    out += text.slice(i, at) + '\u0000';
-    i = at + len;
+/** 一个分句。`text` 里值的每处出现换成 `\0`:值本身可以含否定字(「磁盘未挂载」),也可以含分句符。 */
+type Clause = {
+  text: string;
+  /** 收尾的切点字符;最后一个分句没有收尾时为空串。 */
+  cut: string;
+  /** 切点是句末。 */
+  ends: boolean;
+  /** 值在这个分句里。 */
+  hit: boolean;
+};
+
+function clausesOf(
+  text: string,
+  s: Span,
+  hits: readonly number[],
+  len: number,
+  lineBound: boolean,
+): Clause[] {
+  const out: Clause[] = [];
+  const starts = hits.filter((at) => at >= s.start && at < s.end);
+  let next = 0;
+  let buf = '';
+  let from = s.start;
+  let hit = false;
+  for (let i = s.start; i < s.end;) {
+    const at = starts[next];
+    if (at !== undefined && at <= i) {
+      next++;
+      // 与上一处重叠的出现不重复遮
+      if (at < i) continue;
+      buf += text.slice(from, i) + '\u0000';
+      hit = true;
+      i = at + len;
+      from = i;
+      continue;
+    }
+    const ends = isSentenceEnd(text, i, lineBound);
+    if (ends || isClauseCut(text, i)) {
+      out.push({ text: buf + text.slice(from, i), cut: text[i] as string, ends, hit });
+      buf = '';
+      hit = false;
+      from = i + 1;
+    }
+    i++;
   }
-  return out + text.slice(Math.min(i, s.end), s.end);
+  out.push({ text: buf + text.slice(Math.min(from, s.end), s.end), cut: '', ends: true, hit });
+  return out;
+}
+
+const UNIT =
+  /^(?:个|条|次|项|台|份|人|天|秒|分|分钟|小时|毫秒|ms|s|secs?|seconds?|min|minutes?|h|hours?|days?|[kmgt]?i?b|px|items?|times?|connections?)$/;
+/** 只是枚举里的一项(「6」「6 个」「or 6」):自己没有谓语,要连着前后的分句看。 */
+function isListItem(clause: string): boolean {
+  return foldText(clause)
+    .replace(/或者|以及|[或和及与&]|(?<![a-z])(?:or|and|nor|plus)(?![a-z])/gu, '\u0001')
+    .split('\u0001')
+    .every((part) => {
+      const tokens = part.match(/\0|\p{Script=Han}+|[^\s\0\p{P}\p{Script=Han}]+/gu) ?? [];
+      return tokens.filter((t) => !UNIT.test(t) && !/^\p{Nd}+$/u.test(t)).length <= 1;
+    });
+}
+
+const OPENS = /[([{（【]/u;
+/** 切在这里时话还没说完,前面那个分句统领后面:冒号、开括号、破折号、顿号。 */
+const LEADS_ON = /[:\uff1a([{\uff08\u3010\u2014\u3001]/u;
+
+/** 与值算作同一分句的范围(CONTRACT §28 第 2 条)。竖线与句末一律不越过。 */
+function valueClause(cs: readonly Clause[], k: number): [number, number] {
+  const at = (i: number): Clause => cs[i] as Clause;
+  let lo = k;
+  while (lo > 0) {
+    const { cut, ends } = at(lo - 1);
+    if (ends || cut === '|') break;
+    // MUTATION-ANCHOR: M-CURN-LEAD-ON(去掉 -> 「没有写进配置的值:24」「未提到 5、6」里的 6 照常提升)
+    if (!LEADS_ON.test(cut) && !isListItem(at(lo).text)) break;
+    lo--;
+  }
+  let hi = k;
+  while (hi < cs.length - 1) {
+    const { cut, ends, text } = at(hi);
+    if (ends || cut === '|') break;
+    // 紧贴着值的括注、破折号说的就是这个值
+    const attached =
+      hi === k &&
+      (OPENS.test(cut) || cut === '\u2014') &&
+      isUnitOnly(text.slice(text.lastIndexOf('\u0000') + 1));
+    const item = !/[:\uff1a]/u.test(cut) && isListItem(text);
+    // MUTATION-ANCHOR: M-CURN-ATTACHED(去掉 -> 「上限为 24(不含备用)」照常提升)
+    if (cut !== '\u3001' && !attached && !item) break;
+    hi++;
+  }
+  return [lo, hi];
+}
+const isUnitOnly = (t: string): boolean => {
+  const u = foldText(t).trim();
+  return u === '' || UNIT.test(u);
+};
+
+/** 引文所在句(可能不止一句)里有没有拦得住这个值的否定。 */
+function sentenceNegates(cs: readonly Clause[]): boolean {
+  // 引文里没有逐字出现的值:没有「所在分句」可言,任何否定都算
+  if (!cs.some((c) => c.hit)) return cs.some((c) => hasNegation(c.text));
+  const own = new Set<number>();
+  cs.forEach((c, k) => {
+    if (!c.hit) return;
+    const [lo, hi] = valueClause(cs, k);
+    for (let i = lo; i <= hi; i++) own.add(i);
+  });
+  let after = false; // 已经越过值
+  let limited = false; // 值之后出现过转折或限定词
+  return cs.some((c, i) => {
+    // MUTATION-ANCHOR: M-CURN-OWN-CLAUSE(去掉 -> 值所在分句里对象不明的否定被放过)
+    if (own.has(i) && hasNegation(c.text)) return true;
+    const tail = c.hit ? c.text.slice(c.text.lastIndexOf('\u0000') + 1) : c.text;
+    after ||= c.hit;
+    limited ||= after && limitsBack(tail);
+    const bad =
+      !own.has(i) &&
+      // MUTATION-ANCHOR: M-CURN-REST-EFFECT(去掉 -> 「为 5,但不要使用」「为 5,尚无人确认」照常提升)
+      (negatesEffect(c.text) ||
+        negatesBackward(c.text) ||
+        // MUTATION-ANCHOR: M-CURN-LIMITED(去掉 -> 「为 5,但重启后没有保留」照常提升)
+        (limited && hasNegation(c.text)));
+    if (c.ends || c.cut === '|') after = limited = false;
+    return bad;
+  });
+}
+
+/** 统领文字(标题、表头、上级项、引导段末句)里的否定管不管得到后面的值。 */
+function governingNegates(text: string): boolean {
+  let turned = false;
+  return clausesOf(text, { start: 0, end: text.length }, [], 0, false).some((c) => {
+    turned ||= turnsBack(c.text);
+    // MUTATION-ANCHOR: M-CURN-GOVERNING(去掉 -> 「勿用的参数」标题、「以下取值禁止采用」下面的值照常提升)
+    const bad = negatesEffect(c.text) || negatesForward(c.text) || (turned && hasNegation(c.text));
+    if (c.ends) turned = false;
+    return bad;
+  });
 }

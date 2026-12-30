@@ -286,7 +286,7 @@ function unitAt(table: Uint32Array, byte: number): number | null {
 }
 
 /** 句末位置(不含):`。!?` 及其半角写法;半角句点要求后面是空白或结尾;行式单元里换行也算。 */
-function isSentenceEnd(text: string, i: number, lineBound: boolean): boolean {
+export function isSentenceEnd(text: string, i: number, lineBound: boolean): boolean {
   const c = text[i] as string;
   if ('\u3002!?\uff01\uff1f\u2026'.includes(c)) return true;
   if (c === '\n') return lineBound;

@@ -90,6 +90,11 @@ describe('能提升的陈述', () => {
     ['「注册」不是注记', `# 检索\n\n${LINE}。\n\n注册新节点时计划灰度验证。\n`, LINE, '24'],
     ['「不断开发」不是否定', `# 检索\n\n平台组不断开发新能力,${LINE}。\n`, LINE, '24'],
     ['「不断增长」不是否定', `# 检索\n\n请求不断增长,${LINE}。\n`, LINE, '24'],
+    // 契约 §28 之后,别的分句里的否定字不再起作用:上面三条要放进值所在分句才验得到固定词
+    ['同一分句里的「非常」', `# 检索\n\n非常关键的${LINE}。\n`, LINE, '24'],
+    ['同一分句里的「不断开发」', `# 检索\n\n平台组不断开发的服务${LINE}。\n`, LINE, '24'],
+    ['同一分句里的「不断增长」', `# 检索\n\n请求不断增长的服务${LINE}。\n`, LINE, '24'],
+    ['另一分句的「不断开」与值无关', `# 检索\n\n${LINE},不断开连接。\n`, LINE, '24'],
     ['文件头写明不是草案', `---\ndraft: false\n---\n# 检索\n\n${LINE}。\n`, LINE, '24'],
   ])('%s', async (_n, text, quote, value) => {
     const { o } = await run(text, quote, value);
@@ -450,7 +455,7 @@ const ROWS: Row[] = [
     'negation_unclear',
     OTHER,
   ],
-  ['「不断开」是否定', `# 检索\n\n${LINE},不断开连接。\n`, LINE, '24', 'negation_unclear', OTHER],
+  ['「不断开」是否定', `# 检索\n\n${LINE}且不断开连接。\n`, LINE, '24', 'negation_unclear', OTHER],
   ['不存在的日期', `# 检索\n\n自 2026-02-30 起${LINE}。\n`, LINE, '24', 'date', OTHER],
   ['次序不明', `# 检索\n\n自 03/04/2026 起${LINE}。\n`, LINE, '24', 'date', OTHER],
 ];

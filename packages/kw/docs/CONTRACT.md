@@ -3482,6 +3482,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     | 候选没有声明 `effective_claimed: true`,或判定 `effective` 为 `supported` | `claim` |
     | 取得到窗口 | `window` |
 
+    （指向：`negation_unclear` 与 `draft` 两行的判定范围以 §28 为准。）
     - `stated_reject` 是封闭枚举,**只供诊断**:多项不成立时取上表最靠前的一个。
     - `stated_blocks` 是封闭集合 `other_value`、`same_value`、`future` 的非空子集,按此顺序、不重复,**合并只读它**。每条拒绝都有 `other_value`;命中 `stale_value` 加 `same_value`;命中 `future` 加 `future`。
     - 分句、句子一律从冻结原文按值所在位置取,可超出引文。同一处值的分句与句子判断不随引文长短变;引文多触及一个单元时窗口随之扩大,窗口一级的结论可以变严。
@@ -3608,3 +3609,33 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 5. **依赖闸**：`cli/real-eval.ts` 的导入者恰为 `cli/main.ts`；`cli/real-eval-budget.ts` 与 `cli/eval-attempt.ts` 的导入者仍恰为 `cli/real-eval.ts`；`cmdEvalReal` 在命令入口只出现在 `assembleRealEval` 的回调里。
 6. **未动的两项**：`build` 的日额度不含答题当日用量；不同额度身份之间不合并核当日额度与并发。
 7. **锚点**：M-EVALWIRE-PORTS、M-EVALWIRE-GATED、M-EVALWIRE-FLAGS；依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALWIRE-REACH。见证：`test/cli/real-eval-main.test.ts`、`test/cli/real-build-wiring.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps}.test.ts`。M-EVALPORTS-MAIN-NONE、M-EVALREAL-UNREACHABLE、M-S53B3B-EVAL-REAL-GATED 随换线退役。
+
+## 28. 否定护栏改为「管得到值才拦」（KW5-N；只增）
+
+负责人 2026-12-29 决定：否定词与值在同一分句时才拦提升。已知代价：错值被当成现行的风险升高。§0–§27 原文不改。本节取代 §24 第 11 条表中 `negation_unclear` 一行里「引文所在句任何否定词」与「统领文字里任何否定词」两处，并收窄 `draft` 一行对反引号内代码名的匹配。§24 第 12 条（前置否定）、旧值、日期、布尔、作用域与驳斥语的规则都不变。
+
+1. **三个范围，规则不同**：
+
+   | 范围 | 何时记 `negation_unclear` |
+   | --- | --- |
+   | 值所在分句（第 2 条） | 有任何否定词，比较写法也算 |
+   | 引文所在句的其余分句，含同一表格行的其余单元格 | 有否定词，且满足第 3 条之一 |
+   | 统领文字（标题、表头、上级项、引导段末句），逐分句看 | 有否定词，且满足第 4 条之一 |
+
+   窗口里的驳斥语仍然一律拦。引文里没有逐字出现的值没有所在分句，句内任何否定都算。
+2. **值所在分句**：以句读、冒号、括号、破折号、竖线与句末为界；值本身不参与查词。下列情形并入同一分句，竖线与句末不越过：
+   - 前面的切点是冒号、开括号、破折号或顿号：话没说完，前一分句统领后面（「没有写进配置的值：24」）；后面的切点是顿号时同样并入。
+   - 分句只是枚举里的一项（数字、单个名称，可带单位与连词）：连同相邻分句（「没有 16, 24, 32」里的 24）。向后不越过冒号。
+   - 紧贴着值（中间至多一个单位）的括注或破折号说明（「24 个（不含备用）」）。
+3. **同句其余分句**拦下的写法：
+   - 命中否定效力词表：不支持、不可用、不适用、不允许、不再、无效、禁止、勿用、未经、无人、并非、unsupported、not supported、do not use、invalid 等；
+   - 整个分句只有否定词（「否」「无」「none」），或以「非」「not」「non-」开头且后面不是数；
+   - 笼统的禁止语气（「不得」「不要」「must not」），或以代词开头（「这」「该」「which」「it」）；
+   - 值之后出现过转折或限定词（「但」「不过」「仅」「but」「only」），其后同句内的任何否定。遇竖线重新计。
+4. **统领文字**拦下的写法：上一条的前两项；分句提到后文（「以下」「下列」「这些」「following」）且有否定；转折词之后的任何否定。
+5. **词表**以 `evidence/hedge.ts` 为准。带宾语的动词（「不使用通配写法」「不用类型检查」）否定的是宾语，后面没有宾语或只是指代时才算效力否定。`deprecated`、「废弃」等不含否定词，归旧值规则（`stale_context`），同样不提升。
+6. **仍会放行、只靠判定器的**：后一分句换了主语且没有转折词（「24 个，备用机房没有跟进」）；只写排除项（「24 个，不含备用」）；否定的条件（「未命中缓存时，为 24 个」）；统领文字用词表之外的说法否定后文，又没提到「以下」一类词；引文之外另起一句的否定。
+7. **草案词**：行内代码（同一行内成对的反引号）里像路径或标识符的片段不参与草案词匹配，窗口与文件开头都适用，其余词表照旧看得见它。路径须有证据：已知扩展名、协议、开头的 `/` `./` `~/`、结尾斜线、至少两级，或斜线与通配符并存。多词标识符里，草案词夹在中间，或首尾有 `max`、`is`、`dir`、`jobs` 一类名字词才算。单个普通词（`草案`、`draft`）、`pending_review`、`status:draft`、`draft/final` 仍算草案词；没写反引号的路径不豁免。
+8. **只放宽**：否定一项新命中的，旧规则都会命中。反过来，在值所在分句插入否定词，或在统领文字里插入效力词，结果只能是不提升（PC4）。
+9. **版本与影响**：`STATED_LEXICON_VERSION` 升为 3；`CONTRACT_VERSION`、`TOOL_VERSION`、`MERGER_RULES_VERSION` 不变。词表版本不写进任何产物，不进抽取缓存键、计划摘要与额度身份，所以缓存与已签确认不失效。已发布版本不变；要按新规则判断须重新构建或重建，同一快照在新旧工具下的 `current_stated` 行可能不同，单看产物分不出用的是哪一版词表。
+10. **锚点**：M-CURN-OWN-CLAUSE、M-CURN-LEAD-ON、M-CURN-ATTACHED、M-CURN-REST-EFFECT、M-CURN-LIMITED、M-CURN-EFFECT、M-CURN-BARE-NEG、M-CURN-PROHIBIT、M-CURN-PRONOUN、M-CURN-FORWARD、M-CURN-GOVERNING、M-CURN-CODE-MASK、M-CURN-CODE-NAME。见证：`test/evidence/stated-negation.test.ts`、`test/evidence/stated-props.test.ts`。

@@ -43,11 +43,11 @@ export function isHedgedText(text: string, language: 'zh' | 'en'): boolean {
 }
 
 /**
- * ---- 以下只用于 `stated` 来源(CONTRACT §24)。v1 词表与 `isHedgedText` 是 `explicit` 来源的签发规则,不得改动。----
+ * ---- 以下只用于 `stated` 来源(CONTRACT §24、§28)。v1 词表与 `isHedgedText` 是 `explicit` 来源的签发规则,不得改动。----
  * 两种语言的词表总是都查。中文在去掉空白后按子串匹配,英文按字母数字边界匹配。
  * 词表只用合成夹具与 `judge-quality/dev.json` 调整。
  */
-export const STATED_LEXICON_VERSION = 2;
+export const STATED_LEXICON_VERSION = 3;
 
 /** 草案、拟议、将来时与不确定语气。`拟`、`未定` 另有排除写法,见 `DRAFT_ZH_RE`。 */
 export const DRAFT_ZH_V2 = [
@@ -572,4 +572,169 @@ export function startsWithNegation(text: string): boolean {
     .replace(BOUND_RE, '\u0000');
   const zh = folded.replace(/ /g, '').replace(BOUND_RE, '\u0000').replace(HARMLESS_RE, '\u0000');
   return AFTER_ZH_RE.test(zh) || AFTER_EN_RE.test(folded);
+}
+
+/**
+ * ---- 否定的效力(CONTRACT §28)。----
+ * 与值不在同一分句的否定,只有命中下面的词表或写法才拦。每条都只在文字本身含否定词时才查,
+ * 所以这里不收「废弃」「deprecated」一类:它们归旧值词表。
+ */
+
+/** 查效力之前的写法:中文去掉引号与空白;英文把强调符、下划线、连字符当空格,撇号统一。 */
+function effectForms(text: string): { zh: string; en: string } {
+  const folded = foldText(text).replace(/["“”「」『』]/gu, '');
+  return {
+    zh: folded.replace(/[ _~]/gu, ''),
+    en: folded
+      .replace(/[\u2018\u2019]/gu, "'")
+      .replace(/[_~-]/gu, ' ')
+      .replace(/ +/gu, ' '),
+  };
+}
+
+/** 说的是「这个值算不算数」的谓语:前面有否定词即是效力否定(不支持、未经确认、并不适用)。 */
+const EFFECT_PRED_ZH = [
+  ...['支持', '允许', '许可', '准许', '适用', '适合', '适宜', '可用', '兼容', '有效', '生效'],
+  ...['确认', '核实', '核对', '验证', '证实', '复核', '审核', '审批', '批准', '评审', '测试'],
+  ...['认可', '认定', '授权', '定稿', '敲定', '拍板', '落实', '同意', '采纳', '接受', '达成'],
+  ...['推荐', '建议', '提倡', '鼓励', '保证', '承诺', '担保', '作数', '算', '作准', '为准'],
+  ...['属实', '真实', '准确', '正确', '成立', '合法', '合规', '合格', '可靠', '可信', '安全'],
+  ...['得到', '维护', '用于', '作为', '视为', '当作', '起作用', '管用', '奏效', '好使', '值得'],
+  ...['确定', '清楚', '明确', '一定', '稳定', '是', '属于', '等于', '代表'],
+];
+/** 可以带自己宾语的动词:「不使用通配写法」否定的是宾语;后面没有宾语(或只是指代)时才算效力否定。 */
+const EFFECT_VERB_ZH = [
+  ...['使用', '采用', '选用', '启用', '引用', '沿用', '执行', '实施', '实现', '提供', '发布'],
+  ...['上线', '部署', '落地', '合入', '合并', '通过', '纳入', '列入', '计入', '收录', '覆盖'],
+  ...['包含', '包括', '含', '用', '做', '行'],
+];
+/** 「不要在生产环境使用」一类:情态词之后不远处是使用类动词。 */
+const USE_ZH =
+  '使用|采用|选用|启用|引用|沿用|套用|参考|参照|依赖|照搬|照抄|相信|当作|当成|作为|视为|设为|设成|填写|填入|用(?![户例途量])';
+const NEG_PREFIX_ZH = '(?:不|未|没有|没|无法|无人|没人)';
+const EFFECT_ZH_RE = new RegExp(
+  [
+    `${NEG_PREFIX_ZH}(?:再|会|能|被|经过?|正式|最终|进行|完成|受)*(?:${EFFECT_PRED_ZH.join('|')})`,
+    `${NEG_PREFIX_ZH}(?:再|会|能|被)*(?:${EFFECT_VERB_ZH.join('|')})(?:$|[的了此该这其它上本]|以下|下列|以上)`,
+    `(?:不要|不得|不应|不该|不能|不可以?|不许|不准|不宜|勿|莫)(?:$|.{0,8}?(?:${USE_ZH}))`,
+    '不再|不许|不准(?!确)|不宜|未经|未获|未被|未得|未予',
+    '不可(?:用|使|采|选|取|行|靠|信|接受)',
+    '无效|无法(?:使用|采用)|无人(?!值守|机|驾)|没人|没有人|无权',
+    '(?:无|没有?)(?:任何)?(?:依据|根据|共识|定论|结论|把握|意义|效力|效果|作用|支持|授权)',
+    '(?:尚|还|仍|暂|至今)(?:然|时|且)?(?:没|无|未|不)',
+    '并非|绝非|决非|禁止|严禁|拒绝(?:使用|采用|接受)|否决|否认',
+    '非(?:目标|正式|官方|最终|法(?!国)|生产|线上|现行|标准|推荐|建议|默认|定稿|有效|本期|范围)',
+    '不(?:同|一样|一致)$|没有$',
+  ].join('|'),
+  'u',
+);
+
+const NEG_PREFIX_EN =
+  "(?:not|never|no longer|cannot|[a-z]{1,8}n't|dont|doesnt|isnt|arent|cant|wont|shouldnt|mustnt|didnt|wasnt|werent)";
+const EFFECT_FILL_EN =
+  'be|been|being|yet|to|officially|formally|actually|really|also|currently|generally|considered|it|them|this|that|these|those|the|a|an|any|is|are|fully|directly';
+const EFFECT_PRED_EN = [
+  'support(?:s|ed)?|allow(?:s|ed)?|permit(?:s|ted)?|available|applicable|appl(?:y|ies|ied)|valid',
+  'enforced?|us(?:e|ed|ing|able)|recommend(?:ed)?|rel(?:y|ied)|final|official|confirmed|approved',
+  'accept(?:ed|able)?|correct|right|true|accurate|real|active|effective|enabled?|in (?:use|effect|force)',
+  'work(?:s|ing)?|guaranteed?|authoritative|current|default|deployed|shipped|released|merged',
+  'implemented|adopted|honou?red|verified|reviewed|tested|the case|safe|suitable|intended|meant',
+  'compatible|trust(?:ed)?|binding|for|in|on|at|under',
+].join('|');
+const EFFECT_EN_RE = new RegExp(
+  `(?<![a-z0-9'])(?:${[
+    `${NEG_PREFIX_EN}(?: (?:${EFFECT_FILL_EN})){0,3} (?:${EFFECT_PRED_EN})`,
+    'unsupported|invalid|incorrect|wrong|false|forbid(?:s|den)?|prohibit(?:s|ed)?|disallow(?:s|ed)?|banned|den(?:y|ies|ied)',
+    'no one|none of|no such|no (?:approval|confirmation|sign ?off|support|guarantee|effect|evidence|consensus|agreement|decision)',
+    'without (?:approval|confirmation|sign ?off|support|guarantee|evidence|review|agreement)',
+    'non (?:goals?|production|prod|final|binding|normative|existent|compliant|standard|default|official)',
+  ].join('|')})(?![a-z0-9])`,
+  'u',
+);
+
+/** 整个分句只有否定词:「无」「不用」「否」「no」「none」。 */
+const BARE_NEG_RE =
+  /^[^\p{L}\p{N}]*(?:(?:不用|不要|不行|不对|不|未|没有|没|无|否|非|勿|not|no|none|never|false|了)[^\p{L}\p{N}]*)+$/u;
+/** 分句以「非」「not」「non-」开头,后面不是另一个数:限定前文的适用范围(「24,非生产环境」)。 */
+const HEAD_NEG_RE =
+  /^[^\p{L}\p{N}\0]*非(?![常空零]|功能)|^[^a-z0-9\0]*(?:(?:no|not|never|none) )*(?:not (?!["'$]?\d)|non (?!functional|empty|zero))/u;
+
+/** 分句里的否定说的是效力:命中词表、只有否定词,或以限定式的否定开头。 */
+export function negatesEffect(clause: string): boolean {
+  if (!hasNegation(clause)) return false;
+  const { zh, en } = effectForms(clause);
+  // MUTATION-ANCHOR: M-CURN-EFFECT(去掉任一半 -> 「禁止使用下列参数」「do not use these values」照常提升)
+  if (EFFECT_ZH_RE.test(zh) || EFFECT_EN_RE.test(en)) return true;
+  // MUTATION-ANCHOR: M-CURN-BARE-NEG(去掉 -> 同行的「否」、标题「非默认取值」不拦)
+  return BARE_NEG_RE.test(en) || HEAD_NEG_RE.test(zh) || HEAD_NEG_RE.test(en);
+}
+
+/** 与值同句的其余分句另查:笼统的禁止语气,与以代词开头、回指前文的否定。 */
+const PROHIBIT_ZH_RE = /不要|不得|不应|不该|不能|不可(?![变见逆分少])|勿|莫(?!名)/u;
+const PROHIBIT_EN_RE =
+  /(?<![a-z])(?:(?:must|should|shall|may) not|(?:must|should|shall)n'?t)(?![a-z])|^[^a-z0-9\0]*(?:(?:and|so|but|please) )*(?:do not|don'?t)(?![a-z])/u;
+const PRONOUN_ZH_RE =
+  /^[^\p{L}\p{N}\0]*(?:而且?|且|并且|同时|因此|所以|故|即)?(?:这|那|此(?![外时后前处类])|该|其(?![他它余中次实])|它|前者|后者|本[值项条]|上述|以上)/u;
+const PRONOUN_EN_RE =
+  /^[^a-z0-9\0]*(?:(?:and|so|as|but) )*(?:this|that|which|it|they|these|those|its|such)(?![a-z])/u;
+export function negatesBackward(clause: string): boolean {
+  if (!hasNegation(clause)) return false;
+  const { zh, en } = effectForms(clause);
+  // MUTATION-ANCHOR: M-CURN-PROHIBIT(去掉 -> 「为 5,不得改大」一类禁止语气不拦)
+  if (PROHIBIT_ZH_RE.test(zh) || PROHIBIT_EN_RE.test(en)) return true;
+  // MUTATION-ANCHOR: M-CURN-PRONOUN(去掉 -> 「为 5,这没有写进配置」不拦)
+  return PRONOUN_ZH_RE.test(zh) || PRONOUN_EN_RE.test(en);
+}
+
+/** 统领文字里,提到后文(以下、这些、following)的分句同时有否定:否定的就是后文。 */
+const FORWARD_RE =
+  /以下|下列|下述|下表|下面|下方|下文|如下|这些|这组|这几|上述|以上|(?<![a-z])(?:following|below|these|those|above)(?![a-z])/u;
+export function negatesForward(clause: string): boolean {
+  // MUTATION-ANCHOR: M-CURN-FORWARD(去掉 -> 「以下取值没有写进配置:」统领的值照常提升)
+  return hasNegation(clause) && FORWARD_RE.test(foldText(clause));
+}
+
+const ADVERSE_ZH = '(?<![不非])但|不过(?![滤期])|然而|可是|只是|(?<![冷忘推退])却|除非';
+const ADVERSE_EN = 'but|however|though|although|except|unless';
+const ADVERSE_RE = new RegExp(`${ADVERSE_ZH}|(?<![a-z])(?:${ADVERSE_EN})(?![a-z])`, 'u');
+const LIMIT_RE = new RegExp(
+  `${ADVERSE_ZH}|除了|除外|仅|只(?!读)|限于|其实|实际上|事实上|(?<![a-z])(?:${ADVERSE_EN}|yet|only|while|whereas|instead|actually|otherwise)(?![a-z])`,
+  'u',
+);
+/** 转折词:其后的否定多半是在收回前面的话。 */
+export const turnsBack = (clause: string): boolean => ADVERSE_RE.test(foldText(clause));
+/** 转折或限定词(「仅」「只」「only」)。 */
+export const limitsBack = (clause: string): boolean => LIMIT_RE.test(foldText(clause));
+
+const FILE_EXT =
+  'mdx?|txt|rst|adoc|ya?ml|json[5cl]?|toml|ini|cfg|conf|env|csv|tsv|xml|html?|s?css|[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|swift|c|h|cpp|sh|bash|zsh|ps1|sql|proto|tf|lock|log|pdf|docx?|xlsx?|png|jpe?g|svg';
+const PATH_FILE = new RegExp(`^[\\p{L}\\p{N}._/\\\\*?~@{}$%#+-]+\\.(?:${FILE_EXT})$`, 'u');
+/** 有路径证据:带协议、以 `/ ./ ../ ~/` 开头、以斜线结尾、至少两级,或斜线与通配符并存。 */
+const PATH_SLASH =
+  /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{0,2}\/|~\/)[\w./*?~@{}$%#+-]+$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]*)*\/$|^[\w.*?@{}$%#+-]+(?:\/[\w.*?@{}$%#+-]+){2,}$|^(?=[^*]*\*)[\w.*?@{}$%#+-]+\/[\w.*?@{}$%#+-]+$/;
+/** 多词标识符里,草案词夹在中间,或前后是说明它只是个名字的词。`pending_review`、`v3-draft` 像状态,照常算。 */
+const IDENT_WORDS = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/;
+const IDENT_HEAD = new Set(['max', 'min', 'is', 'has', 'num', 'list', 'get', 'set', 'count']);
+const IDENT_TAIL = new Set(['dir', 'path', 'file', 'files', 'count', 'queue', 'jobs', 'id', 'ids']);
+
+function isCodeName(token: string): boolean {
+  const t = token.normalize('NFKC').toLowerCase();
+  if (PATH_FILE.test(t) || PATH_SLASH.test(t)) return true;
+  if (!IDENT_WORDS.test(t)) return false;
+  const words = t.split(/[_-]/);
+  const n = words.length;
+  return (
+    IDENT_HEAD.has(words[0] as string) ||
+    IDENT_TAIL.has(words[n - 1] as string) ||
+    (!hitsLexicon(words[0] as string, DRAFT) && !hitsLexicon(words[n - 1] as string, DRAFT))
+  );
+}
+
+/** 行内代码里的路径与标识符换成占位符,只供草案词匹配用;普通词加反引号(`草案`)原样留下。 */
+export function maskCodeNames(text: string): string {
+  // 须在 `foldText` 之前做:它会去掉反引号。不成对的反引号不处理
+  return text.replace(/(?<!`)(`+)(?!`)([^`\n]+)\1(?!`)/gu, (all: string) =>
+    // MUTATION-ANCHOR: M-CURN-CODE-NAME(一律当作代码名 -> 反引号里的「草案」不再算草案)
+    all.replace(/[^\s`]+/gu, (t) => (isCodeName(t) ? '\u0000' : t)),
+  );
 }
