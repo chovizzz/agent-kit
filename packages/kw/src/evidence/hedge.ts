@@ -600,6 +600,7 @@ const EFFECT_PRED_ZH = [
   ...['推荐', '建议', '提倡', '鼓励', '保证', '承诺', '担保', '作数', '算', '作准', '为准'],
   ...['属实', '真实', '准确', '正确', '成立', '合法', '合规', '合格', '可靠', '可信', '安全'],
   ...['得到', '维护', '用于', '作为', '视为', '当作', '起作用', '管用', '奏效', '好使', '值得'],
+  ...['合适', '合理', '妥', '靠谱', '确切', '商定', '在用', '投产'],
   ...['确定', '清楚', '明确', '一定', '稳定', '是', '属于', '等于', '代表'],
 ];
 /** 可以带自己宾语的动词:「不使用通配写法」否定的是宾语;后面没有宾语(或只是指代)时才算效力否定。 */
@@ -615,8 +616,9 @@ const NEG_PREFIX_ZH = '(?:不|未|没有|没|无法|无人|没人)';
 const EFFECT_ZH_RE = new RegExp(
   [
     `${NEG_PREFIX_ZH}(?:再|会|能|被|予以?|经过?|正式|最终|进行|完成|受)*(?:${EFFECT_PRED_ZH.join('|')})`,
-    `${NEG_PREFIX_ZH}(?:再|会|能|被)*(?:${EFFECT_VERB_ZH.join('|')})(?:$|[的了此该这它]|其(?![他它余中])|本(?:值|项|表|节|条)|上述|以下|下列|以上)`,
+    `${NEG_PREFIX_ZH}(?:再|会|能|被)*(?:${EFFECT_VERB_ZH.join('|')})(?:$|[的了过此该这它]|上$|其(?![他它余中])|本(?:值|项|表|节|条)|上述|以下|下列|以上)`,
     `(?:不要|不得|不应|不该|不能|不可以?|不许|不准|不宜|勿|莫)(?:$|.{0,8}?(?:${USE_ZH}))`,
+    `(?:不|未|没有?)在.{0,8}?(?:${USE_ZH}|部署|上线|生效)`,
     '不再|不予|不许|不准(?!确)|不宜|未经|未获|未被|未得|未予',
     '不可(?:用|使|采|选|取|行|靠|信|接受)',
     '无效|无法(?:使用|采用)|无人(?!值守|机|驾)|没人|没有人|无权',
@@ -639,6 +641,7 @@ const EFFECT_PRED_EN = [
   'accept(?:ed|able)?|correct|right|true|accurate|real|active|effective|enabled?|in (?:use|effect|force)',
   'work(?:s|ing)?|guaranteed?|authoritative|current|default|deployed|shipped|released|merged',
   'implemented|adopted|honou?red|verified|reviewed|tested|the case|safe|suitable|intended|meant',
+  'live|rolled out|ready|finali[sz]ed|signed off|agreed|in place|ratified|authori[sz]ed|endorsed',
   'compatible|trust(?:ed)?|binding|for|in|on|at|under',
 ].join('|');
 const EFFECT_EN_RE = new RegExp(
