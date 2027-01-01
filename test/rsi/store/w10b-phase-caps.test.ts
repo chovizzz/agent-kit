@@ -134,7 +134,7 @@ describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项、M4 三
     }
   });
 
-  it('w10b_m4c_key_blocks_phase2:其余八项齐全、只缺授予的持续性 → 相位 2 仍不放行', () => {
+  it('w10b_m4c_key_blocks:其余八项齐全、只缺授予的持续性 → 相位 2 仍不放行', () => {
     const w = new Set<string>([...RSI_PRODUCTION_WIRED_CAPS, ...PENDING]);
     w.delete('canary_grant_durable');
     expect(missingPhaseCaps(2, w)).toEqual(['canary_grant_durable']);
