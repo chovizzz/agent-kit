@@ -17,6 +17,7 @@ import {
   MIN,
   MULTI,
   PI_VERSION,
+  caught,
   cursorOf,
   greenReads,
   hookTxn,
@@ -36,8 +37,8 @@ const boom = async (): Promise<never> => {
 };
 async function ok(over: Partial<AdmissionReadPorts> = {}): Promise<AdmissionInputs> {
   const r = await collectAdmissionInputs(greenReads(over));
-  if (r.kind !== 'ok') throw new Error(`不该不判定:${r.code}`);
-  return r.inputs;
+  expect(r.kind === 'ok' ? 'ok' : r.code).toBe('ok');
+  return (r as Extract<typeof r, { kind: 'ok' }>).inputs;
 }
 const code = async (over: Partial<AdmissionReadPorts>): Promise<string> => {
   const r = await collectAdmissionInputs(greenReads(over));
@@ -236,7 +237,7 @@ describe('4.3 表:逐行', () => {
             throw lost;
           },
         });
-        await expect(collectAdmissionInputs(reads), k).rejects.toBe(lost);
+        expect(await caught(collectAdmissionInputs(reads)), k).toBe(lost);
       }
     }
     // `RsiLockError` 的其它类别不是失锁

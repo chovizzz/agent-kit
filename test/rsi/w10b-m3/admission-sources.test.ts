@@ -15,7 +15,7 @@ import { HOOKS_STATE_REL } from '../../../src/contracts/rsi-hooks.js';
 import { sessionRefFor } from '../../../src/signals/ids.js';
 import type { A4World } from '../a4-fixture.js';
 import { SALT, put, rm } from '../services-fixture.js';
-import { PI_VERSION, cursorOf, hookTxn, hooksLedger, live } from './fixture.js';
+import { PI_VERSION, caught, cursorOf, hookTxn, hooksLedger, live } from './fixture.js';
 import { PI_TARGET, hooksCmd, makeAutoWorld, piSession, piSource, putPi } from './world.js';
 
 const exit = vi.hoisted(() => ({ calls: [] as { agent: string; pathEnv: string }[] }));
@@ -65,14 +65,14 @@ describe('maxUsedGeneration', () => {
     const w = await makeAutoWorld('m3-src-genbad-');
     const root = path.join(w.s.rsi, 'canary-probe');
     await put(w.s, path.join(root, 'pi'), 'not a dir', 0o600);
-    await expect(maxUsedGenerationIn(w.s.rsi, 'pi')).rejects.toThrow();
+    expect(await caught(maxUsedGenerationIn(w.s.rsi, 'pi'))).toBeInstanceOf(Error);
     const real = path.join(w.s.rsi, 'elsewhere');
     await put(w.s, path.join(real, '7-1.used'), '', 0o600);
     await symlink(w.s.f.fx, real, path.join(root, 'claude'));
-    await expect(maxUsedGenerationIn(w.s.rsi, 'claude')).rejects.toThrow();
+    expect(await caught(maxUsedGenerationIn(w.s.rsi, 'claude'))).toBeInstanceOf(Error);
     const w2 = await makeAutoWorld('m3-src-genroot-');
     await put(w2.s, path.join(w2.s.rsi, 'canary-probe'), 'x', 0o600);
-    await expect(maxUsedGenerationIn(w2.s.rsi, 'pi')).rejects.toThrow();
+    expect(await caught(maxUsedGenerationIn(w2.s.rsi, 'pi'))).toBeInstanceOf(Error);
   });
 });
 
@@ -125,7 +125,7 @@ describe('账本、游标、会话枚举', () => {
     await put(w.s, f, JSON.stringify({ ...hooksLedger(), extra: 1 }), 0o600);
     expect(await p.hooksLedger()).toBeNull();
     await put(w.s, f, '{', 0o600);
-    await expect(p.hooksLedger()).rejects.toThrow();
+    expect(await caught(p.hooksLedger())).toBeInstanceOf(Error);
   });
 
   it('cursor:不存在 = absent;不合 schema = unreadable;坏 JSON → 抛错', async () => {
@@ -139,7 +139,7 @@ describe('账本、游标、会话枚举', () => {
     await put(w.s, f, JSON.stringify({ ...ok, schema_version: 2 }), 0o600);
     expect(await p.cursor()).toEqual({ kind: 'unreadable' });
     await put(w.s, f, '{', 0o600);
-    await expect(p.cursor()).rejects.toThrow();
+    expect(await caught(p.cursor())).toBeInstanceOf(Error);
   });
 
   it('sessions:按盐算出 session_ref,给出现场 mtime;盐不存在 / 枚举不完整 → null,且不新建盐', async () => {
@@ -155,6 +155,6 @@ describe('账本、游标、会话枚举', () => {
     await rm(w.s, path.join(w.s.state, 'salt'));
     expect(await portsFor(w).sessions()).toBeNull();
     await writeFile(w.s.f.fx, path.join(w.s.state, 'salt'), 'bad', { mode: 0o600 });
-    await expect(portsFor(w).sessions()).rejects.toThrow();
+    expect(await caught(portsFor(w).sessions())).toBeInstanceOf(Error);
   });
 });

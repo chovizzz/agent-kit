@@ -24,6 +24,7 @@ import {
 import { openBoth } from '../stage/c1-fixture.js';
 import {
   MULTI,
+  caught,
   greenReads,
   greenSources,
   hookTxn,
@@ -37,8 +38,8 @@ import {
 const OP = { cap: 'admission' } as const;
 async function inputsOf(over: Parameters<typeof greenReads>[0] = {}): Promise<AdmissionInputs> {
   const r = await collectAdmissionInputs(greenReads(over));
-  if (r.kind !== 'ok') throw new Error(r.code);
-  return r.inputs;
+  expect(r.kind === 'ok' ? 'ok' : r.code).toBe('ok');
+  return (r as Extract<typeof r, { kind: 'ok' }>).inputs;
 }
 
 /** 真铸造口 + 不推进 `gen` 的假汇点;返回拒绝码与「之后再用同一 pass」的结果 */
@@ -83,7 +84,9 @@ describe('runAdmissionStep:pass 的作废', () => {
     expect(r.out).toEqual([]);
     expect(r.trace).toEqual(['step']);
     expect(r.again).toThrow('already_used');
-    await expect(checkGrowthVeto(r.pass, r.w.round, OP, r.readers)).rejects.toThrow('already_used');
+    expect(await caught(checkGrowthVeto(r.pass, r.w.round, OP, r.readers))).toMatchObject({
+      reason: 'already_used',
+    });
   });
 
   it('blocked 的三种结局与抛错都作废 pass;只有 growth_denied 才走撤销', async () => {
@@ -198,7 +201,7 @@ describe('revokeAdmission:只产生 failed', () => {
       locks: { rsi: r.both.rsi, personal: r.both.personal },
     };
     r.both.rsi.held = false;
-    await expect(revokeAdmission(deps, inputs)).rejects.toBeInstanceOf(RsiLockError);
+    expect(await caught(revokeAdmission(deps, inputs))).toBeInstanceOf(RsiLockError);
     expect(await r.text()).toBe(before);
     r.both.rsi.held = true;
     expect(await revokeAdmission(deps, inputs)).toMatchObject({

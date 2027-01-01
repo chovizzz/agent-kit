@@ -45,7 +45,7 @@ describe('rearmEvidence', () => {
 
   it('rearm_condition1_last_txn_is_applied_install:最后一条是卸载 / 恢复,或安装已被恢复 / 丢弃 → 不算,也不往前找;aborted 跳过', () => {
     for (const last of [
-      hookTxn(2, { op: 'uninstall', added: [] }),
+      hookTxn(2, { op: 'uninstall' }),
       hookTxn(2, { op: 'restore' }),
       hookTxn(2, { status: 'restored' }),
       hookTxn(2, { status: 'discarded' }),

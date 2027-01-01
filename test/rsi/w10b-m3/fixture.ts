@@ -73,6 +73,12 @@ export const MIN = 60_000;
 const hex = (n: number): string => n.toString(16).padStart(16, '0');
 export const marker = (n: number): string => `rsm_${hex(n)}`;
 export const ref = (n: number): string => `s_${hex(n)}`;
+/** 取出拒绝的错误;没有拒绝 = `null`(用 `expect(await caught(p))` 断言:`.rejects` / `.resolves` 失败时抛的是普通 Error) */
+export const caught = (p: Promise<unknown>): Promise<unknown> =>
+  p.then(
+    () => null,
+    (e: unknown) => e,
+  );
 export const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** pi 的探针中条目:12 小时前 armed、7 天窗口、第 1 代 */

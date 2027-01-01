@@ -76,9 +76,9 @@ async function probed(prefix: string, injected: number) {
   for (const n of [1, 2, 3]) {
     const text = await hintText(w, T + n * 600_000, n);
     const m = markerIn(text);
-    if (m === null) throw new Error(`第 ${n} 次 hint 没有给出标记`);
+    expect(m, `第 ${n} 次 hint 应给出标记`).not.toBeNull();
     const s = await piSession(w, n, T + 40 * 60_000, n <= injected ? text : null);
-    want[s] = n <= injected ? [m] : [];
+    want[s] = n <= injected ? [m as string] : [];
   }
   expect(markerIn(await hintText(w, T + 2_400_000, 4)), '票已用完').toBeNull();
   await round(w, T + 7 * HOUR);

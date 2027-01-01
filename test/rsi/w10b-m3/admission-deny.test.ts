@@ -14,7 +14,7 @@ import {
   requireGrowth,
 } from '../../../src/rsi/personal/stage/growth.js';
 import { STAGE_ALL, cand, openBoth, readers } from '../stage/c1-fixture.js';
-import { greenSources, makeRig, piProbing, type Rig, type RigOpts } from './fixture.js';
+import { caught, greenSources, makeRig, piProbing, type Rig, type RigOpts } from './fixture.js';
 
 const STARTS = [
   ['没有准入文件', null],
@@ -178,15 +178,15 @@ describe('4.1 表:缺什么就拒', () => {
       const a = await makeRig({ entry });
       const before = await a.text();
       a.both.rsi.held = false;
-      await expect(a.run(), name).rejects.toBeInstanceOf(RsiLockError);
+      expect(await caught(a.run()), name).toBeInstanceOf(RsiLockError);
       expect(await a.text()).toBe(before);
       const b = await makeRig({ entry });
       b.both.personalRaw.held = false;
-      await expect(b.run(), name).rejects.toBeInstanceOf(PersonalLockLost);
+      expect(await caught(b.run()), name).toBeInstanceOf(PersonalLockLost);
       expect(await b.text()).toBe(before);
       // 铸出 pass 之后才丢:由写者的断言上抛
       const c = await makeRig({ entry, beforeRename: (r) => void (r.both.rsi.held = false) });
-      await expect(c.run(), name).rejects.toBeInstanceOf(RsiLockError);
+      expect(await caught(c.run()), name).toBeInstanceOf(RsiLockError);
       expect(await c.text()).toBe(before);
     }
   });
