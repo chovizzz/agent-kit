@@ -131,8 +131,8 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     // W10b M3(W0-53 占位):`assemble-growth.ts` 的准入子步真调用 `stepAdmission`,pass 由 `growth/admission-mint.ts` 铸出;端到端证据 `w10b-m3/admission-e2e.test.ts`
     admission_wired: true,
     // W10b M0(W0-53 占位):其余两项等真机实测,不影响相位 1
-    agent_version_source: false,
-    pi_canary_variant: false,
+    agent_version_source: true,
+    pi_canary_variant: true,
     // W10b M4(W0-53 占位):三项的证据都在 `w10b-m4/grant-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2,跑到一次真实授予)
     grant_input_source: true,
     growth_guard: true,

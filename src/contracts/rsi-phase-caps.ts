@@ -161,6 +161,9 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   // W10b M4b(W0-53 占位):shadow 计数取自会话库 / 信号库,常驻占用取自权威记录与原子文件
   'shadow_counts_source',
   'deployed_residents',
+  // 仅一次性实测构建(verify/w10b-field):真机条件尚未满足,本行不得合入主干
+  'agent_version_source',
+  'pi_canary_variant',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */
