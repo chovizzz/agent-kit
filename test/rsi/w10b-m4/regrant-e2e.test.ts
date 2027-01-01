@@ -280,42 +280,49 @@ const CAUSES: readonly Cause[] = [
 ];
 
 describe('整机:每个静音点', () => {
-  it('e2e_mute_sites:逐个触发 → 那一轮静音且不重授;原因消失的下一轮重授,除 generation 外同第一次授予', async () => {
-    const { e, doc } = await granted('m4c-sites-');
-    let at = T3;
-    let generation = doc.generation;
-    for (const c of CAUSES) {
-      at += 7 * HOUR;
-      const happened = await c.arm(e, at);
-      seen.denied.length = 0;
-      const { rounds } = await round(e.w, at);
-      await happened();
-      const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
-      expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
-      const codes = seen.denied.length === 0 ? 'threw' : (seen.halted ?? grantCodes());
-      expect.soft(codes, `${c.name} ${JSON.stringify(rounds)}`).toEqual(c.codes);
+  // 每轮都是真 worker,分两组跑,各自离单例时限远一些;两组合起来就是整张表
+  it.each([
+    ['e2e_mute_sites_head', CAUSES.slice(0, 3)],
+    ['e2e_mute_sites_tail', CAUSES.slice(3)],
+  ])(
+    '%s:逐个触发 → 那一轮静音且不重授;原因消失的下一轮重授,除 generation 外同第一次授予',
+    async (_, causes) => {
+      const { e, doc } = await granted('m4c-sites-');
+      let at = T3;
+      let generation = doc.generation;
+      for (const c of causes) {
+        at += 7 * HOUR;
+        const happened = await c.arm(e, at);
+        seen.denied.length = 0;
+        const { rounds } = await round(e.w, at);
+        await happened();
+        const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
+        expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
+        const codes = seen.denied.length === 0 ? 'threw' : (seen.halted ?? grantCodes());
+        expect.soft(codes, `${c.name} ${JSON.stringify(rounds)}`).toEqual(c.codes);
 
-      if (c.again !== undefined) {
-        const before = await canaryText(e);
+        if (c.again !== undefined) {
+          const before = await canaryText(e);
+          at += 7 * HOUR;
+          seen.denied.length = 0;
+          await round(e.w, at);
+          expect(grantCodes(), `${c.name}:第二轮`).toEqual(c.again);
+          expect(await canaryText(e), `${c.name}:第二轮`).toBe(before);
+        }
+
+        await c.clear(e, at + HOUR);
         at += 7 * HOUR;
         seen.denied.length = 0;
         await round(e.w, at);
-        expect(grantCodes(), `${c.name}:第二轮`).toEqual(c.again);
-        expect(await canaryText(e), `${c.name}:第二轮`).toBe(before);
+        expect(seen.denied, `${c.name}:解除后`).toHaveLength(1);
+        expect(grantCodes(), `${c.name}:解除后`).toEqual([]);
+        expect(JSON.parse((await canaryText(e)) as string), `${c.name}:解除后`).toEqual({
+          ...doc,
+          generation: ++generation,
+        });
       }
-
-      await c.clear(e, at + HOUR);
-      at += 7 * HOUR;
-      seen.denied.length = 0;
-      await round(e.w, at);
-      expect(seen.denied, `${c.name}:解除后`).toHaveLength(1);
-      expect(grantCodes(), `${c.name}:解除后`).toEqual([]);
-      expect(JSON.parse((await canaryText(e)) as string), `${c.name}:解除后`).toEqual({
-        ...doc,
-        generation: ++generation,
-      });
-    }
-  });
+    },
+  );
 });
 
 describe('整机:暂停期间候选失去资格', () => {
