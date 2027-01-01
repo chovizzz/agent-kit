@@ -239,7 +239,9 @@ describe('整机:每个静音点', () => {
     for (const c of CAUSES) {
       at += 7 * HOUR;
       const happened = await c.arm(e, at);
-      await round(e.w, at);
+      seen.reports.length = 0;
+      const rr = await round(e.w, at);
+      seen.reports.push(rr.rounds);
       await happened();
       const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
       expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
@@ -289,8 +291,12 @@ describe('整机:暂停期间候选失去资格', () => {
         `${canonicalJson(REVOKE(d.candidate_id, d.content_sha256)).trimEnd()}\n`,
       ),
     );
-    expect(r.during.lifecycle).not.toBe('canary');
-    expect(await canaryText(r.e)).toBeNull();
+    expect({
+      during: r.during.lifecycle,
+      after: theRecord(r.e).lifecycle,
+      canary: await canaryText(r.e),
+      denied: seen.denied,
+    }).toEqual({});
   });
 
   it('e2e_rolled_back_while_paused:判官改判拒绝 → 回滚,解除后不重授', async () => {
