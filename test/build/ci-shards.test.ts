@@ -1,5 +1,6 @@
 /**
- * ci.yml 的全量测试分片:所有分片都跑、跑同一条命令,`verify`(合并规则与发版取数口认的名字)在任何一片没有成功时必须失败。
+ * ci.yml 与 release.yml 的全量测试分片:所有分片都跑、跑同一条命令。任何一片没有成功时,ci.yml 的 `verify`(合并规则与发版取数口认的名字)必须失败,
+ * release.yml 的 `publish` 必须不跑。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -10,9 +11,12 @@ import { spawnTool } from './real-pack-helper.js';
 
 type Step = Record<string, unknown> & { name?: string; run?: string };
 type Job = Record<string, unknown> & { steps: Step[] };
-const { jobs } = parse(await readText(path.join(REPO_ROOT, '.github/workflows/ci.yml'))) as {
-  jobs: Record<string, Job>;
-};
+type Workflow = { permissions?: unknown; jobs: Record<string, Job> };
+const load = async (file: string): Promise<Workflow> =>
+  parse(await readText(path.join(REPO_ROOT, '.github/workflows', file))) as Workflow;
+const { jobs } = await load('ci.yml');
+const releaseYml = await load('release.yml');
+const release = releaseYml.jobs;
 const tests = jobs['tests'] as Job;
 const verify = jobs['verify'] as Job;
 
@@ -64,5 +68,32 @@ describe('ci.yml 测试分片', () => {
       TESTS_RESULT: result,
     });
     expect(r.status).toBe(code);
+  });
+});
+
+describe('release.yml 测试分片', () => {
+  it('tests 与 ci.yml 的逐字相同(所以上面对 tests 的断言同样适用),没有环境与额外权限', () => {
+    expect(release['tests']).toEqual(tests);
+    expect(tests['environment']).toBeUndefined();
+    expect(tests['permissions']).toBeUndefined();
+    expect(releaseYml.permissions, '工作流级权限会被每个 job 继承').toEqual({ contents: 'read' });
+  });
+
+  it('publish 依赖 tests,且没有会绕开「依赖未成功就跳过」的条件或容错;只有它绑定发布环境', () => {
+    const publish = release['publish'] as Job;
+    expect(Object.keys(release)).toEqual(['tests', 'publish']);
+    expect(publish['needs']).toEqual(['tests']);
+    expect(publish['environment']).toBe('npm-publish');
+    for (const o of [publish, ...publish.steps]) {
+      expect(o['if'], String(o['name'])).toBeUndefined();
+      expect(o['continue-on-error'], String(o['name'])).toBeUndefined();
+    }
+  });
+
+  it('整个工作流只有一处取 secret:publish 的发布步(工作流级、job 级与其他 job 都没有)', () => {
+    const publish = release['publish'] as Job;
+    const count = (v: unknown): number => JSON.stringify(v).split('secrets').length - 1;
+    expect(count(releaseYml)).toBe(1);
+    expect(count(publish.steps.find((s) => s.name === 'Publish to npm'))).toBe(1);
   });
 });

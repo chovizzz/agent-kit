@@ -14,8 +14,7 @@ interface Step {
 }
 
 const PAYLOAD = /^(node scripts\/build-payload\.mjs|pnpm run build:payload)$/m;
-/** 发布流程必须一次跑完整套;ci.yml 按分片跑,分片齐不齐见 `ci-shards.test.ts` */
-const FULL_TEST = /^pnpm run test$/m;
+/** 两个 workflow 都按分片跑全量;分片齐不齐、谁来把关见 `ci-shards.test.ts` */
 const SHARDED_TEST = /^pnpm run test --shard="\$SHARD\/\d+"$/m;
 const BUILD = /^pnpm run build$/m;
 
@@ -36,13 +35,16 @@ async function stepsOf(file: string, job: string): Promise<readonly Step[]> {
 }
 
 describe('workflow 步骤顺序', () => {
-  it.each([
-    ['release.yml', 'publish', FULL_TEST],
-    ['ci.yml', 'tests', SHARDED_TEST],
-  ])('%s:构建 → 生成 payload → 全量测试', async (file, job, test) => {
-    const steps = await stepsOf(file, job);
+  it.each(['release.yml', 'ci.yml'])('%s:构建 → 生成 payload → 全量测试', async (file) => {
+    const steps = await stepsOf(file, 'tests');
     const payload = only(steps, PAYLOAD);
     expect(only(steps, BUILD)).toBeLessThan(payload);
-    expect(payload).toBeLessThan(only(steps, test));
+    expect(payload).toBeLessThan(only(steps, SHARDED_TEST));
+  });
+  it('release.yml 的 publish 自己也先构建、再生成待发布包的 payload,之后才打包', async () => {
+    const steps = await stepsOf('release.yml', 'publish');
+    const payload = only(steps, PAYLOAD);
+    expect(only(steps, BUILD)).toBeLessThan(payload);
+    expect(payload).toBeLessThan(only(steps, /^npm pack /m));
   });
 });

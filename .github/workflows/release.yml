@@ -5,7 +5,7 @@
 #
 # 发布前置:
 #   1. tag 指向的提交必须是 `origin/main` 的祖先(只发已合入主干的代码,拒绝从任意分支 / 孤儿提交打 tag 发版);
-#   2. 全门禁(typecheck/build/test/lint/format:check)、`node dist/cli.js check`、与 ci.yml 同一组验收脚本(含 A11 供应链)通过;
+#   2. 全门禁(typecheck/build/test/lint/format:check;test 在前置 job `tests` 里分片跑)、`node dist/cli.js check`、与 ci.yml 同一组验收脚本(含 A11 供应链)通过;
 #   3. `node scripts/check-publish.mjs --tag <tag>` 通过(包内容白名单 + 禁运形态 + payload/打包闸 + tag/version 一致);
 #   4. tag 形如 `vX.Y.Z` 且与 package.json 的 version 逐字一致;
 #   5. 仓库根没有 `RELEASE_FREEZE`(R20-A2 B5-0 起;check-publish.mjs 与发布前一步各查一次)。
@@ -29,7 +29,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 根 vitest 全量分片并行,与 ci.yml 同一份写法(放在 publish 里串行跑,慢的 runner 上会超过它的 30 分钟时限)。
+  # 本 job 拿不到发布凭证:没有绑定环境、没有 id-token 权限。分片数、接线与两份一致由 test/build/ci-shards.test.ts 钉住。
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # 有用例从历史提交构建对照物(`c1b-e7-dist`),浅克隆会红
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build
+        run: pnpm run build
+
+      # 端到端用例(ED1)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git),测试前必须先生成。
+      - name: Build payload
+        run: pnpm run build:payload
+
+      - name: Test
+        # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          export KIT_TMP="$(mktemp -d "${RUNNER_TEMP}/kit-tmp.XXXXXX")"
+          chmod 700 "$KIT_TMP"
+          pnpm run test --shard="$SHARD/3"
+
+  # 任何一片没有成功(失败 / 取消 / 超时 / 跳过)时,`needs` 的缺省行为是跳过本 job,即不发布;所以这里不得写 `if`。
   publish:
+    needs: [tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # 绑定 GitHub Environment `npm-publish`:可在仓库 Settings → Environments 里给它加 required reviewers
@@ -73,17 +120,9 @@ jobs:
       - name: Build (tsc typecheck/emit + vite bundle into dist + THIRD_PARTY_LICENSES)
         run: pnpm run build
 
-      # 必须在 Test 之前(与 ci.yml 同序):端到端用例(ED1 等)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git)。
-      # v0.4.0 就因为这一步排在 Test 之后而发布失败;顺序由 test/build/release-workflow-order.test.ts 钉住。
+      # 待发布包的 payload/ 与 integrity.json(构建产物,不进 git)由本 job 自己生成;全量测试在 `tests` 里跑,那边另生成一份。
       - name: Build payload (prerendered rules + integrity)
         run: node scripts/build-payload.mjs
-
-      - name: Test
-        # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
-        run: |
-          export KIT_TMP="$(mktemp -d "${RUNNER_TEMP}/kit-tmp.XXXXXX")"
-          chmod 700 "$KIT_TMP"
-          pnpm run test
 
       - name: Lint
         run: pnpm run lint
