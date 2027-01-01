@@ -85,8 +85,8 @@ describe('release.yml 测试分片', () => {
     expect(publish['needs']).toEqual(['tests']);
     expect(publish['environment']).toBe('npm-publish');
     for (const o of [publish, ...publish.steps]) {
-      expect(o['if'], o.name).toBeUndefined();
-      expect(o['continue-on-error'], o.name).toBeUndefined();
+      expect(o['if'], String(o['name'])).toBeUndefined();
+      expect(o['continue-on-error'], String(o['name'])).toBeUndefined();
     }
   });
 });
