@@ -358,6 +358,7 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
               if (r.kind !== 'ok') throw new RsiFailClosedError('internal');
               return r.value;
             },
+            atoms: src,
           }),
       }),
       breaker: {

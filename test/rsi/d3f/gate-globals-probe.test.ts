@@ -181,6 +181,7 @@ const depsOf = (over: Partial<Parameters<typeof makeGateGlobalInputs>[0]> = {}) 
     presetIds: mark('presets', ['p1']),
     records: mark('records', [rec('shadow')]),
     ledger: mark('ledger', {}),
+    atomText: mark('atomText', null),
     ...over,
   };
   return { d, calls };

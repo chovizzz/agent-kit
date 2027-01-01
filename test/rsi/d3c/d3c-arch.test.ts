@@ -354,6 +354,8 @@ describe('D3c 架构门', () => {
       'audit_compaction',
       'audit_sweep',
       'creation_ready_real',
+      // W10b M4b(W0-53 占位):常驻占用
+      'deployed_residents',
       'effects_ledger_write',
       'facts_provider_complete',
       'fp_key',
@@ -371,6 +373,8 @@ describe('D3c 架构门', () => {
       'purge_personal_rewrite',
       'recovery_scan',
       'seal_stamp_all_producers',
+      // W10b M4b(W0-53 占位):shadow 计数来源
+      'shadow_counts_source',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

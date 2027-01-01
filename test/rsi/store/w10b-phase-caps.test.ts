@@ -1,7 +1,7 @@
 /**
  * W10b M0(W0-53 占位):V1b 的必备能力登记进能力闸(M0 六项,M4 补登三项)。
- *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为尚未置真的五项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
- *  - 九项不在 V1a;M3 起 `admission_wired`、M4 起 `grant_input_source` / `growth_guard` / `judge_source` 在契约生产集合与装配能力表两侧都为真,其余五项两侧都为假;
+ *  - 生产集合下:相位 1 缺口为空,相位 2 缺口恰为尚未置真的三项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
+ *  - 九项不在 V1a;M3 起 `admission_wired`、M4 起 `grant_input_source` / `growth_guard` / `judge_source`、M4b 起 `shadow_counts_source` / `deployed_residents` 在契约生产集合与装配能力表两侧都为真,其余三项两侧都为假;
  *  - 属性:缺口随相位单调不减;九项只在相位 ≥ 2 出现;越界 / 非整数相位的缺口是任一合法相位缺口的超集(默认拒绝)。
  * 键、数量与相位下标都用**字面量**写,不从被测表反推(否则表写错时期望值跟着错)。
  */
@@ -35,12 +35,12 @@ const V1B = [
 ] as const;
 /** M4 置真的三项;字面量 */
 const M4 = ['grant_input_source', 'growth_guard', 'judge_source'] as const;
-/** 已置真的四项(M3 一项 + M4 三项) */
-const DONE = ['admission_wired', ...M4] as const;
-/** M4 补登的三个已知缺口(等 M4b);字面量 */
-const GAPS = ['canary_grant_durable', 'shadow_counts_source', 'deployed_residents'] as const;
-/** 尚未置真的五项(两项等真机实测,三项等 M4b);字面量,按能力全集的顺序 */
-const PENDING = ['agent_version_source', 'pi_canary_variant', ...GAPS] as const;
+/** M4b 置真的两项;字面量 */
+const M4B = ['shadow_counts_source', 'deployed_residents'] as const;
+/** 已置真的六项(M3 一项 + M4 三项 + M4b 两项) */
+const DONE = ['admission_wired', ...M4, ...M4B] as const;
+/** 尚未置真的三项(两项等真机实测,一项等暂停恢复规则);字面量,按能力全集的顺序 */
+const PENDING = ['agent_version_source', 'pi_canary_variant', 'canary_grant_durable'] as const;
 /** V1b 的相位下标(字面量;`RSI_AUTO_PHASE_ORDER[2]` 由第一条用例核对) */
 const V1B_PHASE = 2;
 const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
@@ -48,8 +48,8 @@ const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
 const wiredArb = fc.subarray([...RSI_ASSEMBLY_CAPS]).map((a) => new Set<string>(a));
 const phaseArb = fc.integer({ min: 0, max: LAST });
 
-describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项与 M4 三项已置真', () => {
-  it('V1b 恰要求九项;V1a 不含任何一项;契约生产集合与装配能力表两侧一致:已置真的四项为真,其余五项为假', () => {
+describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项、M4 三项与 M4b 两项已置真', () => {
+  it('V1b 恰要求九项;V1a 不含任何一项;契约生产集合与装配能力表两侧一致:已置真的六项为真,其余三项为假', () => {
     expect(RSI_AUTO_PHASE_ORDER[V1B_PHASE]).toBe('V1b');
     expect([...RSI_PHASE_REQUIRES.V1b]).toEqual([...V1B]);
     for (const k of V1B) {
@@ -66,11 +66,11 @@ describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项与 M4 �
     }
     expect(RSI_PHASE_REQUIRES.V1b.length).toBe(9);
     expect(RSI_ASSEMBLY_CAPS.length).toBe(27);
-    // V1a 的 18 项全为真:假的恰好只有这五项
+    // V1a 的 18 项全为真:假的恰好只有这三项
     expect(RSI_ASSEMBLY_CAPS.filter((k) => !PRODUCTION_CAPABILITY_TABLE[k])).toEqual([...PENDING]);
   });
 
-  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为五项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
+  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为三项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
     expect(missingPhaseCaps(1)).toEqual([]);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
     for (let p = V1B_PHASE; p <= LAST; p++) {
@@ -107,7 +107,8 @@ describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项与 M4 �
       'agent_version_source',
       'pi_canary_variant',
       // M4 补登的三键不属本例要隔离的对象,一并给上
-      ...GAPS,
+      'canary_grant_durable',
+      ...M4B,
     ]);
     // 生产集合自 M4 起已含这三项:先去掉,还原成「只有 M1–M3」
     for (const k of M4) w.delete(k);
@@ -120,18 +121,23 @@ describe('w10b_v1b_caps_registered:九项登记为 V1b 必备;M3 一项与 M4 �
     expect(assembleWorkerStage({ phase: 2, wired: w }).eligible()).toBe(false);
   });
 
-  it('w10b_two_real_machine_keys_alone_do_not_open_phase2:生产集合只补上两项真机键,三个已知缺口仍拦住相位 2', () => {
+  it('w10b_two_real_machine_keys_alone_do_not_open_phase2:生产集合只补上两项真机键,授予的持续性仍拦住相位 2', () => {
     const w = new Set<string>([
       ...RSI_PRODUCTION_WIRED_CAPS,
       'agent_version_source',
       'pi_canary_variant',
     ]);
-    expect(missingPhaseCaps(2, w)).toEqual([
-      'canary_grant_durable',
-      'shadow_counts_source',
-      'deployed_residents',
-    ]);
+    expect(missingPhaseCaps(2, w)).toEqual(['canary_grant_durable']);
     expect(assembleWorkerStage({ phase: 2, wired: w }).eligible()).toBe(false);
+  });
+
+  it('w10b_m4b_keys_block_phase2:其余八项齐全、只缺 M4b 两项之一 → 相位 2 仍不放行', () => {
+    for (const k of M4B) {
+      const w = new Set<string>([...RSI_PRODUCTION_WIRED_CAPS, ...PENDING]);
+      w.delete(k);
+      expect(missingPhaseCaps(2, w), k).toEqual([k]);
+      expect(assembleWorkerStage({ phase: 2, wired: w }).eligible(), k).toBe(false);
+    }
   });
 
   it('当前相位常量下生产集合没有缺口(提相位的 PR 若不带齐能力,这里与 b1b-gate 同时变红)', () => {

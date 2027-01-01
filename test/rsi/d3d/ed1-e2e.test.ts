@@ -104,6 +104,9 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
         'grant_input_source',
         'growth_guard',
         'judge_source',
+        // W10b M4b(W0-53 占位):shadow 计数来源、常驻占用(不属 D3,精确集合里显式登记)
+        'shadow_counts_source',
+        'deployed_residents',
         // D3-nf(W0-50 占位):近似指纹算法冻结 + 产生方注入(不属 D3d,精确集合里显式登记)
         'near_fp_producer',
         // CAP-B(W0-46 占位):三个存储核键(不属 D3,精确集合里显式登记)

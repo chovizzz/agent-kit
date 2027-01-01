@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { vi } from 'vitest';
 import { ProposalSchema } from '../../../src/contracts/proposal.js';
+import type { CandidateWorkingCopy } from '../../../src/contracts/rsi-personal.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp } from '../../../src/io/safe-fs.js';
@@ -23,33 +24,45 @@ import {
   recordOf,
   type Ed1World,
 } from '../d3d/ed1-fixture.js';
+import { sig } from '../../fixtures/reflect/world.js';
+import { claudeLine, jl, put as putSession, uuid } from '../l0-fixture.js';
 import { spawnedJudged } from '../personal/judge-fixture.js';
+import { staged } from '../personal/w3-fixture.js';
 import { put, rm, runDirOf } from '../services-fixture.js';
 import { piAdmitted } from '../w10b-m3/fixture.js';
 import { HOUR, piSource, putAdmission, putPi, round } from '../w10b-m3/world.js';
 import { PAYLOAD_SHA } from './fixture.js';
 
-/** 准备轮(T1、T2)之后的各轮;L0 每轮都到期 */
-export const T3 = T2 + 7 * HOUR;
+/** 采集轮:worker 一轮里个人步先于 L0,新会话要先被这一轮的 L0 采进库,下一轮的个人步才数得到 */
+export const T_COLLECT = T2 + 7 * HOUR;
+/** 准备轮(T1、T2)与采集轮之后的各轮;L0 每轮都到期 */
+export const T3 = T_COLLECT + 7 * HOUR;
 export const T4 = T3 + 7 * HOUR;
 export const T5 = T4 + 7 * HOUR;
+export const T6 = T5 + 7 * HOUR;
+export const T7 = T6 + 7 * HOUR;
 
 const stateFile = (w: A4World, name: string): string => path.join(w.s.rsi, name);
 export async function canaryText(e: Ed1World): Promise<string | null> {
   const f = stateFile(e.w, 'canary.json');
   return (await exists(f)) ? readText(f) : null;
 }
-const pause = (e: Ed1World): Promise<void> => put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
-/** 在一轮之内写暂停标记:`round` 期间真实 HOME 被指到假 HOME,夹具的写出口会拒绝写它;只在这一次写的前后换回去 */
-export async function pauseInRound(e: Ed1World): Promise<void> {
+export const pause = (e: Ed1World): Promise<void> =>
+  put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
+/** 在一轮之内用夹具的写出口:`round` 期间真实 HOME 被指到假 HOME,写出口会拒绝写它;只在这一次写的前后换回去 */
+export async function writeInRound(e: Ed1World, write: () => Promise<void>): Promise<void> {
   const key = 'KIT_REAL_HOME_OVERRIDE';
   vi.stubEnv(key, undefined);
   try {
-    await pause(e);
+    await write();
   } finally {
     vi.stubEnv(key, e.home);
   }
 }
+export const pauseInRound = (e: Ed1World): Promise<void> => writeInRound(e, () => pause(e));
+export const stateText = (e: Ed1World): Promise<string> => readText(stateFile(e.w, 'state.json'));
+export const putState = (e: Ed1World, text: string): Promise<void> =>
+  put(e.w.s, stateFile(e.w, 'state.json'), text, 0o600);
 export const unpause = (e: Ed1World): Promise<void> => rm(e.w.s, stateFile(e.w, 'AUTO_PAUSE'));
 
 const syncLedger = (e: Ed1World): string =>
@@ -71,13 +84,131 @@ export const dropSyncLedger = (e: Ed1World): Promise<void> => rm(e.w.s, syncLedg
 export const admitPi = (e: Ed1World): Promise<void> =>
   putAdmission(e.w, canonicalJson(adm(piAdmitted(), 'pi')));
 
+/** 一个观测会话(采集中项目);`tool` 给出时含一对「该工具失败后重试」= 命中签名 `tool:<name>` */
+async function putObserved(e: Ed1World, n: number, atMs: number, tool: string | null) {
+  const cwd = e.w.roots.cur;
+  const at = (k: number): string => new Date(atMs + k * 1000).toISOString();
+  const use = (id: string, k: number) => ({
+    type: 'assistant',
+    cwd,
+    timestamp: at(k),
+    message: {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id, name: tool, input: { command: 'x' } }],
+    },
+  });
+  const fail = (id: string, k: number) => ({
+    type: 'user',
+    cwd,
+    timestamp: at(k),
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: 'boom' }],
+    },
+  });
+  const first = claudeLine(cwd, { timestamp: at(0) });
+  const lines =
+    tool === null
+      ? [first, claudeLine(cwd, { timestamp: at(1) })]
+      : [first, use(`a${n}`, 1), fail(`a${n}`, 2), use(`b${n}`, 3)];
+  const home = { home: e.home, fx: e.w.s.f.fx };
+  await putSession(home, 'claude', `p/${uuid(n)}.jsonl`, jl(...lines));
+}
+
+/** 在 `fromMs` 之后每 5 分钟放一个会话:共 `sessions` 个,前几个按 `hits` 依次命中对应工具。会话编号从 `first` 起,由调用方保证不重复 */
+export async function observe(
+  e: Ed1World,
+  o: { first: number; fromMs: number; sessions: number; hits: Record<string, number> },
+): Promise<void> {
+  const tools = Object.entries(o.hits).flatMap(([t, n]) => Array.from({ length: n }, () => t));
+  for (let i = 0; i < o.sessions; i++) {
+    await putObserved(e, o.first + i, o.fromMs + (i + 1) * 5 * 60_000, tools[i] ?? null);
+  }
+}
+
+/** 进入 shadow 之后放一批会话,并跑一轮把它们采进库(这一轮的个人步还数不到,候选不动) */
+export async function collectShadow(
+  e: Ed1World,
+  seen: { sessions: number; hits: Record<string, number> },
+  o: { phase?: number } = {},
+): Promise<void> {
+  await observe(e, { first: 200, fromMs: T2, ...seen });
+  await round(e.w, T_COLLECT, o);
+}
+
+export const SECOND_RUN = 'run-20261106T000000Z-def';
+const SECOND_ATOM = 'quote-search-patterns';
+/** 再放一个暂存提案:另一种工具的失败,正文、标题与第一条不同 */
+export async function stageSecond(e: Ed1World): Promise<void> {
+  const s = e.w.s;
+  const mk = (n: number, day: string) => ({
+    ...sig({
+      project: 'x',
+      session: `second${n}`,
+      index: n,
+      kind: 'tool_result_failed',
+      ts: `${day}T08:00:00Z`,
+      text: `grep failed ${n}`,
+      badTool: 'Grep',
+    }),
+    project_key: e.w.keys.cur,
+  });
+  const evidence = [mk(1, '2026-11-03'), mk(2, '2026-11-04')];
+  const sigFile = path.join(s.state, 'signals', 'claude', '202611.jsonl');
+  const lines = evidence.map((x) => `${JSON.stringify(x)}\n`).join('');
+  await put(s, sigFile, `${await readText(sigFile)}${lines}`, 0o600);
+  const atomId = SECOND_ATOM;
+  const sp = staged({
+    atomId,
+    runId: SECOND_RUN,
+    title: '搜索模式要加引号',
+    body: {
+      do: '把搜索模式放进单引号再传给检索工具。',
+      why: '未加引号的括号和星号会被外壳提前展开。',
+      verify: '检索命令返回匹配行而不是语法错误。',
+    },
+    signals: evidence as never,
+  });
+  const dir = runDirOf(s, SECOND_RUN);
+  await put(
+    s,
+    path.join(dir, 'proposals', `${sp.proposal.id}.yaml`),
+    stringify(spawnedJudged({ verdict: 'accept', ruleSha: ruleSha256(sp.ruleText) }, sp.proposal), {
+      lineWidth: 0,
+    }),
+    0o644,
+  );
+  await put(s, path.join(dir, 'rules', 'personal', `${atomId}.md`), sp.ruleText, 0o644);
+  await put(
+    s,
+    path.join(dir, 'report.json'),
+    `${JSON.stringify({ run_id: SECOND_RUN, proposals: 1 })}\n`,
+    0o644,
+  );
+  const countsFile = stateFile(e.w, 'counts.json');
+  const counts = JSON.parse(await readText(countsFile)) as { staged: unknown[] };
+  counts.staged.push({
+    run_id: SECOND_RUN,
+    proposals: 1,
+    evidence_keys: [e.w.keys.cur],
+    tainted: false,
+  });
+  await put(s, countsFile, `${JSON.stringify(counts)}\n`, 0o600);
+  await recommit(e.w);
+}
+
 const RATIONALE = '同一类失败在多个会话里重复出现。';
-/** 重写暂存提案:带一条有效的判官记录,或撑过判官读端口的大小上限(读不出) */
-export async function judgeSource(e: Ed1World, how: 'accept' | 'reject' | 'oversized') {
-  const dir = runDirOf(e.w.s, RUN_ID);
+/** 重写暂存提案(缺省是第一条):带一条有效的判官记录,或撑过判官读端口的大小上限(读不出) */
+export async function judgeSource(
+  e: Ed1World,
+  how: 'accept' | 'reject' | 'oversized',
+  which: 'first' | 'second' = 'first',
+) {
+  const [runId, atomId] = which === 'first' ? [RUN_ID, ATOM_ID] : [SECOND_RUN, SECOND_ATOM];
+  const dir = runDirOf(e.w.s, runId);
   const file = path.join(dir, 'proposals', '2026-11-05-001.yaml');
   const now = ProposalSchema.parse(parse(await readText(file)));
-  const rule = await readText(path.join(dir, 'rules', 'personal', `${ATOM_ID}.md`));
+  const rule = await readText(path.join(dir, 'rules', 'personal', `${atomId}.md`));
   const next =
     how === 'oversized'
       ? { ...now, rationale: `${RATIONALE} ${'pad '.repeat(17_000)}` }
@@ -94,13 +225,39 @@ export interface CandidateRow {
   content_sha256: string;
   lifecycle: string;
   deploy: Record<string, string>;
+  rollback: { phase: string } | null;
   target_paths: string[];
+  source_proposal: { run_id: string } | null;
+}
+export const records = (e: Ed1World): CandidateRow[] =>
+  (lifecycleFiles(e) ?? []).map((f) => recordOf(e, f) as unknown as CandidateRow);
+/** 由指定 run 产生的那条记录;没有 = `undefined` */
+export const recordFrom = (e: Ed1World, runId: string): CandidateRow | undefined =>
+  records(e).find((r) => r.source_proposal?.run_id === runId);
+const workingFile = (e: Ed1World, id: string): string =>
+  stateFile(e.w, path.join('candidates', `${id}.json`));
+export const shadowOf = async (e: Ed1World, id: string): Promise<CandidateWorkingCopy['shadow']> =>
+  (JSON.parse(await readText(workingFile(e, id))) as CandidateWorkingCopy).shadow;
+/** 删掉工作副本(派生状态,下一轮由权威记录重建) */
+export async function dropWorkingCopy(e: Ed1World, id: string): Promise<void> {
+  await rm(e.w.s, workingFile(e, id));
+  await recommit(e.w);
+}
+/** 熔断标记的原因;没有标记 = `null` */
+export async function breakerReason(e: Ed1World): Promise<string | null> {
+  const f = stateFile(e.w, 'AUTO_PAUSE_BREAKER');
+  return (await exists(f)) ? (JSON.parse(await readText(f)) as { reason: string }).reason : null;
 }
 export function theRecord(e: Ed1World): CandidateRow {
   const files = lifecycleFiles(e) ?? [];
   if (files.length !== 1) throw new Error(`应恰有一条候选记录:${files.length}`);
   return recordOf(e, files[0] as string) as unknown as CandidateRow;
 }
+/** HEAD 的树里有没有这条记录的原子文件 */
+export const atomInHead = (e: Ed1World, r: CandidateRow): boolean =>
+  gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
+    .split('\n')
+    .includes(r.target_paths[0] as string);
 /** HEAD 里候选文件的正文段(从第一个段标记到结尾,去掉末尾空白) */
 export function headBody(e: Ed1World): string {
   const t = gitIn(e, ['show', `HEAD:${theRecord(e).target_paths[0]}`]);
