@@ -56,7 +56,7 @@ export interface GateGlobalDeps {
 }
 
 /** 一条已部署记录的配额占用内容。分类没有对应的配额口径 / 文件不在 / 读不出 / 解析不了 / 内容哈希与记录不符 = 抛 `internal`;失锁类错误原样上抛 */
-async function residentOf(
+export async function residentOf(
   rec: PersonalLifecycleRecord,
   atomText: GateGlobalDeps['atomText'],
 ): Promise<ResidentAuto> {

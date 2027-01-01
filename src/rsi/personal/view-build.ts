@@ -18,6 +18,7 @@
  *    (找不到 = 历史被截断 → 不产出,因为随便编一个时间会让「停住」判定偏晚或偏早);按 `entered_at` 升序(最久的在前)、同刻按 id,至多 64 条,超出置 `rolling_back_truncated`;
  *  - `protection_marks`:调用方从审计行取出的标记;自 `at` 起 90 个 UTC 日后移除(`utcDay(at) + 90 > today` 才保留,与冷却同一日历口径);同 `(id, mark)` 只留最新;
  *    按 `at` 降序(最新在前)、同刻按 id,至多 64 条,超出置 `protection_marks_truncated`;
+ *  - `gate_deferred`(W0-53 M4c):有回滚没清完部署({@link rollbackPending})且有 `proposed` 候选 → 写推迟的条数;否则不写这个键。由同一份权威记录派生,判据与个人步 ⑤ 相同;
  *  - `budget.used_pct` / `cost` 由调用方给(预算与注入字节的采集适配器归装配 C 段);`cost.injected_bytes_mean` 取整(四舍五入)。
  */
 import {
@@ -26,6 +27,7 @@ import {
   type PersonalLifecycleRecord,
 } from '../../contracts/rsi-personal.js';
 import { RSI_LIFECYCLE_STATES } from '../../contracts/rsi.js';
+import { rollbackPending } from './transition-table.js';
 
 export const VIEW_LIST_MAX = 64;
 export const VIEW_LAST_DAYS = 30;
@@ -162,6 +164,9 @@ function build(s: AutoViewSnapshot): ViewBuild {
     (a, b) => Date.parse(b.at) - Date.parse(a.at) || byStr(a.id, b.id) || byStr(a.mark, b.mark),
   );
 
+  const proposed = states['proposed'] ?? 0;
+  const deferred = proposed > 0 && s.records.some(rollbackPending);
+
   const candidate: unknown = {
     schema_version: 1,
     as_of: asOf,
@@ -175,6 +180,7 @@ function build(s: AutoViewSnapshot): ViewBuild {
     rolling_back_truncated: rolling.length > VIEW_LIST_MAX,
     protection_marks: marks.slice(0, VIEW_LIST_MAX),
     protection_marks_truncated: marks.length > VIEW_LIST_MAX,
+    ...(deferred ? { gate_deferred: { rollback_pending: proposed } } : {}),
   };
   const parsed = AutoViewSchema.safeParse(candidate);
   return parsed.success ? { ok: true, view: parsed.data } : { ok: false, why: 'schema_invalid' };

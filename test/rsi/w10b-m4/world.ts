@@ -12,9 +12,10 @@ import { exists, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp } from '../../../src/io/safe-fs.js';
 import { ruleSha256 } from '../../../src/lifecycle/rule-hash.js';
 import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
-import { productionGitSpawn } from '../../../src/rsi/auto/deps.js';
+import { productionAutoPorts, productionGitSpawn } from '../../../src/rsi/auto/deps.js';
 import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
 import { resolveWiredGitPath } from '../../../src/rsi/auto/git-path.js';
+import type { AutoStatusDoc } from '../../../src/rsi/auto/read/status.js';
 import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
 import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
 import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
@@ -303,6 +304,28 @@ export async function resumeAuto(e: Ed1World, nowMs: number, headReadable: boole
     runAutoFamily('auto', ctx, { phase: 2, write: makeWriteHandlers(async () => ports) }),
   );
   return { code, out: out.o, err: out.e };
+}
+
+/** 真 `rsi auto status` 的两种输出(生产只读装配) */
+export async function autoStatus(
+  e: Ed1World,
+  nowMs: number,
+): Promise<{ doc: AutoStatusDoc; text: string }> {
+  const run = async (argv: string[]): Promise<string> => {
+    const out = { o: '', e: '' };
+    const code = await withRealHome(e.home, () =>
+      runAutoFamily('auto', ctxOf(e.w, argv, out), {
+        phase: 2,
+        ports: async (ctx) => ({ ...(await productionAutoPorts(ctx)), now: () => new Date(nowMs) }),
+      }),
+    );
+    if (code !== 0) throw new Error(`auto status 退 ${code}:${out.e}`);
+    return out.o;
+  };
+  return {
+    doc: JSON.parse(await run(['status', '--json'])) as AutoStatusDoc,
+    text: await run(['status']),
+  };
 }
 
 /** 两轮之后:仓库已建、候选在 shadow */

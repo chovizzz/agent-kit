@@ -8,7 +8,7 @@
  *   - `state.json` 整份过不了 schema → 退 3 `RSI_FAIL_CLOSED reason=state_invalid`;视图损坏 / 缺失 → 退 0;
  *   - 处置完成证据 = `clear` / `veto` 退 0 且 status 在 `view_state=fresh` 下无 `stalled` / `unconfirmed`;resume 不以「status 不再列出」为依据。
  * `--json` 键集合固定(canonical):顶层 `auto` / `pipeline` / `budget` / `cost` / `canary` / `last_rollback`;`auto` 下追加 `view_state` / `as_of` / `record_oid12` /
- * `rollback_stalled[]` / `protection_marks[]` / `rollback_stalled_truncated` / `protection_marks_truncated`(W0-24;`null` = 视图缺失 / 损坏)/ `breaker_marker`。
+ * `rollback_stalled[]` / `protection_marks[]` / `rollback_stalled_truncated` / `protection_marks_truncated`(W0-24;`null` = 视图缺失 / 损坏)/ `breaker_marker` / `gate_deferred`(W0-53 M4c)。
  */
 import { ExitCode } from '../../../contracts/exit-codes.js';
 import { phaseAtLeast } from '../../../contracts/rsi.js';
@@ -38,6 +38,8 @@ export interface AutoStatusDoc {
     /** 视图的清单是否被截断;视图缺失 / 损坏 = `null`(不得伪装成 `false`)。截断的清单不得作为「处置已完成」的证据 */
     rollback_stalled_truncated: boolean | null;
     protection_marks_truncated: boolean | null;
+    /** 推迟到下一轮过闸的候选条数(W0-53 M4c);视图缺失 / 损坏 = `null`(不得伪装成 0) */
+    gate_deferred: { rollback_pending: number } | null;
     breaker_marker: 'absent' | 'pending';
   };
   pipeline: AutoView['pipeline'] | null;
@@ -99,6 +101,8 @@ export async function computeAutoStatus(
         protection_marks: v?.protection_marks ?? null,
         rollback_stalled_truncated: v === null ? null : v.rolling_back_truncated,
         protection_marks_truncated: v === null ? null : v.protection_marks_truncated,
+        gate_deferred:
+          v === null ? null : { rollback_pending: v.gate_deferred?.rollback_pending ?? 0 },
         breaker_marker:
           markers.breaker === 'present' && (ap?.reasons.length ?? 0) === 0 ? 'pending' : 'absent',
       },
@@ -153,6 +157,9 @@ export function renderStatusText(d: AutoStatusDoc, truncated = false): OutLine[]
     lines.push(
       '视图的 rolling_back / protection_marks 清单被截断(不完整):下列列表不构成「没有待处置项」的证据',
     );
+  }
+  if (a.gate_deferred !== null && a.gate_deferred.rollback_pending > 0) {
+    lines.push(`gate_deferred: rollback_pending=${a.gate_deferred.rollback_pending}`);
   }
   const stalled = a.rollback_stalled;
   if (stalled !== null) {

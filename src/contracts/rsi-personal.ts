@@ -617,6 +617,16 @@ export const AutoViewSchema = z.strictObject({
     )
     .max(64),
   protection_marks_truncated: z.boolean(),
+  /**
+   * W0-53 M4c(add-only,可选):推迟到下一轮过闸的 `proposed` 候选条数,键 = 原因。**只在有推迟时写这个键**(不写 = 0 条),
+   * 所以平时写出的视图与旧版逐键相同。
+   */
+  gate_deferred: z
+    .strictObject({
+      /** 有回滚还没清完部署(个人步 ⑤ 的 `queued:rollback_pending`) */
+      rollback_pending: z.number().int().positive(),
+    })
+    .optional(),
 });
 export type AutoView = z.infer<typeof AutoViewSchema>;
 

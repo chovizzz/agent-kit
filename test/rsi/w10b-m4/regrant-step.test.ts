@@ -22,7 +22,13 @@ import { parseRsiStateDoc } from '../../../src/rsi/state.js';
 import { REVOKE, T0, type CanaryWorld } from '../canary/w5-fixture.js';
 import { baseState } from '../ro-fixture.js';
 import { piFailed } from '../w10b-m3/fixture.js';
-import { admDoc, makeGrantRig, type GrantRigOpts, type GrantWorld } from './fixture.js';
+import {
+  PAYLOAD_SHA,
+  admDoc,
+  makeGrantRig,
+  type GrantRigOpts,
+  type GrantWorld,
+} from './fixture.js';
 
 const now = (): Date => new Date(T0);
 const held = { assertHeld: async (): Promise<void> => undefined };
@@ -236,9 +242,17 @@ describe('每个静音原因都否决授予', () => {
       const a = await nextRound(g.on);
       expect(docOf(a.text), '前提:确实被静音').toMatchObject(MUTED);
       expect(a.denied).toEqual([{ op: 'grant', code }]);
-      // 铸 pass 时的暂停事实被换成「一切正常」:外部否决单独也拦得住
+      // 铸 pass 之前看到的全是「一切正常」,之后才读到真实情况:提交前复核单独也拦得住
+      let minted = false;
+      const veto = externalVetoOf({ sctx: { io: g.on.cw.io } } as never);
       const b = await nextRound(g.on, {
-        sources: { state: async () => ({ valid: true, paused: false, flags: false }) },
+        sources: {
+          state: async () => ({ valid: true, paused: false, flags: false }),
+          externalVeto: async () => (minted ? veto() : { vetoed: false }),
+        },
+        plan: {
+          payload: async () => ((minted = true), { kind: 'ok', sha256: PAYLOAD_SHA }),
+        },
       });
       expect(b.denied).toEqual([{ op: 'grant', code: 'growth_denied:stale:vetoed' }]);
       expect(b.text).toBe(a.text);

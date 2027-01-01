@@ -42,6 +42,7 @@ vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT
 const seen = vi.hoisted(() => ({
   version: '',
   denied: [] as { op: string; code: string }[][],
+  reports: [] as unknown[],
   /** 下一次触发评估额外报出的码(取走即清) */
   trigger: null as RsiAutoPauseReason | null,
   /** 包住真 `setFlagAndMute` 的一次调用 */
@@ -66,6 +67,7 @@ vi.mock('../../../src/rsi/assemble-growth.js', async (orig) => {
     return async (input) => {
       const rep = await step(input);
       seen.denied.push([...rep.denied]);
+      seen.reports.push(rep);
       await seen.afterGrowth?.();
       return rep;
     };
@@ -118,8 +120,13 @@ async function granted(prefix: string): Promise<{ e: Ed1World; doc: CanaryDoc }>
 }
 const grantCodes = (): string[] =>
   (seen.denied.at(-1) ?? []).filter((d) => d.op === 'grant').map((d) => d.code);
-const autoPause = async (e: Ed1World) =>
-  (JSON.parse(await stateText(e)) as { auto_pause?: Record<string, unknown> }).auto_pause;
+/** `state.json` 里的停用状态;从来没写过 = 没有停用原因 */
+const autoPause = async (e: Ed1World): Promise<Record<string, unknown>> =>
+  (JSON.parse(await stateText(e)) as { auto_pause?: Record<string, unknown> }).auto_pause ?? {
+    reasons: [],
+    diverged: false,
+    owner_changed: false,
+  };
 
 interface Cause {
   name: string;
@@ -236,7 +243,7 @@ describe('整机:每个静音点', () => {
       await happened();
       const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
       expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
-      expect(grantCodes(), c.name).toEqual(c.codes);
+      expect(grantCodes(), `${c.name} ${JSON.stringify(seen.reports.at(-1))}`).toEqual(c.codes);
 
       await c.clear(e, at + HOUR);
       at += 7 * HOUR;

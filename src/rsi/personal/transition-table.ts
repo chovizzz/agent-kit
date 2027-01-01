@@ -386,6 +386,16 @@ export function slotBlocker(f: Pick<PromoteBase, 'slot_occupied'>): Guard {
 }
 
 /**
+ * 该记录的回滚还没清完部署(W0-53 M4b 登记):原子文件可能已从私有仓库删掉,而 `deploy` 仍占配额,此时常驻占用算不出来。
+ * 这是回滚的正常中间状态,不是闸故障。两个条件须同时成立:已注入(`injected`)记录的文件缺失 / 哈希不符仍走 `gate_internal`。过闸推迟(`candidate-step.ts` ⑤)与状态视图(`view-build.ts`)共用。
+ */
+export const rollbackPending = (
+  r: Pick<PersonalLifecycleRecord, 'lifecycle' | 'deploy'>,
+): boolean =>
+  r.lifecycle === 'rolling_back' &&
+  [r.deploy.claude, r.deploy.pi, r.deploy.codex].includes('removal_pending');
+
+/**
  * 全局评估名额是否被占用(R21-6.8;输入 = 其它候选的 `lifecycle` 与 `watch`):`canary` / `adopted` 占用;`stable` 在任一参与 agent 的
  * `watch.result ∈ not_started | pending | withdrawn_residual` 时占用;`rolling_back`(回滚期间只会减少影响)与其余状态不占。
  */
