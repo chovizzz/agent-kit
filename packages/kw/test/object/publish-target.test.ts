@@ -381,3 +381,48 @@ describe('条件写的次序与条件', () => {
     expect(new TextDecoder().decode(r.objects.objects.get(KEYS.alloc)!.bytes)).toBe('second');
   });
 });
+
+describe('中止结局只带封闭枚举的 reason(仅 E_BACKEND_IO)', () => {
+  const abortWith = async (error: Error) => {
+    const r = objectEnv({
+      wrap: (s) => ({
+        ...s,
+        createIfAbsent: async (k, b) => {
+          if (k.startsWith(KEYS.releasesPrefix)) throw error;
+          return s.createIfAbsent(k, b);
+        },
+      }),
+    });
+    return r.publisher().publish(await r.req(1, 0, null));
+  };
+  const aborted = { kind: 'aborted', release_id: expect.any(String) as string };
+  it.each(['throttled', 'timeout', 'network', 'session_lost'])(
+    '表内原样带出:%s',
+    async (reason) => {
+      expect(await abortWith(new KwError('E_BACKEND_IO', { reason }))).toEqual({
+        ...aborted,
+        code: 'E_BACKEND_IO',
+        reason,
+      });
+    },
+  );
+  it.each<[string, Record<string, string | number>]>([
+    ['路径', { reason: '/srv/synthetic/x' }],
+    ['地址', { reason: 'https://store.example.invalid/k' }],
+    ['形状合法但不在表内', { reason: 'surprise' }],
+    ['非字符串', { reason: 7 }],
+    ['没有 reason', {}],
+  ])('表外归到固定值:%s', async (_n, detail) => {
+    expect(await abortWith(new KwError('E_BACKEND_IO', detail))).toEqual({
+      ...aborted,
+      code: 'E_BACKEND_IO',
+      reason: 'unclassified',
+    });
+  });
+  it('其他错误码与非 KwError:不带 reason 键,原始消息不透传', async () => {
+    const other = await abortWith(new KwError('E_STORE_FS', { reason: 'timeout' }));
+    expect(other).toStrictEqual({ ...aborted, code: 'E_STORE_FS' });
+    const raw = await abortWith(new Error('/srv/synthetic/x: socket hang up'));
+    expect(raw).toStrictEqual({ ...aborted, code: 'E_INTERNAL' });
+  });
+});

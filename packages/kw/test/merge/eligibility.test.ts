@@ -154,6 +154,19 @@ describe('严格来源原样通过', () => {
       expect(e.mismatched).toBe(0);
     }
   });
+  it('返回值整份冻结(含数组与 blocks),签发记录本身不动', () => {
+    const plain = kit.rec({ value: '5' });
+    const marked = kit.rec({ value: '6', blocks: ['other_value'], reject: 'future', n: 1 });
+    const e = resolveEligibility([plain, marked]);
+    expect(e.unique).toHaveLength(2);
+    expect([e, e.issued, e.unique].map((x) => Object.isFrozen(x))).toEqual([true, true, true]);
+    for (const v of [...e.issued, ...e.unique]) {
+      expect(Object.isFrozen(v)).toBe(true);
+      expect(Object.isFrozen(v.blocks)).toBe(true);
+      expect(v.rec === plain || v.rec === marked).toBe(true);
+    }
+    expect([plain, marked].some((r) => Object.isFrozen(r))).toBe(false);
+  });
   it('不改写输入', () => {
     const a = kit.rec({ value: '5', stated: true });
     const b = copyOf(kit, a, { hedged: true });

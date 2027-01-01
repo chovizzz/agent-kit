@@ -367,6 +367,57 @@ describe('命令外壳', () => {
   });
 });
 
+describe('缺省(namespace 已注册):不生成 PROMOTION.json', () => {
+  const ROUTINE = ['SKILL.md', 'SOURCE.md', 'skill.json'];
+  const argv = ['--tgz', 'kw.tgz', '--version', VERSION, '--out', 'o'];
+  const run = (args: string[], disk = new Map<string, Uint8Array>()) => {
+    const err: string[] = [];
+    const code = runHubMaterial(args, {
+      rulesPath: RULES_PATH,
+      readFile: (p) => (p === 'kw.tgz' ? TGZ : p === RULES_PATH ? readFileSync(p) : disk.get(p)!),
+      listDir: (p) => {
+        const names = [...disk.keys()].filter((k) => k.startsWith(`${p}/`));
+        return names.length === 0
+          ? null
+          : names.map((k) => ({ name: k.slice(p.length + 1), isFile: true }));
+      },
+      makeDir: () => undefined,
+      writeNewFile: (p, b) => void disk.set(p, b),
+      registry: registryFor(TGZ),
+      out: () => undefined,
+      err: (l) => void err.push(l),
+    });
+    const names = [...disk.keys()].map((k) => k.slice(k.lastIndexOf('/') + 1)).sort();
+    return { code, err, names, disk };
+  };
+
+  it('缺省生成恰为三个文件,回读与 --check 都通过', () => {
+    const r = run(argv);
+    expect([r.code, r.names]).toEqual([0, ROUTINE]);
+    expect(run([...argv, '--check'], r.disk).code).toBe(0);
+  });
+
+  it('--first-registration 生成带 PROMOTION.json 的四个文件,--check 同样带旗标才通过', () => {
+    const r = run([...argv, '--first-registration']);
+    expect([r.code, r.names]).toEqual([0, ['PROMOTION.json', ...ROUTINE]]);
+    expect(run([...argv, '--first-registration', '--check'], r.disk).code).toBe(0);
+    const plain = run([...argv, '--check'], r.disk);
+    expect([plain.code, plain.err]).toEqual([
+      1,
+      ['hub-material: FAIL', '  files:extra:PROMOTION.json'],
+    ]);
+  });
+
+  it('负例:首次注册的 --check 缺 PROMOTION.json;旗标重复给出退出码 2', () => {
+    const r = run(argv);
+    expect(run([...argv, '--first-registration', '--check'], r.disk).err).toEqual([
+      'hub-material: FAIL',
+      '  files:missing:PROMOTION.json',
+    ]);
+    expect(run([...argv, '--first-registration', '--first-registration']).code).toBe(2);
+  });
+});
+
 describe('§21.8 第 5 条:主包现有技能里没有名为 kw 的', () => {
   // MUTATION-ANCHOR(测试侧): M-DIST-HUB-NO-COLLIDE
   it('仓库根 skills/ 的目录名与 frontmatter name 零重名', () => {

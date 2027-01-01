@@ -71,6 +71,17 @@ describe('kw 错误出口:真实命令', () => {
   });
 });
 
+describe('kw --version 带路径参数', () => {
+  it.each([[['--version', '/elsewhere/zq']], [['/elsewhere/zq', '--version', '--json']]])(
+    '%j -> E_CONFIG,路径不出现在错误行',
+    async (argv) => {
+      const r = await cliEnv().run(argv);
+      expect([r.code, r.out]).toEqual([2, '']);
+      expect(r.err).toBe('error: E_CONFIG {"path":"argv","reason":"version_exclusive"}\n');
+    },
+  );
+});
+
 const ROOTS: ErrorRoots = {
   dataDir: '/srv/kw/data',
   storeRoot: '/srv/store',
@@ -123,6 +134,13 @@ describe('errorLine:归类', () => {
     expect(errorLine({ code: 'E_X', detail: d })).toBe(
       'error: E_X {"field":"sources[0].root","file":"revisions.json","over":false,"page":"pages/a.md","path":"storage.local.root","planned_chunks":3,"reason":"ancestor_writable"}\n',
     );
+  });
+
+  it('尾部里极多条重复路径也逐条归类,不因递归过深整份丢掉', () => {
+    const n = 20_000;
+    expect(detailOf({ path: '/srv/kw/data/'.repeat(n) })).toEqual({
+      path: `${'<data_dir>/'.repeat(n - 1)}<data_dir>`,
+    });
   });
 
   it('改名后撞在一起的键都留着,没改名的键不被盖掉', () => {
