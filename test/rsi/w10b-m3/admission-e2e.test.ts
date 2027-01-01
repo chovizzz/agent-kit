@@ -1,14 +1,16 @@
 /**
  * W10b M3 端到端(W0-53 第 4 条末):从生产装配入口 `assembleWorkerStage` + 真 `runWorker` 跑到 `canary-admission.json`。
  * 世界:假 HOME、没有私有仓库、没有暂存提案;agent 版本来自替身的版本命令出口(不起任何子进程)。
- * 唯一由夹具代做的一步是「会话取回标记」(见 `world.ts` 的 `retrieve`)。
+ * 会话文件里放的是真 hint 的输出;标记由同一轮的真 L0 识别并写进计数库,判定读的就是这份计数库与游标。
  */
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { RSI_ASSEMBLY_CAPS, RSI_V1B_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists } from '../../../src/io/read-fs.js';
 import { PERSONAL_REPO_REL } from '../../../src/rsi/personal/home-state.js';
+import { rawUtimes } from '../../helpers/raw-links.js';
 import type { A4World } from '../a4-fixture.js';
 import { adm } from '../canary/w5-fixture.js';
 import { put } from '../services-fixture.js';
@@ -16,15 +18,16 @@ import { PI, PI_VERSION, piProbing } from './fixture.js';
 import {
   HOUR,
   admissionText,
-  hintMarker,
+  hintText,
   hooksCmd,
   makeAutoWorld,
+  markerIn,
   piSession,
   piSource,
   piState,
   putAdmission,
   putPi,
-  retrieve,
+  retrievedMarkers,
   round,
 } from './world.js';
 
@@ -51,8 +54,11 @@ const UNINSTALL = ['--uninstall', '--agent', 'pi', '--write'];
 const noRepo = async (w: A4World): Promise<boolean> =>
   !(await exists(`${w.s.f.home}/${PERSONAL_REPO_REL}`));
 
-/** 装好 canary 变体 → 一轮 worker 置 probing → 3 次真 hint 各消费一张票 → 3 个会话 → 第二轮(L0 把会话扫进游标与计数库) */
-async function probed(prefix: string) {
+/**
+ * 装好 canary 变体 → 一轮 worker 置 probing → 3 次真 hint 各消费一张票 → 3 个会话(前 `injected` 个带着 hint 的输出)
+ * → 第二轮:判定仍是 probing,随后同一轮的真 L0 把会话扫进游标,并把取回的标记写进计数库。
+ */
+async function probed(prefix: string, injected: number) {
   const w = await makeAutoWorld(prefix);
   const inst = await hooksCmd(w, INSTALL, { nowMs: T - HOUR });
   expect(inst.code, inst.err).toBe(0);
@@ -66,22 +72,24 @@ async function probed(prefix: string) {
     agent_version: PI_VERSION,
   });
   expect(exit.calls).toEqual(['pi']);
-  const got: (readonly [string, string])[] = [];
+  const want: Record<string, string[]> = {};
   for (const n of [1, 2, 3]) {
-    const m = await hintMarker(w, T + n * 600_000, n);
+    const text = await hintText(w, T + n * 600_000, n);
+    const m = markerIn(text);
     if (m === null) throw new Error(`第 ${n} 次 hint 没有给出标记`);
-    got.push([await piSession(w, n, T + 40 * 60_000), m]);
+    const s = await piSession(w, n, T + 40 * 60_000, n <= injected ? text : null);
+    want[s] = n <= injected ? [m] : [];
   }
-  expect(await hintMarker(w, T + 2_400_000, 4), '票已用完').toBeNull();
+  expect(markerIn(await hintText(w, T + 2_400_000, 4)), '票已用完').toBeNull();
   await round(w, T + 7 * HOUR);
   expect(await piState(w)).toMatchObject({ state: 'probing', generation: 1 });
-  return { w, got };
+  expect(await retrievedMarkers(w), '真 L0 写进计数库的标记').toEqual(want);
+  return w;
 }
 
 describe('探针准入:无仓库、无提案的世界里推进', () => {
   it('e2e_probe_advances_without_repo_or_proposals → admitted:3 个会话各取回一个标记且已静止', async () => {
-    const { w, got } = await probed('m3-e2e-adm-');
-    await retrieve(w, got);
+    const w = await probed('m3-e2e-adm-', 3);
     const at = T + 14 * HOUR;
     await round(w, at);
     expect(await piState(w)).toMatchObject({
@@ -95,9 +103,22 @@ describe('探针准入:无仓库、无提案的世界里推进', () => {
     expect(JSON.parse((await admissionText(w)) ?? '{}')).not.toHaveProperty('agents.claude');
   });
 
+  it('e2e_session_written_after_scan:扫描之后其中一个会话又被写过 → 本轮不 admitted,重新扫描并静止之后才 admitted', async () => {
+    const w = await probed('m3-e2e-live-', 3);
+    const at = T + 14 * HOUR;
+    await rawUtimes(path.join(w.s.f.home, '.pi/agent/sessions/--proj--/s2.jsonl'), new Date(at));
+    await round(w, at);
+    expect(await piState(w)).toMatchObject({ state: 'probing' });
+    await round(w, at + 7 * HOUR);
+    expect(await piState(w)).toMatchObject({ state: 'admitted' });
+  });
+
   it('e2e_insufficient_then_reinstall:只有 2 个会话取回 → 48 小时后 failed;卸载再安装 → probing 且 generation + 1;同一次安装只触发一次', async () => {
-    const { w, got } = await probed('m3-e2e-fail-');
-    await retrieve(w, got.slice(0, 2));
+    const w = await probed('m3-e2e-fail-', 2);
+    await round(w, T + 14 * HOUR);
+    expect(await piState(w), '等待期内既不 admitted 也不 failed').toMatchObject({
+      state: 'probing',
+    });
     const failedAt = T + 49 * HOUR;
     await round(w, failedAt);
     expect(await piState(w)).toMatchObject({
@@ -125,7 +146,7 @@ describe('探针准入:无仓库、无提案的世界里推进', () => {
     expect(await piState(w)).toMatchObject({ state: 'probing', generation: 2, decided_at: null });
 
     // 新一代的票没有会话取回 → 再次 failed;决定时间晚于那次安装,不再重开
-    expect(await hintMarker(w, rearmedAt + HOUR, 9)).not.toBeNull();
+    expect(markerIn(await hintText(w, rearmedAt + HOUR, 9))).not.toBeNull();
     await round(w, rearmedAt + 50 * HOUR);
     expect(await piState(w)).toMatchObject({ state: 'failed', generation: 2 });
     await round(w, rearmedAt + 57 * HOUR);

@@ -134,7 +134,7 @@ export const stat = (n: number, markers?: readonly string[]): StatItem => ({
     ts: '2026-11-10T04:00:00Z',
     external_content: false,
     counts: { user_messages: 1, tool_calls: 0, tool_failures: 0, unknown_event_types: {} },
-    ...(markers === undefined ? {} : { rsi_markers: [...markers].sort() }),
+    ...(markers === undefined ? {} : { rsi_markers: [...markers].sort(), injection_excluded: 1 }),
   },
 });
 /** 准入之后的多标记证据:一个会话取回两个标记,其中一个是准入之后发出的 */

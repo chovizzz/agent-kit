@@ -17,7 +17,7 @@ import type { PersonalRound } from '../../../src/rsi/personal/stage/types.js';
 import { runWorker } from '../../../src/rsi/worker.js';
 import { sessionRefFor } from '../../../src/signals/ids.js';
 import { rawUtimes } from '../../helpers/raw-links.js';
-import { ctxOf, makeA4World, recommit, type A4World, type Ran } from '../a4-fixture.js';
+import { ctxOf, makeA4World, type A4World, type Ran } from '../a4-fixture.js';
 import { withRealHome } from '../d3d/ed1-fixture.js';
 import { jl, put as putSession } from '../l0-fixture.js';
 import { SALT, put } from '../services-fixture.js';
@@ -105,9 +105,9 @@ export async function piState(w: A4World): Promise<AdmissionEntry | undefined> {
 export const putAdmission = (w: A4World, text: string): Promise<void> =>
   put(w.s, admissionFile(w), text, 0o600);
 
-/** 一次真 `hint --agent pi --canary`;返回输出里的关联标记(没有 = `null`) */
-export async function hintMarker(w: A4World, nowMs: number, seed: number): Promise<string | null> {
-  const text = await withRealHome(w.s.f.home, () =>
+/** 一次真 `hint --agent pi --canary` 的输出(扩展会把它原样作为隐藏消息放进会话) */
+export const hintText = (w: A4World, nowMs: number, seed: number): Promise<string> =>
+  withRealHome(w.s.f.home, () =>
     runHint(['--agent', 'pi', '--canary'], {
       env: w.env,
       writeAudit: () => undefined,
@@ -119,53 +119,55 @@ export async function hintMarker(w: A4World, nowMs: number, seed: number): Promi
       randomBytes: (k) => new Uint8Array(k).fill(seed),
     }),
   );
-  return /rsm_[0-9a-f]{16}/.exec(text)?.[0] ?? null;
-}
+export const markerIn = (text: string): string | null => /rsm_[0-9a-f]{16}/.exec(text)?.[0] ?? null;
 
-/** 写一个 pi 会话文件,并把它最后一次写的时间设为 `mtimeMs`;返回 `session_ref` */
-export async function piSession(w: A4World, n: number, mtimeMs: number): Promise<string> {
+/**
+ * 写一个 pi 会话文件,并把它最后一次写的时间设为 `mtimeMs`;返回 `session_ref`。
+ * `injected` = 扩展放进会话的隐藏消息正文(没有 = 这个会话没有取回标记);标记由真 L0 的 reader 从这里识别并写进计数库。
+ */
+export async function piSession(
+  w: A4World,
+  n: number,
+  mtimeMs: number,
+  injected: string | null = null,
+): Promise<string> {
   const at = new Date(mtimeMs).toISOString();
+  const head = { type: 'session', version: 3, id: `s${n}`, timestamp: at, cwd: w.roots.cur };
+  const hidden = {
+    type: 'custom_message',
+    id: `h${n}`,
+    parentId: null,
+    timestamp: at,
+    customType: 'agent-kit-rsi',
+    content: injected,
+    display: false,
+  };
+  const said = {
+    type: 'message',
+    id: `m${n}`,
+    parentId: injected === null ? null : `h${n}`,
+    timestamp: at,
+    message: { role: 'user', content: [{ type: 'text', text: `hello ${n}` }] },
+  };
   const abs = await putSession(
     w.s.f,
     'pi',
     `--proj--/s${n}.jsonl`,
-    jl(
-      { type: 'session', version: 3, id: `s${n}`, timestamp: at, cwd: w.roots.cur },
-      {
-        type: 'message',
-        id: `m${n}`,
-        parentId: null,
-        timestamp: at,
-        message: { role: 'user', content: [{ type: 'text', text: `hello ${n}` }] },
-      },
-    ),
+    injected === null ? jl(head, said) : jl(head, hidden, said),
   );
   await rawUtimes(abs, new Date(mtimeMs));
   return sessionRefFor(SALT, abs);
 }
 
-/**
- * 往会话计数库里补 `rsi_markers`。L0 只在内置相位 ≥ V1b 时写这个键(内置相位现在是 1,没有测试缝),
- * 所以「会话取回了标记」这一步由夹具代做;行本身是真 L0 写的。找不到对应的行 = 抛错。
- */
-export async function retrieve(
-  w: A4World,
-  got: readonly (readonly [session: string, marker: string])[],
-): Promise<void> {
+/** 计数库里 pi 会话取回的标记:`session_ref` → `rsi_markers` */
+export async function retrievedMarkers(w: A4World): Promise<Record<string, string[]>> {
   const dir = path.join(w.s.state, 'sessions', 'pi');
-  const left = new Map(got);
+  const out: Record<string, string[]> = {};
   for (const e of await readDir(dir)) {
-    const file = path.join(dir, e.name);
-    const rows = (await readText(file)).split('\n').filter((l) => l !== '');
-    const next = rows.map((l) => {
-      const row = JSON.parse(l) as { session_ref: string };
-      const m = left.get(row.session_ref);
-      if (m === undefined) return l;
-      left.delete(row.session_ref);
-      return JSON.stringify({ ...row, rsi_markers: [m] });
-    });
-    await put(w.s, file, `${next.join('\n')}\n`, 0o600);
+    for (const l of (await readText(path.join(dir, e.name))).split('\n').filter((x) => x !== '')) {
+      const row = JSON.parse(l) as { session_ref: string; rsi_markers?: string[] };
+      out[row.session_ref] = row.rsi_markers ?? [];
+    }
   }
-  if (left.size > 0) throw new Error(`夹具:计数库里没有会话 ${[...left.keys()].join(',')}`);
-  await recommit(w);
+  return out;
 }
