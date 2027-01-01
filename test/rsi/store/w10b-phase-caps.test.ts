@@ -83,9 +83,8 @@ describe('w10b_phase_gap_properties(fast-check)', () => {
   it('任意合法相位 p ≤ q 与任意已接线子集:p 的缺口 ⊆ q 的缺口(单调不减)', () => {
     fc.assert(
       fc.property(phaseArb, phaseArb, wiredArb, (a, b, wired) => {
-        const [p, q] = a <= b ? [a, b] : [b, a];
-        const later = new Set(missingPhaseCaps(q, wired));
-        for (const c of missingPhaseCaps(p, wired)) expect(later.has(c)).toBe(true);
+        const later = new Set(missingPhaseCaps(Math.max(a, b), wired));
+        for (const c of missingPhaseCaps(Math.min(a, b), wired)) expect(later.has(c)).toBe(true);
       }),
     );
   });

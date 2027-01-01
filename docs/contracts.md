@@ -8585,7 +8585,10 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 - `RSI_ASSEMBLY_CAPS` 追加 `admission_wired`、`agent_version_source`、`pi_canary_variant`(全集 21 项);`RSI_PHASE_REQUIRES.V1b` = 这三项(常量 `RSI_V1B_CAPS`);`RSI_V1A_CAPS` 不变(18 项)。生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含。
 - **效果**:相位 1 的缺口仍为空,行为不变。相位 ≥ 2 在生产集合下缺口 = 这三项,`assembleWorkerStage().eligible()` 为假(此前为真,因为 V1b 没有必备能力)。
 - **拦截点如实登记**:`assertPhaseCaps` 在 `src/` 内没有生产调用方,只在测试里调用。有人把相位常量误改成 2 时,运行期的拦截是 worker 个人步不 eligible 与读口 G1 拒绝,合并前的拦截是 `b1b-gate`、`c1b-assemble`、`w10b-phase-caps` 变红。**hint 不看能力表**,所以相位 2 的 hint 会进入 canary 判定;它只有在准入文件已存在时才会消费票或注入,而准入文件只由 M3 接线后的 worker 写。
-- **置真规则**:每一项只在「注入它的那个提交」里同时改能力表与契约集合。证据是接线测试(从生产装配入口跑到效果),不是常量自报:`agent_version_source` 归 M1、`pi_canary_variant` 归 M2、`admission_wired` 归 M3。三项的合并顺序不限;任何一项置真都不改变相位 1 的行为。
+- **置真规则**:置真 = 同一个提交里同时改能力表、`RSI_PRODUCTION_WIRED_CAPS` 与钉住它们的测试。证据是接线测试(从生产装配入口跑到效果),不是常量自报。
+  - `admission_wired`:不需要真机,由 M3 在接线完成、端到端测试为绿的提交里置真。
+  - `agent_version_source`、`pi_canary_variant`:M1 / M2 只交付代码与接线测试,**两键保持为假**。取得第 2、3 条要求的真机记录之后,由另一个只含「置真 + 在本条下方追加记录」的提交翻真;真机记录由操作者在场取得,执行 M1 / M2 的人不自行运行真实 agent。
+  - 三项合并与置真的先后不限;任何一项置真都不改变相位 1 的行为。
 - **取代** W0-43 第 11 条预告的键名:`admission_writer` → `admission_wired`;`growth_guard`(`GROWTH_SINKS` 架构门)与 `judge_source`(W9b 的判官接线)不设能力键,由各自的测试门保证。若日后要设,另走契约订正。
 
 **2. M1:agent 版本来源**
@@ -8606,10 +8609,10 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
   hint 与 worker 只经这一个组装函数取版本,`null` 的含义固定为「不符」:hint 不消费票、不注入,worker 不 arm。不叫 `resolveAgentVersion`(`src/signals/version.ts` 已有同名函数,用途是读会话文件里的版本)。
 
 - **解析共用**:`parseAgentVersionOutput` 与 `AgentVersionRunner` 移到该模块,`src/rsi/hooks/agent-version.ts` 改为从它引入并再导出,写闸的行为与 3 秒超时不变。放在 `src/rsi/hooks/**` 之外的原因:hint / worker / poke 的导入闭包不得含该目录(`a5-gate`),这一条继续成立。
-- **lint 授权**:`allowAgentProbe` 的授权清单追加恰好一个文件 `src/rsi/agent-version-source.ts`(及其测试);hint / worker / poke / doctor / update 直接 import `src/io/agent-probe.ts` 仍报错。`test/lint/violations.test.ts` 同步加一对红绿夹具。
+- **lint 授权**:`allowAgentProbe` 的授权清单追加恰好一个文件 `src/rsi/agent-version-source.ts`(及其测试);hint / worker / poke / doctor / update 直接 import `src/io/agent-probe.ts` 仍报错。要改的既有测试:`test/lint/violations.test.ts` 的「N1 订正 #3」用例(加新文件的放行与同目录近似文件名的拒绝);`a5-gate` 的闭包断言不改。
 - **形态 A(先做)**:受限子进程。沿用 `runAgentVersionCommand`:具名表(现恰为 `{pi}`)、PATH 查找、固定 `--version`、无 shell、cwd 固定 `/`、输出 ≤ 4 KiB、整段输出恰为一个 `X.Y.Z`。超时常量 `RSI_AGENT_VERSION_TIMEOUT_MS = 200`,**hint 与 worker 用同一个值**:worker 若更宽松,会 arm 出 hint 永远取不到版本、因而永远消费不掉的票。表外的 agent 不起进程,返回 `null`。
 - **子进程环境**:在 PATH 之外加两个固定常量 `KIT_AUTO_RSI=0`、`KIT_RSI_CHILD=1`,防止 agent 启动时加载 kit 扩展而回调 hint / poke 形成递归。其余变量(HOME、代理、agent 配置、密钥类)仍不传。这是对 §20.15-12「环境只有 PATH」的订正,前台写闸同样适用。
-- **hint 的取值时机**:惰性、每次调用至多一次。只在同时满足下列条件时取:`--canary` 调用、相位 ≥ V1b、agent 不是 codex、自动循环有效、无暂停标记、准入文件可读且该 agent 有 `probing` 或 `admitted` 条目、条目的 `shape_version` 与当前一致。不满足任一条 = 零子进程。取到之后、第一次写之前再查一次 `RSI_HINT_BUDGET_MS`,超时则不写票、不写账、不输出 canary 部分。普通 hint 永不起进程。
+- **hint 的取值时机**:惰性、每次调用至多一次,条件只写一份。`DecideInput.agentVersion` 由 `string | null` 改为 `() => Promise<string | null>`(由 hint 记忆化),只在 `canary-decide.ts` 的 `versionsMatch` 里调用,且排在 `shape_version` 比较之后;`hint.ts` 不再提前求值,也不另抄判定条件。由此,只有两处会起进程:第 2a 行遇到未过期的 `probing` 条目;第 4 行走到「准入未过」且条目为 `admitted`。普通 hint 与被第 1–3 行挡住的调用零子进程。取到之后、第一次写之前必须再查一次 `RSI_HINT_BUDGET_MS`,超时则不写票、不写账、不输出 canary 部分。
 - **worker 的取值时机**:每轮对每个 agent 至多一次,只在相位 ≥ V1b、自动循环有效且该 agent 装了 canary 变体时取。
 - **切换判据与形态 B**:在真机上对具名表里的每个 agent 各测冷、热启动(次数与环境写进实测记录),任一次耗时 > 200 ms 即改用形态 B;实测没有做之前按形态 A 合并,但**不得置真** `agent_version_source`。node 写的 CLI 冷启动超过 200 ms 很常见,实现时应预期会切换。
   - 形态 B:worker 采样并写 `.state/rsi/agent-versions.json`(0600,经 `writeRsiFileAtomic`,持 rsi 与 personal 锁),hint 只读它、不起进程。采样的子进程超时放宽到 3 秒。
@@ -8619,9 +8622,9 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 - **登记例外**:R20-1.1 允许的自动路径子进程增加一种——经 `src/io/agent-probe.ts` 起的 `<agent> --version`。它不是 LLM 调用,闭包仍不含 `llm-exec.ts`、reflect 后端与 `net.ts`;agent 自己在 `--version` 时是否联网、是否写状态目录**未核实**(§20.15-12 已登记),实测耗时时一并观察。
 - **残余(登记,不在 M1 解决)**:①正在运行的会话可能是升级前的版本,与 PATH 上的不同;②hint 与 worker 的 PATH 可能不同(例如 GUI 启动),两侧版本不一致时 hint 不消费票,方向安全;③形态 B 下,版本管理器的转发脚本在切换版本时自身 stat 不变,最长 48 小时才发现。以会话文件里记录的版本核对取回证据可以缩小①③,要先观察 pi 会话文件是否稳定带版本号,首发不做。
 
-M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都返回 `null`;超时、退出非 0、被信号杀死、找不到命令、出口抛错都返回 `null` 且不抛;表外 agent 零子进程;普通 hint、相位 1 的 `--canary`、codex、自动循环关闭、暂停、无准入条目、条目 `failed`、形状版本不符,各自零子进程;取版本耗尽预算 → 零写入;worker 与 hint 的超时取自同一常量;子进程环境的键恰为三项;hint / worker 闭包不含 `src/rsi/hooks/**`;除授权文件外 import `agent-probe` 报 lint 错。形态 B 另加:缓存的每个字段各改一处 → `null`;`sampled_at` 过期或在未来 → `null`;hint 零子进程、零写入。
+M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都返回 `null`;超时、退出非 0、被信号杀死、找不到命令、出口抛错都返回 `null` 且不抛;表外 agent 零子进程;普通 hint、相位 1 的 `--canary`、codex、自动循环关闭、`AUTO_PAUSE` 存在、无准入条目、条目 `failed`、探针已过期、形状版本不符,各自零子进程;一次调用里两处都需要版本时只起一个进程;取版本耗尽预算 → 零写入;worker 与 hint 的超时取自同一常量;子进程环境的键恰为三项;hint / worker 闭包不含 `src/rsi/hooks/**`;除授权文件外 import `agent-probe` 报 lint 错。形态 B 另加:缓存的每个字段各改一处 → `null`;`sampled_at` 过期或在未来 → `null`;hint 零子进程、零写入。
 
-M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;worker 超时改 3000;去掉「条目存在」的前置;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`。
+M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;worker 超时改 3000;`versionsMatch` 里把取版本移到形状比较之前;去掉记忆化;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`。
 
 **3. M2:pi 的 canary 变体**
 
@@ -8675,7 +8678,8 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
   1. 收集输入(4.3)。
   2. 铸 pass。拒绝 → 走第 4 步。
   3. 有 pass → `stepAdmission`。返回 `unchanged` 时必须 `discard` 该 pass;返回 `blocked{growth_denied…}` 时走第 4 步。
-  4. **只撤销**:`revokeAdmission(d, inputs)`(在 `admission-write.ts`,不带 pass)。它以 `autoLoopEffective: false` 调 `planAdmission`,并在写之前断言全部变更的 `to === 'failed'`,否则抛内部错误、零写入。理由:暂停、能力缺失或闸拒绝时,已准入的 agent 出现多标记仍要撤销;减影响的写不该被增影响闸挡住。它登记在 `growth-sinks-arch.test.ts` 的 `REDUCING_WRITERS`。
+  4. **只撤销**:`revokeAdmission(d, inputs)`(在 `admission-write.ts`,不带 pass)。它以 `autoLoopEffective: false` 调 `planAdmission`,并在写之前断言全部变更的 `to === 'failed'`,否则抛内部错误、零写入。理由:暂停或其它闸拒绝时,已准入的 agent 出现多标记仍要撤销;减影响的写不该被增影响闸挡住。它登记在 `growth-sinks-arch.test.ts` 的 `REDUCING_WRITERS`,经 `round.writeAdapter('safety_mute', …)` 写(与静音、移除 canary 同类:本身就是安全动作,不置脏);不用 `admission`,那是增影响写。调用前手里的 pass 必须已 `discard`。
+- **撤销的覆盖范围如实登记**:暂停、熔断、S0 有故障、自动循环关闭时,`growthStep` 仍会被调用,撤销照做。能力缺失(个人步整体不 eligible)、只拿到一把锁、update 占用、失锁、S1 / S2 提前结束时 `growthStep` 不运行,撤销顺延到下一轮;期间的保护是 hint 侧对暂停、撤销凭据与版本的独立检查,以及 S0 的静音。不为此另开第二个调用点。
 - 准入子步的普通拒绝不中断候选流程,只把原因码并入本轮报告的 `denied`(`op: 'admission'`);失锁与内部错误照旧上抛。
 
 **4.3 输入的来源(全部现读;「读失败」一列都不得换成默认值)**
@@ -8686,24 +8690,25 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
 | `autoPaused`                   | `readPauseDetail`(`AUTO_PAUSE`、`AUTO_PAUSE_BREAKER`、`state.json`) | 视为暂停                                        |
 | `ledger`                       | `canary-ledger.jsonl` 的既有读取器                                  | 不合规 = 本轮不判定;文件不存在 = 空账           |
 | `markers`                      | 会话计数库经 `buildMarkerView`                                      | 读失败 = 本轮不判定                             |
-| `quiet_minutes`                | `.state/rsi/cursor.json` 中该会话文件的 `mtime_ms`                  | 无该项 = `null`(不满足静止);文件不合规 = 不判定 |
+| `quiet_minutes`                | 见表下「静止时长」                                                  | `null`(不满足静止);游标文件不合规 = 本轮不判定  |
 | `postAdmissionMultiMarker`     | 同名既有函数,起点 `decided_at`                                      | 读失败 = 本轮不判定                             |
 | `maxUsedGeneration`            | 列 `canary-probe/<agent>/`                                          | 目录不存在 = 0;其它读失败 = 该 agent 的事实缺失 |
 | `shapeVersion`、`agentVersion` | 形状表;第 2 条的 `AgentVersionSource`                               | `null` = 不 arm                                 |
 | `hookCanaryInstalled`          | 只读出口 `src/io/hooks-read.ts`                                     | 假                                              |
 
 - 「本轮不判定」= 本轮既不调用 `stepAdmission` 也不调用 `revokeAdmission`(判定依据不可信,两个方向都不动),记原因码。已准入的 agent 此时仍受 hint 侧独立检查约束。「该 agent 的事实缺失」= `agents[agent]` 为 `undefined`,不影响另一个 agent。
+- **静止时长**:`.state/rsi/cursor.json` 的 `mtime_ms` 是上次扫描时的值,**不能**直接用 `now - mtime_ms`:扫描之后仍在写的会话会被算成已静止,从而误判 `admitted`。做法:本轮对该会话文件现场 `lstat`(路径经既有只读枚举得到,`session_ref` 由 `sessionRefFor` 对应),`size`、`mtimeMs`、`ino` 与游标条目逐项相等、条目是当前 epoch 且 `status === 'ok'`,才取 `quiet_minutes = floor((now - mtimeMs) / 60000)`。不相等 = 有尚未扫描的内容(其中可能还有第二个标记)= `null`;枚举不完整、文件不在、`mtimeMs` 晚于 `now` 也是 `null`。
 - **`hookCanaryInstalled` 的判据**:整文件型形状(pi)= 目标文件字节恰等于当前形状的 canary 源码;`PI_CODING_AGENT_DIR` 已设置 = 假。合并型形状(claude)首发恒假。没有 canary 变体 = 假。账本只用于 rearm,不作为「已安装」的证据。
 - 循环遍历准入文件支持的 agent(`AdmAgent`)并查形状表,不写死 `pi`;首发实际只有 pi 能满足条件。
 
 **4.4 rearm 的前台入口(落实 W0-22 第 11 条)**
 
 - **复用 `agent-kit rsi hooks`**,不加命令、参数、文件或 schema。用户修好问题后执行一次 `rsi hooks --uninstall --agent <a> --write`,再 `rsi hooks --install --agent <a> --write`。两条命令本来就只在前台、要 TTY 与确认,而且 `failed` 的常见原因(扩展没加载、版本过旧)本来就要重装。
-- worker 读钩子账本(只读出口)并判定:该 agent 按账本顺序最后一条 `applied` 事务同时满足下列条件时,把它放进 `planAdmission` 的 `rearm`:
-  1. `op === 'install'`;
+- worker 读钩子账本(只读出口)并判定:取该 agent 在账本里最后一条未中止的记录(`latestCommitted` 的口径;它是纯函数,M3 把它移到 `src/contracts/rsi-hooks.ts` 供两边使用,因为 worker 闭包不得含 `src/rsi/hooks/**`)。这条记录同时满足下列条件时,把它放进 `planAdmission` 的 `rearm`:
+  1. `op === 'install'` 且 `status === 'applied'`(最后一条是卸载、恢复,或安装已被恢复 / 丢弃,都不算;不往前找更早的安装);
   2. `added` 含 `variant === 'canary'` 且 `shape_version` 等于当前形状版本的条目;
   3. `decided_at < at ≤ now`(严格大于决定时间;时钟回拨或未来时间 = 不算)。
-- **一次性**:重新 arm 之后再失败,新的 `decided_at` 晚于该事务的 `at`,同一次安装不会再触发。不需要另存「已消费」标记。
+- **一次性**:重新 arm 之后再失败,新的 `decided_at` 晚于该事务的 `at`,同一次安装不会再触发。不需要另存「已消费」标记。账本压缩(`compactTxns`)总保留每个 agent 最后一条未中止的记录,所以证据不会被压掉。
 - 已装且内容相同时,`--install` 的结果是 `unchanged`,不产生事务,所以不触发重探,必须先卸载。账本读不出或不合规 = 不 rearm,7 天自动重探不受影响。
 - 授予仍走增影响闸:rearm 只让 `failed → probing`,相位、自动循环、暂停、版本、安装这些条件一项不少。准入文件仍只由 worker 写。
 - **没有选的方案**:`rsi auto resume` 兼做重探——它的语义是解除暂停,而且 worker 需要新的持久化标记才能知道「哪次 resume 已经用过」;新增 `rsi auto reprobe`——要加命令面、帮助、退出码与请求文件,首发不值得。
@@ -8711,16 +8716,16 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
 **4.5 安装变体的决定与提示**
 
 - `rsi hooks` 的生产接线注入 `variantOf`:自动循环有效、相位 ≥ V1b、形状有 canary 变体、`isShapeWritable` 为真,四者同时成立 → `canary`,否则 `plain`。配置读失败 = `plain`。`variantOf` 放宽为可返回 `Promise`。R20-15.10 的「二选一、不并存」不变。
-- `rsi auto status` 人读输出追加一行信息行 `RSI_AUTO_HOOKS_ACTION agent=<a> action=reinstall reason=<not_canary|admission_failed>`,只在自动循环有效且相位 ≥ V1b 时出现,提示用户按 4.4 操作。`--json` 键集合不变,退出码不变。代码登记在 `RSI_INFO_LINE_CODES`,归 M3。
+- `rsi auto status` 人读输出追加一行信息行 `RSI_AUTO_HOOKS_ACTION agent=<a> action=reinstall reason=<not_canary|admission_failed>`,只在自动循环有效且相位 ≥ V1b 时出现,提示用户按 4.4 操作。`--json` 键集合不变,退出码不变。码由 M3 登记进 `RSI_INFO_LINE_CODES`,并在同一提交里并入 §20.3 总表「顶层(0)」行(`rsi-codes-table` 双向核对);本条先于代码,M0 不登记。
 
 **4.6 架构门**
 
 - `c1b-closure.test.ts` 现在禁止装配闭包含 `admission-write.ts`,并断言 `stepAdmission` 零引用。M3 按 W0-43 第 22 条的先例改成白名单:`stepAdmission` 的引用恰为一处调用(文件与函数名都钉住),`revokeAdmission` 同样。**不是**删掉断言。
 - 新增:`GROWTH_SINKS` 里每个汇点在 `src/` 内至少有一处生产调用方;`makeAdmissionPassMint` 恰有一处调用。
 
-M3 负向用例:4.1 表的每一行一条;三项能力各剥离一项 → 拒、准入文件逐字节不变;相位 1 且全能力 → 拒(证明 `OP_PHASE` 已改);铸 pass 后到 rename 前出现暂停 → 不落盘;`unchanged` 后同一 pass 再用被拒;暂停时 admitted 出现多标记 → 仍撤销为 `failed`;`revokeAdmission` 遇到会产生 `probing` / `admitted` 的输入 → 零写入;4.3 每一行的读失败各一条;票已用目录读不出时不当作 0;无仓库且无提案的世界里探针仍推进;rearm 的三个条件各破坏一项 → 不重探,同一次安装只触发一次,`unchanged` 安装不触发;claude 装了 canary 形状 → 仍不 arm;`shadow_to_canary` 仍被 G11 拒。端到端:假 HOME、假版本来源下,3 个会话取回 → `admitted`,取回不足 → `failed`,再经 4.4 → `probing` 且 `generation + 1`。
+M3 负向用例:4.1 表的每一行一条;三项能力各剥离一项 → 拒、准入文件逐字节不变;相位 1 且全能力 → 拒(证明 `OP_PHASE` 已改);铸 pass 后到 rename 前出现暂停 → 不落盘;`unchanged` 后同一 pass 再用被拒;暂停时 admitted 出现多标记 → 仍撤销为 `failed`;`revokeAdmission` 遇到会产生 `probing` / `admitted` 的输入 → 零写入;4.3 每一行的读失败各一条;票已用目录读不出时不当作 0;会话在上次扫描之后又被写过 → 不判 `admitted`;无仓库且无提案的世界里探针仍推进;rearm 的三个条件各破坏一项 → 不重探,同一次安装只触发一次,`unchanged` 安装不触发;claude 装了 canary 形状 → 仍不 arm;`shadow_to_canary` 仍被 G11 拒。端到端:假 HOME、假版本来源下,3 个会话取回 → `admitted`,取回不足 → `failed`,再经 4.4 → `probing` 且 `generation + 1`。
 
-M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admission`;`readers.admission()` 返回 `wired: true`;调用点移到 bootstrap 提前返回之后;`unchanged` 分支去掉 `discard`;拒绝后不再调用 `revokeAdmission`;`revokeAdmission` 去掉 `to === 'failed'` 断言;`maxUsedGeneration` 读失败改为 0;rearm 的 `<` 改 `<=`;rearm 去掉 `variant` 判据;`hookCanaryInstalled` 改为只看账本。
+M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admission`;`readers.admission()` 返回 `wired: true`;调用点移到 bootstrap 提前返回之后;`unchanged` 分支去掉 `discard`;拒绝后不再调用 `revokeAdmission`;`revokeAdmission` 去掉 `to === 'failed'` 断言;`maxUsedGeneration` 读失败改为 0;rearm 的 `<` 改 `<=`;静止时长改用游标里的 `mtime_ms`;rearm 去掉 `variant` 判据;`hookCanaryInstalled` 改为只看账本。
 
 **5. 三项之外仍缺的前置(不由本条放行 1→2)**
 
