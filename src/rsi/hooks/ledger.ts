@@ -56,15 +56,6 @@ export function entriesFor(l: HooksLedger, agent: RsiAgentId): HooksLedgerEntry[
   return l.entries.filter((e) => e.agent === agent);
 }
 
-/** 该 agent 最新的已提交事务(`aborted` 不算;`restored` / `discarded` 也算——它们之后的 restore 不可用,R20-15.23) */
-export function latestCommitted(l: HooksLedger, agent: RsiAgentId): HooksTxnRecord | undefined {
-  for (let i = l.applied_txns.length - 1; i >= 0; i--) {
-    const t = l.applied_txns[i] as HooksTxnRecord;
-    if (t.agent === agent && t.status !== 'aborted') return t;
-  }
-  return undefined;
-}
-
 export function hasTxn(l: HooksLedger, txnId: string): boolean {
   return l.applied_txns.some((t) => t.txn_id === txnId);
 }

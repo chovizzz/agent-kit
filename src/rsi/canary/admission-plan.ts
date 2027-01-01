@@ -86,7 +86,8 @@ export interface AdmissionPlan {
   changed: boolean;
 }
 
-const AGENTS: readonly AdmAgent[] = ['claude', 'pi'];
+/** 准入文件支持的 agent(输入收集器与本判定遍历同一份) */
+export const ADMISSION_AGENTS: readonly AdmAgent[] = Object.freeze(['claude', 'pi'] as const);
 const HOUR = 3600_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 /** 取整到秒(`armed_at` / `probe_expires_at` 与账 `at` 同精度) */
@@ -193,7 +194,7 @@ export function planAdmission(i: AdmissionPlanInput): AdmissionPlan {
   };
   const mayArm = i.autoLoopEffective && phaseAtLeast('V1b', i.phase) && !i.autoPaused;
 
-  for (const agent of AGENTS) {
+  for (const agent of ADMISSION_AGENTS) {
     const facts = i.agents[agent];
     const e = i.current?.agents[agent];
     const arm = (reason: string): void => {
