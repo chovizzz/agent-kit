@@ -1,7 +1,7 @@
 /**
  * W10b M4c 整机:真 worker 的各个静音点各触发一次 → 在场期间不重授;原因消失后的下一轮重授,内容同授予时。以及暂停期间候选失去资格的四种情形:解除后都不重授。
- * 世界同 `grant-e2e.test.ts`。模块替身只有三处:触发评估多报一个码(用户连续否决,夹具里造不出两天的历史)、写标志那一刻换掉 state.json、
- * 增长步返回之后插入一个暂停标记(= 扫尾之前);都不改生产函数的结论。
+ * 世界同 `grant-e2e.test.ts`。模块替身只在三处插入动作:触发评估(多报一个码,因为夹具里造不出两天的否决历史;或放一个暂停标记)、写标志那一刻换掉 state.json、
+ * 增长步返回之后把它放回;都不改生产函数的结论。
  */
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +47,9 @@ const seen = vi.hoisted(() => ({
   trigger: null as RsiAutoPauseReason | null,
   /** 包住真 `setFlagAndMute` 的一次调用 */
   aroundFlags: null as ((call: () => Promise<unknown>) => Promise<unknown>) | null,
-  /** 增长步返回之后、扫尾之前 */
+  /** 触发评估那一刻:S0 / S2R 已过,扫尾还没跑 */
+  atTriggers: null as (() => Promise<void>) | null,
+  /** 增长步返回之后 */
   afterGrowth: null as (() => Promise<void>) | null,
 }));
 vi.mock('../../../src/io/agent-probe.js', async (orig) => ({
@@ -84,6 +86,7 @@ vi.mock('../../../src/rsi/assemble-personal.js', async (orig) => {
       return (await (seen.aroundFlags?.(call) ?? call())) as Awaited<ReturnType<typeof call>>;
     };
     const evaluateTriggers: typeof s2.reduce.evaluateTriggers = async () => {
+      await seen.atTriggers?.();
       const found = await s2.reduce.evaluateTriggers();
       const extra = seen.trigger;
       seen.trigger = null;
@@ -107,6 +110,7 @@ beforeEach(() => {
   seen.halted = null;
   seen.trigger = null;
   seen.aroundFlags = null;
+  seen.atTriggers = null;
   seen.afterGrowth = null;
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -135,7 +139,7 @@ interface Cause {
   arm(e: Ed1World, at: number): Promise<() => Promise<void>>;
   clear(e: Ed1World, at: number): Promise<void>;
   /**
-   * 那一轮授予子步给出的拒绝码;`[]` = 跑完而没有拒绝(静音在它之后)。
+   * 那一轮授予子步给出的拒绝码;空 = 跑完而没有拒绝。
    * 字符串 = 授予子步没有跑:`threw`(增长步抛了)或个人步的中止码。原因本身也否决授予,见 `regrant-step.test.ts`
    */
   codes: string[] | string;
@@ -207,7 +211,6 @@ const CAUSES: readonly Cause[] = [
         await writeInRound(e, () => rm(e.w.s, path.join(e.w.s.rsi, 'state.json')));
         return call();
       };
-      // 扫尾之前放回去:扫尾的静音是另一个静音点
       seen.afterGrowth = () => writeInRound(e, () => putState(e, good as string));
       return async () => expect(good).not.toBeNull();
     },
@@ -215,7 +218,8 @@ const CAUSES: readonly Cause[] = [
       seen.aroundFlags = null;
       seen.afterGrowth = null;
     },
-    codes: ['state_invalid'],
+    // 确认记录也在 state.json 里,所以先拦下的是配置项;`state_invalid` 单独拦住的情形见 `regrant-step.test.ts`
+    codes: ['config'],
   },
   {
     name: '写标志时 state.json 不合规(写失败),随后恢复',
@@ -237,20 +241,25 @@ const CAUSES: readonly Cause[] = [
     codes: ['recovery_incomplete'],
   },
   {
-    name: '授予子步之后、扫尾之前出现暂停标记',
+    name: 'S0 与 S2R 之后才出现暂停标记(扫尾静音)',
     arm: async (e) => {
-      const writes: boolean[] = [];
-      seen.afterGrowth = async () => {
+      const before: (string | null)[] = [];
+      seen.atTriggers = async () => {
+        before.push(await canaryText(e));
         await pauseInRound(e);
-        writes.push(true);
       };
-      return async () => expect(writes).toEqual([true]);
+      return async () => {
+        expect(before).toHaveLength(1);
+        expect(JSON.parse(before[0] as string), '前提:此前没有静音').toMatchObject({
+          agents_inject: ['pi'],
+        });
+      };
     },
     clear: async (e) => {
-      seen.afterGrowth = null;
+      seen.atTriggers = null;
       await unpause(e);
     },
-    codes: [],
+    codes: ['paused'],
   },
 ];
 
