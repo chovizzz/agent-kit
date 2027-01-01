@@ -65,16 +65,24 @@ export async function hooksCmd(
   return { code, out: out.o, err: out.e };
 }
 
+export interface RoundOpts {
+  phase?: number;
+  wired?: ReadonlySet<string>;
+  view?: WorkerViewPort;
+  /** 两个测试缝都不传 = 生产默认的相位与能力集合 */
+  production?: boolean;
+}
 /** 跑一轮真 worker;相位与能力集合是 `assembleWorkerStage` 已有的两个测试缝。`view` 不给 = 不写状态视图(入口给的是 `makeViewRefresher()`) */
 export async function round(
   w: A4World,
   nowMs: number,
-  o: { phase?: number; wired?: ReadonlySet<string>; view?: WorkerViewPort } = {},
+  o: RoundOpts = {},
 ): Promise<{ rounds: PersonalRound[]; outcome: string }> {
-  const real = assembleWorkerStage({
-    phase: o.phase ?? 2,
-    wired: o.wired ?? new Set<string>(RSI_ASSEMBLY_CAPS),
-  });
+  const real = assembleWorkerStage(
+    o.production === true
+      ? {}
+      : { phase: o.phase ?? 2, wired: o.wired ?? new Set<string>(RSI_ASSEMBLY_CAPS) },
+  );
   const rounds: PersonalRound[] = [];
   const r = await withRealHome(w.s.f.home, () =>
     runWorker({
@@ -110,14 +118,19 @@ export const putAdmission = (w: A4World, text: string): Promise<void> =>
   put(w.s, admissionFile(w), text, 0o600);
 
 /** 一次真 `hint --agent pi --canary` 的输出(扩展会把它原样作为隐藏消息放进会话) */
-export const hintText = (w: A4World, nowMs: number, seed: number): Promise<string> =>
+export const hintText = (
+  w: A4World,
+  nowMs: number,
+  seed: number,
+  o: { production?: boolean } = {},
+): Promise<string> =>
   withRealHome(w.s.f.home, () =>
     runHint(['--agent', 'pi', '--canary'], {
       env: w.env,
       writeAudit: () => undefined,
       now: () => new Date(nowMs),
       clockMs: () => 0,
-      phase: 2,
+      ...(o.production === true ? {} : { phase: 2 }),
       home: w.s.f.home,
       random: () => 0.1,
       randomBytes: (k) => new Uint8Array(k).fill(seed),

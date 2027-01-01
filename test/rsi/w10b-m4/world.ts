@@ -19,9 +19,10 @@ import type { AutoStatusDoc } from '../../../src/rsi/auto/read/status.js';
 import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
 import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
 import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
-import { loadRsiConfig } from '../../../src/rsi/config.js';
+import { buildRsiPolicy, loadRsiConfig, policyFingerprint } from '../../../src/rsi/config.js';
+import { runConfirm } from '../../../src/rsi/confirm.js';
 import { rsiDir } from '../../../src/rsi/rsi-dir.js';
-import { ctxOf, recommit, type A4World } from '../a4-fixture.js';
+import { ctxOf, recommit, rewriteCfg, type A4World } from '../a4-fixture.js';
 import { adm } from '../canary/w5-fixture.js';
 import {
   ATOM_ID,
@@ -41,7 +42,7 @@ import { spawnedJudged } from '../personal/judge-fixture.js';
 import { staged } from '../personal/w3-fixture.js';
 import { put, rm, runDirOf } from '../services-fixture.js';
 import { piAdmitted } from '../w10b-m3/fixture.js';
-import { HOUR, piSource, putAdmission, putPi, round } from '../w10b-m3/world.js';
+import { HOUR, piSource, putAdmission, putPi, round, type RoundOpts } from '../w10b-m3/world.js';
 import { PAYLOAD_SHA } from './fixture.js';
 
 /** 采集轮:worker 一轮里个人步先于 L0,新会话要先被这一轮的 L0 采进库,下一轮的个人步才数得到 */
@@ -141,7 +142,7 @@ export async function observe(
 export async function collectShadow(
   e: Ed1World,
   seen: { sessions: number; hits: Record<string, number> },
-  o: { phase?: number } = {},
+  o: RoundOpts = {},
 ): Promise<void> {
   await observe(e, { first: 200, fromMs: T2, ...seen });
   await round(e.w, T_COLLECT, o);
@@ -328,8 +329,47 @@ export async function autoStatus(
   };
 }
 
+/** 重写用户配置里的策略项(其余同 `makeEd1World`);`exclude` 缺省 = 只排除 `ex`,与建世界时相同 */
+export const setPolicy = (
+  e: Ed1World,
+  o: { exclude?: readonly string[]; agents?: readonly string[]; overlay?: string },
+): Promise<void> =>
+  rewriteCfg(e.w, {
+    exclude: o.exclude,
+    rsiExtra: [
+      ...(o.agents === undefined ? [] : [`agents = ${JSON.stringify(o.agents)}`]),
+      ...(o.overlay === undefined ? [] : [`overlay = ${JSON.stringify(o.overlay)}`]),
+      '[rsi.auto]\nenabled = true\nprofile = "lite"\n',
+    ].join('\n'),
+  });
+/**
+ * 把确认记录补成「用户确认的就是现在这份配置」:世界的确认记录是在写排除项之前造的(`exclude_hashes` 为空),不补的话放宽排除项不会使它失效。
+ * 只改确认记录里的策略字段,`state.json` 其余部分不动。
+ */
+export async function confirmedAsIs(e: Ed1World): Promise<void> {
+  const cfg = await loadRsiConfig({ home: e.home });
+  if (cfg.status !== 'on') throw new Error(`rsi config off (${cfg.reason})`);
+  const policy = await buildRsiPolicy(cfg);
+  const file = path.join(e.w.s.rsi, 'state.json');
+  const doc = JSON.parse(await readText(file)) as { confirm: object };
+  const confirm = {
+    ...doc.confirm,
+    exclude_hashes: policy.exclude_hashes,
+    policy_fp: policyFingerprint(policy),
+  };
+  await put(e.w.s, file, JSON.stringify({ ...doc, confirm }), 0o600);
+}
+/** 真 `rsi confirm`,在终端里回答 yes;返回标准输出的最后一行 */
+export async function confirmPolicy(e: Ed1World, nowMs: number): Promise<string> {
+  const out = { o: '', e: '' };
+  const ctx = { ...ctxOf(e.w, [], out), isTty: true, readLine: async () => 'yes' };
+  const code = await withRealHome(e.home, () => runConfirm(ctx, { now: () => new Date(nowMs) }));
+  if (code !== 0) throw new Error(`rsi confirm 退 ${code}:${out.e}`);
+  return out.o.trimEnd().split('\n').at(-1) as string;
+}
+
 /** 两轮之后:仓库已建、候选在 shadow */
-export async function shadowWorld(prefix: string, o: { phase?: number } = {}): Promise<Ed1World> {
+export async function shadowWorld(prefix: string, o: RoundOpts = {}): Promise<Ed1World> {
   const e = await makeEd1World(prefix);
   const ext = path.join(e.home, '.pi', 'agent', 'extensions');
   await mkdirp(e.w.s.f.fx, ext, 0o755);

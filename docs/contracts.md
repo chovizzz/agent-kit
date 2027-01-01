@@ -8841,7 +8841,7 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 
 - **暂停期间失去资格**:撤销凭据写入、判官改判拒绝、满 90 日到期、准入转为 `failed`,解除后都不重授。前三种由既有转移离开 `canary`,最后一种拒 `admission`。
 - **窗口不延长(已知边界,既有口径 R21-4.1 / R21-7.4)**:canary 的 90 日从进入 `canary` 起算,不因暂停或尚未授予而延长。分析的时间窗也从进入 `canary` 起算;授予之前 hint 不写分组账,暂停期间与静音之后的行是 `excluded`,都不计入对照组与实验组(`analysis-window.test.ts`)。
-- **指纹只在授予时写(已知边界)**:`background_fp` 与 `policy_fp` 取自授予那一刻,健康轮不重写。期间重新同步过,重授后的 `background_fp` 会变,按 R21-7.7 另起一段;`policy_fp` 变化而没有经过静音时,hint 判 `policy_mismatch`,不会因此重授。这会让已授予的候选停止注入却仍占评估名额,直到到期:**相位 2 打开之前必须修**(未修,列为前置项)。
+- **指纹只在授予时写(已知边界)**:`background_fp` 与 `policy_fp` 取自授予那一刻,健康轮不重写。期间重新同步过,重授后的 `background_fp` 会变,按 R21-7.7 另起一段;`policy_fp` 变化而没有经过静音时,hint 判 `policy_mismatch`,不会因此重授。这会让已授予的候选停止注入却仍占评估名额,直到到期:**相位 2 打开之前必须修**(未修,列为前置项)。订正见 M5 登记。
 - **状态视图(订正 W0-52 第 4 条的 `budget.used_pct`)**:此前只要有一条记录的 `deploy` 不为 `none`,就不写视图,`rsi auto status` 一直显示旧值。现在写实际占用:
   - 三个渲染目标各自用「常驻自动原子的占用 ÷ G5 配额」算一遍,取最高的,保留一位小数,超过 100 记 100。没有占用时记 0,不读私有仓库。
   - 记录处于 `rolling_back`、有 agent 为 `removal_pending`、且原子文件已不在 HEAD,记 0。
@@ -8849,6 +8849,27 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 - **推迟过闸可见(add-only)**:`AutoView` 加可选键 `gate_deferred: {rollback_pending: <正整数>}`,值是因回滚未完成而推迟过闸的 `proposed` 条数,没有推迟时不写这个键。`rsi auto status --json` 的 `auto` 下加 `gate_deferred: {rollback_pending: <n>}`,没有推迟时 `n` 为 0,视图 `missing` / `corrupt` 时整个键为 `null`;文本输出在 `n` 大于 0 时多一行 `gate_deferred: rollback_pending=<n>`。旧版程序读到带这个键的视图会判 `corrupt`。
 - **置真**:`canary_grant_durable` 为真,证据 `test/rsi/w10b-m4/grant-e2e.test.ts` 的 `e2e_pause_regrant`、`regrant-step.test.ts` 与 `regrant-e2e.test.ts`。生产中为假的剩两项:`agent_version_source`、`pi_canary_variant`。`RSI_AUTO_PHASE` 仍为 1。
 - **相位 1 的实际变化**:没有。相位 1 没有 `canary.json`,`deploy` 全为 `none`,视图内容与之前相同。
+
+**M5 实现登记(2027-01-01;只追加,上文不改)**:
+
+- **策略变化后重授(订正 M4c「指纹只在授予时写」里 `policy_fp` 的部分;主代理 2027-01-01 裁定)**:`canary.json` 的 `policy_fp` 与本轮配置现算的策略指纹不等,也是 `canary_pending_grant`。已授予 = `(id, sha)` 对应、`agents_inject` 非空、`policy_fp` 相等,三条都要成立。重授与第一次授予走同一条路,写下新的 `policy_fp`,`generation` 加 1;`deploy` 已是 `injected` 的不再提交。策略没变的健康轮不动文件。
+- **指纹算不出**:现算抛错、结果为空串或不是 64 位小写十六进制,一律拒 `canary_unreadable`,有没有 `canary.json` 都一样。不当作已授予,也不当作待授予。
+- **同一份判断**:授予子步、`deploy_inject` 的条件(`canaryMatches`)共用 `makeGrowthStep` 里同一个闭包,写进文件的 `policy_fp` 取自同一个现算函数。判定仍只在 `canaryReadOf`。
+- **没有新增闸**:策略变化后能不能重授,由既有检查决定。
+
+  | 策略变化                                         | 结果                                                                                                          |
+  | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+  | 放宽排除项、新增 agent、换 overlay、kit 主版本变 | 确认失效(R20-1.5),G2 拒 `config`,直到重新 `rsi confirm`                                                       |
+  | 增加排除项,与候选来源无关                        | 确认仍有效(R20-1.5),不需要重新确认,下一轮直接重授(见下)                                                       |
+  | 增加排除项,候选的证据落在被排除的项目里          | L0 到期的轮:来源 run 判污染,候选回滚,`canary.json` 被摘。L0 未到期的轮:G6 拒 `source_unknown`,文件不变        |
+  | 从 `[rsi] agents` 去掉某个 agent                 | 确认仍有效,下一轮直接重授(见下)。`agents_inject` 来自准入名单,仍可能列着这个 agent;hint 先查配置,对它没有输出 |
+
+- **收紧后的重授(主代理 2027-01-01 裁定:维持)**:R20-1.5 写明收紧排除、减少 agent 不使确认失效,所以上表两种收紧不经 `rsi confirm` 就会重授;要求收紧也先确认,等于改授权条款,不在本块做。重授之前,增长闸按新的排除项重判候选来源。hint 不读当前目录(R20-1.9),恢复注入后,在新排除的项目里开的会话也会收到同一份通用规则正文;第一次授予对已排除的项目也是如此。
+
+- **未定(相位 2 打开之前须裁定)**:授予不看 `[rsi] agents`。去掉唯一在注入的 agent 之后,候选不再有新会话却仍占评估名额,直到到期;对它不输出只靠 hint 的配置检查。
+- **`background_fp` 维持现状**:只在授予时写,重新同步不触发重授。
+- **端到端**:`test/rsi/w10b-m5/story-e2e.test.ts` 用真 worker 轮、真 hint、假时钟跑候选一的授予、健康、暂停恢复、改策略并重新确认,以及候选一被回滚或满 90 日到期之后候选二接上;每轮核对故障、熔断、`generation`、状态视图与注入。生产默认相位下同一世界不产生 `canary.json` 与部署。改策略的逐项用例在 `policy-regrant-e2e.test.ts`,步骤级与属性测试在 `w10b-m4/regrant-step.test.ts`。
+- **能力键与相位**:`agent_version_source`、`pi_canary_variant` 仍为假,`RSI_AUTO_PHASE` 仍为 1。相位 1 没有 `canary.json`,行为不变。
 
 **6. 能力键之外的前置**
 
