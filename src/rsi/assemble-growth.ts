@@ -772,7 +772,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
 
 /**
  * 状态视图的自动配额占用(W0-53 M4c;只读,不参与判定):逐条取占用渲染预算的记录在私有仓库 HEAD 里的原子文件,与 G5 同一套读口和口径。没有这样的记录 = 不读 git、记 0。
- * 放在本文件:`personal/facts/*` 只许由增长装配根引入;`assemble-view.ts` 经 `assemble-worker.ts` 的再导出取用。
+ * 放在本文件:`personal/facts/*` 只许由增长装配根引入;`assemble-view.ts` 经 `assemble-worker.ts` 的 `viewBudgetPct` 取用。
  * 回滚已经把文件删掉、`deploy` 还没清完的记录不再占用,记 0:否则视图恰好在回滚没做完的时候停住。其余任何一条读不出、对不上、或档位不可用 → `null`(本次不写视图)。
  */
 export async function readViewBudgetPct(

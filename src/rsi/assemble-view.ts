@@ -12,8 +12,6 @@ import * as path from 'node:path';
 import type { AutoView } from '../contracts/rsi-personal.js';
 import { RSI_AUTO_VIEW_FILE } from '../contracts/rsi.js';
 import { readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
-import { productionGitSpawn } from './auto/deps.js';
-import { resolveWiredGitPath } from './auto/git-path.js';
 import { interpretView } from './auto/read/view-read.js';
 import {
   COPY_NAME,
@@ -21,7 +19,7 @@ import {
   makeWorkingStore,
   readViewAudit,
 } from './assemble-personal.js';
-import { readViewBudgetPct } from './assemble-worker.js';
+import { viewBudgetPct } from './assemble-worker.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
@@ -166,13 +164,11 @@ async function refreshLocked(
     audit: cls.rows,
     authorityMarks,
     previous,
-    budgetUsedPct: await readViewBudgetPct(
+    budgetUsedPct: await viewBudgetPct(
       {
         cfg: config,
         home,
         gitDir: path.join(personalHome(io, home).repoDir, '.git'),
-        gitPath: () => resolveWiredGitPath(),
-        gitSpawn: productionGitSpawn,
       },
       all.value,
     ),

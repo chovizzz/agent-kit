@@ -47,9 +47,7 @@ import {
 import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/stage/ladder.js';
 import { createPersonalStage } from './personal/stage/personal-stage.js';
 import type { BothRound } from './personal/stage/round.js';
-import { makeGrowthStep } from './assemble-growth.js';
-/** 状态视图(`assemble-view.ts`)的配额占用读口:增长装配根只许由本文件引入,所以从这里再导出 */
-export { readViewBudgetPct } from './assemble-growth.js';
+import { makeGrowthStep, readViewBudgetPct } from './assemble-growth.js';
 import {
   makeRoundAssembly,
   makeSafetyPort,
@@ -155,6 +153,22 @@ export function wiredFromTable(
 }
 
 // ---------- 适配器 ----------
+/** 受限只读 git 的生产出口(个人步与状态视图共用一份) */
+const PRODUCTION_GIT = Object.freeze({
+  path: () => resolveWiredGitPath(),
+  spawn: productionGitSpawn,
+});
+
+/** 状态视图(`assemble-view.ts`)的配额占用读口;增长装配根只许由本文件引入,所以在这里绑定生产的 git 出口 */
+export const viewBudgetPct = (
+  d: Pick<Parameters<typeof readViewBudgetPct>[0], 'cfg' | 'home' | 'gitDir'>,
+  records: Parameters<typeof readViewBudgetPct>[1],
+): Promise<number | null> =>
+  readViewBudgetPct(
+    { ...d, gitPath: PRODUCTION_GIT.path, gitSpawn: PRODUCTION_GIT.spawn },
+    records,
+  );
+
 export interface AssembleWorkerDeps {
   /** **测试缝**:相位(缺省 `BUILT_PHASE`;生产不传) */
   readonly phase?: number;
@@ -368,7 +382,7 @@ export function assembleWorkerStage(d: AssembleWorkerDeps = {}): PersonalStage {
     toolkit,
     rawPersonal: () => rawPersonal.current,
     // D3d:near 来源的受限只读 git(生产缺省;`resolveWiredGitPath` 只在 `gitdir_tight` 为真时解析)
-    git: { path: () => resolveWiredGitPath(), spawn: productionGitSpawn },
+    git: PRODUCTION_GIT,
   };
   /** 回合 → 该回合的装配产物(`both` 登记,S3 取用) */
   const assemblies = new WeakMap<BothRound, RoundAssembly>();
