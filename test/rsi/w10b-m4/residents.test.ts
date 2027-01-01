@@ -53,6 +53,16 @@ describe('residents:已有已部署记录', () => {
     expect(read).toEqual([deployed().id, pitfall.id]);
   });
 
+  it.each(['claude', 'pi', 'codex'] as const)(
+    'resident_each_agent:只有 %s 的 deploy 不为 none → 该记录计入驻留',
+    async (agent) => {
+      for (const state of ['injected', 'static'] as const) {
+        const records = async () => [deployed({ deploy: { ...NONE, [agent]: state } })];
+        expect(await inputs({ records }).residents(), state).toEqual([RESIDENT]);
+      }
+    },
+  );
+
   it.each<[string, Partial<GateGlobalDeps>]>([
     ['分类没有配额口径', { records: async () => [deployed({ category: 'method' })] }],
     ['文件不在', { atomText: async () => null }],
