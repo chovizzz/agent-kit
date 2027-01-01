@@ -34,6 +34,8 @@ describe('ci.yml 测试分片', () => {
       expect(o['continue-on-error']).toBeUndefined();
     }
     expect(tests['needs']).toBeUndefined();
+    const checkout = tests.steps.find((s) => s.name === 'Checkout');
+    expect(checkout?.['with'], '有用例要读历史提交').toMatchObject({ 'fetch-depth': 0 });
   });
 
   it('verify 依赖 tests、总会运行,第一步就是把关;没有容错', () => {

@@ -29,6 +29,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          # 有用例从历史提交构建对照物(`c1b-e7-dist`),浅克隆会红
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup pnpm
