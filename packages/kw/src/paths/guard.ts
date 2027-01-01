@@ -213,4 +213,4 @@ export function assertNoOverlap(out: string, roots: readonly string[], what: str
 }
 
 /** 包目录:CLI 入口文件在 `<包>/{src,dist}/cli/` 下,往上两级。进程装配与安装形态用例共用这一处推导。 */
-export const packageRootOf = (entryFile: string): string => join(dirname(entryFile), '..', '..');
+export const packageRootOf = (entryFile: string): string => join(comps(entryFile).slice(0, -3));
