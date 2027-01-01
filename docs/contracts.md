@@ -8793,6 +8793,14 @@ M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admissio
 - **相位 1 的实际变化**:装配多构造几个闭包;三个来源一次都不读,不多读文件、不取版本、不写文件,个人轮报告的条目不变(`denied` 里仍只有 M3 起的 `{op:'admission', code:'phase'}`)。
 - **已知、未在本块改动**:S1 每轮对健康仓库调用一次标志重算,标志没有变化也会静音 `canary.json`(`assemble-personal.ts` 的 `setFlags`),而已静音的文件仍与候选对应,授予子步不会重发。结果是授予后的下一轮 worker 就停掉注入,且不会恢复。提相位之前须先定夺。
 
+**M4 补登:三个能力键(2027-01-01;只追加,上文不改)**:
+
+M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三者各登记为一个 V1b 必备能力键,生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含,由能力闸拦住。能力全集因此为 27 项,`RSI_V1B_CAPS` 为九项,生产中为假的有五项(本段三键与 `agent_version_source`、`pi_canary_variant`);上文写的「24 项」「六项」「其余两键」是登记当时的数。`RSI_AUTO_PHASE` 仍为 1。三键由 M4b 修好后置真,置真规则同第 1 条;下列条件都要从生产装配入口(`assembleWorkerStage` + 真 `runWorker`)跑到效果。
+
+- `canary_grant_durable`:现状,S1 在标志没有变化时也静音 `canary.json`,已静音后授予子步不重发,授予只活到下一轮。置真条件,授予后连续多轮健康的 worker,注入仍在;一次真实暂停再恢复之后,能重新注入。
+- `shadow_counts_source`:现状,生产装配没有接 `withShadowCounts`,观测会话数与命中数恒为 0,候选进不了 canary。置真条件,不靠计数替身,候选从 shadow 走到 canary。
+- `deployed_residents`:现状,`gate-globals.ts` 的 `residents()` 遇到任一 `deploy` 不为 `none` 的记录就抛 `internal`,之后的新候选过闸都会失败。置真条件,已有一条已部署记录时,新候选正常过闸,或得到明确的预算拒绝,而不是 `internal`。
+
 **6. 能力键之外的前置**
 
 - 真机记录(第 2 条耗时、第 3 条会话行为)同样是 1→2 的前置。

@@ -82,18 +82,24 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of ['facts_provider_complete', 'fp_key', 'creation_ready_real'] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
     }
-    // W10b M0(W0-53 占位)加六键(V1b 必备),登记时全为假;M3 起 `admission_wired` 为真、M4 起再加三键,其余两键不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
+    // W10b M0(W0-53 占位)加六键(V1b 必备),登记时全为假,M4 又补登三键;M3 起 `admission_wired` 为真、M4 起再加三键,其余五键不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
     expect([...RSI_ASSEMBLY_CAPS]).toContain('admission_wired');
     expect(PRODUCTION_CAPABILITY_TABLE.admission_wired).toBe(true);
     for (const k of ['grant_input_source', 'growth_guard', 'judge_source'] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(true);
     }
-    for (const k of ['agent_version_source', 'pi_canary_variant'] as const) {
+    for (const k of [
+      'agent_version_source',
+      'pi_canary_variant',
+      'canary_grant_durable',
+      'shadow_counts_source',
+      'deployed_residents',
+    ] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }
-    expect(RSI_ASSEMBLY_CAPS.length).toBe(24);
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(27);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
@@ -165,12 +171,12 @@ describe('production_capability_table_matches_delivered', () => {
     expect(assembleWorkerStage().eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
-    // W10b M0(W0-53 占位):V1b 仍有两项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补齐即恢复(正向对照)
+    // W10b M0(W0-53 占位):V1b 仍有五项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补齐即恢复(正向对照)
     for (const phase of [2, 9]) {
       expect(assembleWorkerStage({ phase }).eligible(), String(phase)).toBe(false);
       expect(assembleWorkerStage({ phase, wired: ALL_CAPS }).eligible(), String(phase)).toBe(true);
     }
-    // 相位 2:从全集剥离任一键(含 V1a 的 18 项与 V1b 的 6 项),缺口恰为它
+    // 相位 2:从全集剥离任一键(含 V1a 的 18 项与 V1b 的 9 项),缺口恰为它
     for (const k of RSI_ASSEMBLY_CAPS) {
       const w = new Set<string>(ALL_CAPS);
       w.delete(k);
