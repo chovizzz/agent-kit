@@ -401,6 +401,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       presetIds: async () => (await reads.presets.presets()).map((p) => p.id),
       records,
       ledger: () => ledgerReader.read(),
+      atomText: (rec) => headAtoms.read(rec),
     });
     const existing = makeExistingCollector({
       kitAtoms: gg.kitRows,

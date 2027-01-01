@@ -14,6 +14,7 @@ import { rsiRedactor } from './redactor.js';
 import { readIndex } from './services/attribution.js';
 import type { PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
 import { makeGateGlobalInputs } from './personal/facts/gate-globals.js';
+import { makeHeadAtomReader, type HeadAtomReaderDeps } from './personal/facts/head-atom-reader.js';
 import { probeGateGlobals, type ProbeResult } from './personal/gate-probe.js';
 import { makePresetSource } from './personal/read/step-sources.js';
 import { safeStoreFs } from './store/fs-port.js';
@@ -28,12 +29,15 @@ export interface GateProbeForResumeDeps {
   readonly rsiDir: () => Promise<string | null>;
   /** 权威记录(持锁期内;从未建仓给 `[]`,读不出抛) */
   readonly records: () => Promise<readonly PersonalLifecycleRecord[]>;
+  /** 私有仓库 HEAD 的只读读口(常驻自动原子的内容) */
+  readonly atoms: HeadAtomReaderDeps;
 }
 
 export async function probeGateForResume(d: GateProbeForResumeDeps): Promise<ProbeResult> {
   const cfg = d.cfg;
   if (cfg === undefined) return { ok: false, code: 'unwired' };
   const redactor = await rsiRedactor(cfg);
+  const headAtoms = makeHeadAtomReader(d.atoms);
   const gg = makeGateGlobalInputs({
     repoRoot: d.io.repoRoot,
     redactor,
@@ -49,6 +53,7 @@ export async function probeGateForResume(d: GateProbeForResumeDeps): Promise<Pro
         }).presets()
       ).map((p) => p.id),
     records: d.records,
+    atomText: (rec) => headAtoms.read(rec),
     ledger: async () => {
       const dir = await d.rsiDir();
       if (dir === null) throw new RsiFailClosedError('internal');

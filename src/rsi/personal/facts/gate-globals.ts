@@ -13,6 +13,7 @@ import type { IndexRead } from '../../services/attribution.js';
 import { hasErrors } from '../../../contracts/diagnostics.js';
 import type { Redactor } from '../../../contracts/redact.js';
 import { lintRepo } from '../../../atoms/lint.js';
+import { parseAtom } from '../../../atoms/parse.js';
 import { mergeAtoms } from '../../../merge/merge.js';
 import {
   loadKitConfig,
@@ -22,6 +23,7 @@ import {
 import type { DedupeTarget } from '../../../reflect/dedupe.js';
 import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
 import { RsiFailClosedError } from '../../types.js';
+import { isLockish } from '../gate-probe.js';
 import type { ResidentAuto, BudgetSources } from './budget-collector.js';
 import type { KitAtomRow } from './existing-collector.js';
 import type { RenderLevelInputs } from './render-levels.js';
@@ -49,6 +51,30 @@ export interface GateGlobalDeps {
   /** 权威记录;读不出抛(私有仓库不存在由调用方决定给 `[]` 还是抛) */
   readonly records: () => Promise<readonly PersonalLifecycleRecord[]>;
   readonly ledger: () => Promise<unknown>;
+  /** 私有仓库 HEAD 里该记录的原子文件全文;不在 = `null`,读不出抛 */
+  readonly atomText: (rec: PersonalLifecycleRecord) => Promise<string | null>;
+}
+
+/** 一条已部署记录的配额占用内容。文件不在 / 读不出 / 解析不了 / 内容哈希与记录不符 = 抛 `internal`;失锁类错误原样上抛 */
+async function residentOf(
+  rec: PersonalLifecycleRecord,
+  atomText: GateGlobalDeps['atomText'],
+): Promise<ResidentAuto> {
+  let text: string | null;
+  try {
+    text = await atomText(rec);
+  } catch (e) {
+    if (isLockish(e)) throw e;
+    throw new RsiFailClosedError('internal', 'resident atom unreadable');
+  }
+  if (text === null) throw new RsiFailClosedError('internal', 'resident atom missing');
+  const atom = parseAtom(text, rec.target_paths[0] ?? '').atom;
+  if (atom === undefined) throw new RsiFailClosedError('internal', 'resident atom unparsable');
+  if (atom.sha256 !== rec.content_sha256) {
+    throw new RsiFailClosedError('internal', 'resident atom hash mismatch');
+  }
+  const { do: doText, why, verify } = atom.body;
+  return { category: rec.category, title: atom.fm.title, do: doText, why, verify };
 }
 
 export function makeGateGlobalInputs(d: GateGlobalDeps): GateGlobalInputs {
@@ -118,16 +144,15 @@ export function makeGateGlobalInputs(d: GateGlobalDeps): GateGlobalInputs {
       }
       return [];
     },
-    // V1 无占用渲染预算的候选;出现 = 未支持 → 抛
+    // 常驻自动原子 = 任一 agent 的 deploy 不为 none 的记录(W0-40 第 9 条):内容取私有仓库 HEAD 里的原子文件,逐条核对后交给配额累加;任一条拿不准就抛,不漏算
     async residents() {
-      if (
-        (await d.records()).some(
-          (r) => r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
-        )
-      ) {
-        throw new RsiFailClosedError('internal');
+      const out: ResidentAuto[] = [];
+      for (const r of await d.records()) {
+        const { claude, pi, codex } = r.deploy;
+        if (claude === 'none' && pi === 'none' && codex === 'none') continue;
+        out.push(await residentOf(r, d.atomText));
       }
-      return [];
+      return out;
     },
     ledger: () => d.ledger(),
   };
