@@ -1,6 +1,6 @@
 /**
  * B1b:能力门禁(`RSI_PHASE_REQUIRES`)、`near_fp` 空数组合法、以及合并后的**生产惰性**:
- *  - 相位常量保持 0;生产装配没有注入任何能力(`RSI_PRODUCTION_WIRED_CAPS` 为空)——提相位的 PR 在能力齐全之前必红;
+ *  - B1b 合并时相位常量为 0、生产装配没有注入任何能力;现状见各用例(相位 1 缺口为空;V1b 三项的闸见 `w10b-phase-caps.test.ts`)——提相位的 PR 在能力齐全之前必红;
  *  - 读命令(`rsi report` 经 `auto/entry.ts`)的运行时闭包含 `contracts/rsi-compaction.ts`(读压缩文件的 schema),但**不含**存储核任何模块与 `contracts/rsi-store.ts`;
  *  - `contracts/rsi-compaction.ts` 只 import `zod` 与同目录 `common.js`(无 I/O)——这是闭包放行它的前提。
  * 每条带正向对照。
@@ -122,7 +122,7 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       expect(missingPhaseCaps(bad)).toEqual(
         RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)),
       );
-      // 生产集合齐全后上面的比较两侧都是空,不再能说明「越界 = 要求全部」:显式用空集合再钉一次(不放宽)
+      // 生产集合只缺少数键(W10b M0 起为 V1b 三项),上面的比较不足以说明「越界 = 要求全部」:显式用空集合再钉一次(不放宽)
       expect(missingPhaseCaps(bad, new Set())).toEqual([...RSI_ASSEMBLY_CAPS]);
     }
   });

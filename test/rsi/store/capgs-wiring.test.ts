@@ -17,6 +17,7 @@ import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import {
   RSI_ASSEMBLY_CAPS,
   RSI_PRODUCTION_WIRED_CAPS,
+  RSI_V1A_CAPS,
   missingPhaseCaps,
 } from '../../../src/contracts/rsi-phase-caps.js';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
@@ -136,7 +137,16 @@ describe('CAP-GS A:两键在表与契约集合里为真,缺口里不再含它们
     const missing = missingPhaseCaps(1);
     for (const k of TWO) expect(missing, k).not.toContain(k);
     expect(missing).toEqual([]);
-    expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
+    // W10b M0(W0-53 占位):全集多了三项 V1b 能力,相位 1 的要求是 RSI_V1A_CAPS;「缺口 = 全集里未接线的键」改在相位 2 上核对,且恰为三项
+    expect(missing).toEqual(RSI_V1A_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
+    expect(missingPhaseCaps(2)).toEqual(
+      RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)),
+    );
+    expect(missingPhaseCaps(2)).toEqual([
+      'admission_wired',
+      'agent_version_source',
+      'pi_canary_variant',
+    ]);
   });
 });
 

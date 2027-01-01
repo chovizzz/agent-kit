@@ -2,7 +2,8 @@
  * 相位提升的**能力门禁**(设计稿 v3 §D.5、第 2 版 §5;§21.24 W0-26 第 13、15 条):`RSI_PHASE_REQUIRES` = 相位 → 必备能力。
  * 提相位(`RSI_AUTO_PHASE` ≥ V1a)的 PR 必须在**真生产装配**里带齐这些能力,否则 {@link assertPhaseCaps} 在任何写之前 fail-closed;
  * 能力不是字符串常量自报:`RSI_PRODUCTION_WIRED_CAPS` 只许由「生产装配里确实注入了该端口实例」的块(B2 / C / D)各自追加,假件与未注入都不算。
- * **B1b 合并时它是空集**(没有任何生产装配),相位常量保持 0(V0 无要求),所以本文件合并后生产惰性。纯常量与纯函数,无 I/O。
+ * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的三项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**:相位 1 的行为不变,相位 2 及以上缺口非空。
+ * 纯常量与纯函数,无 I/O。
  * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升曾由 `near_fp_producer` 阻断(D3-nf、W0-50 占位起该键为真,产生方 + 冻结算法 + 消费者验收已齐)。
  */
 import { RSI_AUTO_PHASE_ORDER, type RsiAutoPhaseName } from './rsi.js';
@@ -33,12 +34,16 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'facts_provider_complete',
   'fp_key',
   'creation_ready_real',
+  // W10b M0(W0-53 占位):V1b 必备的三项,**不进 V1a**;各在注入它的提交(M3 / M1 / M2)里置真,登记时为假
+  'admission_wired',
+  'agent_version_source',
+  'pi_canary_variant',
 ] as const);
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
 /**
  * V1a(0→1)的必备能力:**显式列表**(W0-44 订正 W0-29 第 7 条「V1a 即全集」)。只增不改:往 {@link RSI_ASSEMBLY_CAPS} 追加的新能力(如 V1b 的)不会自动变成 V1a 必备,
- * 要纳入 V1a 必须在本列表里显式追加(并走契约订正)。当前 18 项,内容与追加前的全集相同,行为不变。
+ * 要纳入 V1a 必须在本列表里显式追加(并走契约订正)。18 项;全集另含 {@link RSI_V1B_CAPS}。
  */
 export const RSI_V1A_CAPS = Object.freeze([
   'effects_ledger_write',
@@ -61,12 +66,25 @@ export const RSI_V1A_CAPS = Object.freeze([
   'creation_ready_real',
 ] as const satisfies readonly RsiAssemblyCap[]);
 
+/**
+ * V1b(1→2)**新增**的必备能力(W0-53 占位,W10b):
+ *  - `admission_wired`(M3):worker 生产装配里真调用 `stepAdmission`,且授权 pass 由专用铸造点铸出;
+ *  - `agent_version_source`(M1):hint 与 worker 的生产装配共用同一个 agent 版本来源;
+ *  - `pi_canary_variant`(M2):pi 形状有 canary 变体,且 hint 接受它的 `--canary` 调用。
+ * 缺任一项,{@link missingPhaseCaps} 在相位 ≥ V1b 返回非空(worker 个人步不 eligible、G1 拒)。
+ */
+export const RSI_V1B_CAPS = Object.freeze([
+  'admission_wired',
+  'agent_version_source',
+  'pi_canary_variant',
+] as const satisfies readonly RsiAssemblyCap[]);
+
 /** 相位 → 本相位**新增**的必备能力(累计:相位 p 的要求 = 下标 ≤ p 的各相位之并)。V0 无要求;V1a 起要求 {@link RSI_V1A_CAPS}(首次生产写入 = 提相位 PR) */
 export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiAssemblyCap[]>> =
   Object.freeze({
     V0: [],
     V1a: RSI_V1A_CAPS,
-    V1b: [],
+    V1b: RSI_V1B_CAPS,
     'V1.5': [],
     V2: [],
     V3: [],
@@ -80,14 +98,14 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
  * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`,
  * CAP-B(W0-46 占位)起加 `effects_ledger_write`、`audit_appender`、`audit_compaction`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);CAP-AS(W0-47 占位)起加 `audit_sweep`、`recovery_scan`;D3-nf(W0-50 占位)起加 `near_fp_producer`,
- * 至此 `RSI_ASSEMBLY_CAPS` 全部为真、能力缺口为空——**能力闸不再拦提相位**,相位仍由 `RSI_AUTO_PHASE`(恒 0)与发版闸 W10a 掌握。
+ * 至此 V1a 的必备能力({@link RSI_V1A_CAPS})全部为真,相位 1 的缺口为空;V1b 的三项({@link RSI_V1B_CAPS},W0-53 占位)不在本集合里,**相位 ≥ 2 仍被能力闸拦住**。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
   // CAP-LC(W0-49 占位):账的消费方在生产里真接线(digest 冷却端口 + 命令侧 `consumers`;worker G4 读账已注入)
   'ledger_consume_ingest',
   'ledger_consume_g4',
-  // D3-nf(W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径入契约),`near_fp_producer` 翻真;至此能力缺口为空(相位提升仍由 `RSI_AUTO_PHASE` 与发版闸 W10a 掌握,本块不动相位常量)
+  // D3-nf(W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径入契约),`near_fp_producer` 翻真;至此 V1a 的能力缺口为空
   'near_fp_producer',
   'purge_personal_rewrite',
   'taint_scan',

@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   RSI_ASSEMBLY_CAPS,
   RSI_PRODUCTION_WIRED_CAPS,
+  RSI_V1A_CAPS,
   PhaseCapsMissingError,
   assertPhaseCaps,
   missingPhaseCaps,
@@ -75,7 +76,12 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of ['facts_provider_complete', 'fp_key', 'creation_ready_real'] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
     }
-    expect(RSI_ASSEMBLY_CAPS.length).toBe(18);
+    // W10b M0(W0-53 占位)加三键(V1b 必备),登记时全为假:不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
+    for (const k of ['admission_wired', 'agent_version_source', 'pi_canary_variant'] as const) {
+      expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
+      expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
+    }
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(21);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
@@ -102,10 +108,12 @@ describe('production_capability_table_matches_delivered', () => {
   });
 
   it('wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)', () => {
-    // D3-nf(W0-50 占位):生产表已全真(没有「仍假」的键可翻),对照改为同一形状的一对:最后翻真的 `near_fp_producer` 置假 → 不在集合里;置回真 → 出现
+    // D3-nf(W0-50 占位)起对照用同一形状的一对:V1a 里最后翻真的 `near_fp_producer` 置假 → 不在集合里;置回真 → 出现
     const without = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: false };
     expect(wiredFromTable(without).has('near_fp_producer')).toBe(false);
-    expect(wiredFromTable(without).size).toBe(RSI_ASSEMBLY_CAPS.length - 1);
+    // W10b M0:表里另有三个仍为假的 V1b 键,基数从「全集」改为「当前为真的键数」(= 18,字面量钉住),仍要求恰少一个
+    expect(wiredFromTable().size).toBe(18);
+    expect(wiredFromTable(without).size).toBe(17);
     const t = { ...without, near_fp_producer: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_appender',
@@ -130,15 +138,29 @@ describe('production_capability_table_matches_delivered', () => {
   });
 
   it('生产装配在 V1a 相位 + 契约生产集合下能力齐全(缺口为空):assertPhaseCaps 不抛;相位常量为 1(V1a 提相位 PR),缺省装配 eligible、注入相位 0 不 eligible;剥离任一能力 → 抛 / 不 eligible', () => {
-    // D3-nf(W0-50 占位):最后一个未接线键翻真,能力闸不再拦提相位;提相位由 `RSI_AUTO_PHASE`(V1a 提相位 PR 起为 1)与发版闸 W10a 掌握
+    // D3-nf(W0-50 占位):V1a 的最后一个未接线键翻真;提相位由 `RSI_AUTO_PHASE`(V1a 提相位 PR 起为 1)与发版闸 W10a 掌握
     expect(RSI_AUTO_PHASE).toBe(1);
     expect(missingPhaseCaps(1, wiredFromTable())).toEqual([]);
     expect(() => assertPhaseCaps(1, wiredFromTable())).not.toThrow();
     expect(assembleWorkerStage().eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
-    expect(assembleWorkerStage({ phase: 9 }).eligible()).toBe(true);
+    // W10b M0(W0-53 占位):V1b 的三项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补上三项即恢复(正向对照)
+    for (const phase of [2, 9]) {
+      expect(assembleWorkerStage({ phase }).eligible(), String(phase)).toBe(false);
+      expect(assembleWorkerStage({ phase, wired: ALL_CAPS }).eligible(), String(phase)).toBe(true);
+    }
+    // 相位 2:从全集剥离任一键(含 V1a 的 18 项与 V1b 的 3 项),缺口恰为它
     for (const k of RSI_ASSEMBLY_CAPS) {
+      const w = new Set<string>(ALL_CAPS);
+      w.delete(k);
+      expect(missingPhaseCaps(2, w), k).toEqual([k]);
+      expect(() => assertPhaseCaps(2, w), k).toThrow(PhaseCapsMissingError);
+      expect(assembleWorkerStage({ phase: 2, wired: w }).eligible(), k).toBe(false);
+    }
+    // 相位 1:必备能力是 RSI_V1A_CAPS(18 项,长度钉住防止循环变空);V1b 的键不在生产集合里,剥离它们不改变任何东西
+    expect(RSI_V1A_CAPS.length).toBe(18);
+    for (const k of RSI_V1A_CAPS) {
       const w = new Set<string>(wiredFromTable());
       w.delete(k);
       expect(missingPhaseCaps(1, w), k).toEqual([k]);
