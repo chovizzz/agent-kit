@@ -5,6 +5,7 @@
  *
  * 不变量:
  *  - **无状态**:不存盘、不跨轮缓存 pass、无重试计数——恢复 = 下一轮重新现读(记录 canary ∧ canary.json 不匹配 = pending → 新 pass 重授;canary.json 匹配 ∧ 某 agent 仍 `none` → 只补 deploy)。
+ *    「匹配」要求 `agents_inject` 非空({@link canaryReadOf}):暂停 / 熔断静音过的文件是 pending,原因全部消失后的那一轮重授,不存「暂停过」这个事实。
  *  - **顺序**(主代理裁定 2):同候选先 `grant` 后 `deploy`;`deploy` 之前现读 canary.json 匹配,`grant` 非 written 则本候选本轮止。
  *  - 单轮内每候选 `grant` 至多 1 次、每 (候选, agent) `deploy` 至多 1 次。
  *  - 失锁类与 `RoundInternalError` 原样传播(之后零端口调用);`grant` 抛错(写结果不可判定)→ 本候选本轮止、不继续 deploy;任何端口读失败 = 拒绝,不存在「读失败放行」。
@@ -20,7 +21,11 @@ export type CanaryRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'unreadable' };
 
-/** `canary.json` 的读结果 → 这个候选的授予状态(生产装配与各夹具共用同一份映射) */
+/**
+ * `canary.json` 的读结果 → 这个候选的授予状态(生产装配与各夹具共用同一份映射)。
+ * 已授予 = 候选 `(id, sha)` 对应**且** `agents_inject` 非空。对应但为空 = 静音留下的(授予本身写不出空的,见 `grantCanary`)→ `none`:
+ * 待授予,走与第一次授予相同的整条路径;停用原因还在时增长闸与提交前复核照常拒绝。
+ */
 export function canaryReadOf(
   doc:
     | {
@@ -34,7 +39,8 @@ export function canaryReadOf(
   if (doc.kind === 'unreadable') return { kind: 'unreadable' };
   return doc.kind === 'ok' &&
     doc.value.candidate_id === cand.id &&
-    doc.value.content_sha256 === cand.content_sha256
+    doc.value.content_sha256 === cand.content_sha256 &&
+    doc.value.agents_inject.length > 0
     ? { kind: 'match', agents: doc.value.agents_inject }
     : { kind: 'none' };
 }
@@ -51,7 +57,7 @@ export interface GrantStepPorts<P, G> {
     | { readonly kind: 'ok'; readonly value: readonly PersonalLifecycleRecord[] }
     | { readonly kind: 'unreadable' }
   >;
-  /** `canary.json` 现读:与候选 `(id, sha)` 对应 = `match`(带 `agents_inject`);缺 / 不对应 = `none`(= pending);读不出 = `unreadable` */
+  /** `canary.json` 现读:与候选 `(id, sha)` 对应且 `agents_inject` 非空 = `match`;缺 / 不对应 / 对应但已静音 = `none`(= pending);读不出 = `unreadable`。映射见 {@link canaryReadOf} */
   readCanary(cand: { id: string; content_sha256: string }): Promise<CanaryRead>;
   mintGrant(cand: {
     id: string;

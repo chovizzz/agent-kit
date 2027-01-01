@@ -4,7 +4,7 @@
  *  - {@link grantCanary}:授予影响(写一份「注入这个候选」的缓存)。**两把锁都要持**;在锁内依次:① 重读撤销凭据(读不到 → 拒绝;候选被列出 → 拒绝),并跑**统一对账屏障**
  *    {@link reconcileBarrier}(R21-9.5:**全部**凭据都已对账——canary.json 无残留条目、分组账已有对应 stop 行、权威记录已终态——否则不做任何授予;不只是「当前候选未被撤销」);
  *    ② 重读权威记录并核对该候选确在 `canary`、`content_sha256` 一致、且**没有别的候选占用评估名额**(M13-4,名额检查在锁内、按权威记录现算);
- *    ③ 跨字段语义校验({@link canaryDocProblem},与 hint 读侧同一份);④ `generation` = 现有文件的代数 + 1(现有文件读不到 / 不合规 → 从 1 起:覆盖它是安全方向),
+ *    ③ 跨字段语义校验({@link canaryDocProblem},与 hint 读侧同一份)并拒绝空的 `agents_inject`;④ `generation` = 现有文件的代数 + 1(现有文件读不到 / 不合规 → 从 1 起:覆盖它是安全方向),
  *    `revocation_gen` = 写入时撤销凭据的行数,`overlaps_preset` = 权威记录里该候选 G4 的结果(W0-18);⑤ 写。任何一步不成立 → 不写,返回拒绝码。
  *  - {@link muteCanary}:`AUTO_PAUSE` / 熔断(R21-10.1)——置为不注入(`agents_inject = []`、`p_by_agent = {}`),`generation + 1`。只减少影响,只需 `rsi/lock`。
  *  - {@link removeCanary}:撤销路径清理(R21-9.5):删文件。只需 `rsi/lock`。**生产里该调用必须发生在撤销凭据落盘之后**(凭据单独即可让 hint 停,清理只是收口)。
@@ -196,6 +196,10 @@ export async function grantCanary(
   if (!parsed.success) return { kind: 'refused', reason: 'doc_invalid:schema' };
   const problem = canaryDocProblem(parsed.data);
   if (problem !== null) return { kind: 'refused', reason: `doc_invalid:${problem}` };
+  // 空的 `agents_inject` 只能由静音写出:授予写出空的,下一轮会被当成待授予,每轮重写一次(`canaryDocProblem` 与 hint 读侧共用,静音后的文件在那里是合法的,所以在这里拒)
+  if (parsed.data.agents_inject.length === 0) {
+    return { kind: 'refused', reason: 'doc_invalid:agents_empty' };
+  }
   // ⑤ 写(写点前复核两把锁;rename 之前**强制**经复核端口:现读记录 / 凭据 / purge / 判官 / 外部否决 + 消耗 pass)
   // 复核的候选身份取自**已校验、即将落盘的文档**(不再读调用方的 `g`:带 getter 的输入不能让写下的候选与被复核消耗的 pass 分叉)
   // 身份快照与预期回执作用域**在调用端口之前**固定:端口拿到的是冻结副本,改写它既无效也不影响验收用的作用域

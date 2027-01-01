@@ -81,7 +81,7 @@ import {
 } from './personal/growth/grant-source.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { makeGrantPassMint } from './personal/growth/grant-mint.js';
-import { deployViaApply, runGrantStep } from './personal/growth/grant-step.js';
+import { canaryReadOf, deployViaApply, runGrantStep } from './personal/growth/grant-step.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
 import type { GrowthPass } from './personal/stage/growth.js';
 import type { BothRound } from './personal/stage/round.js';
