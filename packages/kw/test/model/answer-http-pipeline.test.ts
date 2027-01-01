@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { httpAdapterFactories } from '../../src/adapters/registry.js';
+import { ANSWER_RES_OPEN } from '../../src/eval/answer-prompt.js';
 import { evalPlanFromEstimate } from '../../src/cli/real-eval-estimate.js';
 import type { Approval, ValidatedConfig } from '../../src/config/types.js';
 import { projectionOf } from '../../src/eval/estimate-input.js';
@@ -237,10 +238,10 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
   if (c.wikiRead === true) action = toolCall('read_page', { id: 'pages/case.md' });
   const controlSends = e.bodies.length;
   await settled(e.w.wikiArm(pages, c.calls, chars).run(q, meter()));
-  // wiki 臂真读到了页面:它最后一次请求的用户载荷里带着页面内容(转义一次的形式)
+  // wiki 臂真读到了页面:它最后一次请求的用户载荷里,工具结果段就是页面原文(控制字符不预先转义)
   if (c.wikiRead === true && c.calls > 0) {
     const last = v.vendor.readReq(JSON.parse(e.bodies.slice(controlSends).at(-1) as string));
-    expect(last.user).toContain(JSON.stringify(c.content).slice(1, -1));
+    expect(last.user).toContain(ANSWER_RES_OPEN + c.content);
   }
   const rows = (await rowsOf(e.w)).map((r) => r.reserve);
   // 不是空转:两臂都真的跑满轮数(control 每轮读文件;wiki 每轮是无效动作或读页),每笔预留恰一次发送
