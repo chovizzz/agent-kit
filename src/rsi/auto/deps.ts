@@ -26,6 +26,7 @@ import { openRsiIo } from '../services/open.js';
 import { parseRsiStateDoc } from '../state.js';
 import { RsiFailClosedError, type RsiEarlyContext } from '../types.js';
 import { resolveWiredGitPath } from './git-path.js';
+import { readHookActions } from './hook-action.js';
 import {
   AutoUsageError,
   type AutoReadPorts,
@@ -216,6 +217,7 @@ export async function productionAutoPorts(
       return n + t.rejected + t.rolled_back + t.expired + t.retired > 0;
     },
     home: makeHomeReadPort(home),
+    hookActions: (phase) => readHookActions(ctx, phase),
     recorded:
       gitPath === null
         ? unwiredRecordedRead

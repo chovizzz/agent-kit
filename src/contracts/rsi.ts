@@ -129,6 +129,8 @@ export const RSI_INFO_LINE_CODES = Object.freeze([
   // §21 W0-25(W8b;W0-22 第 2、12 条):`rsi auto resume` 的两个退 0 结果行(信息行,不使命令失败)
   'RSI_AUTO_RESUMED',
   'RSI_AUTO_RESUME_PENDING',
+  // §21 W0-53 第 4.5 条(W10b M3):`rsi auto status` 人读输出的钩子重装提示
+  'RSI_AUTO_HOOKS_ACTION',
 ] as const);
 /** 顶层码,退出 1(R20-3.0 总表「顶层(1)」行):只登记,供「契约表 ↔ 枚举」一致性测试逐行比对 */
 export const RSI_EXIT1_CODES = Object.freeze([

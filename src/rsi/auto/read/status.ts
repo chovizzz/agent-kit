@@ -189,5 +189,12 @@ export async function runAutoStatus(
     return ExitCode.FAIL_CLOSED;
   }
   const lines = o.json ? jsonLines(canonicalJson(r.doc)) : renderStatusText(r.doc, r.truncated);
-  return emitLines(sink, lines, o.forbidden);
+  const code = emitLines(sink, lines, o.forbidden);
+  // 信息行只随人读输出出现,走 stderr(§20.3「顶层(0)」);`--json` 的键集合与退出码都不变
+  if (!o.json && code === ExitCode.OK) {
+    for (const a of (await p.hookActions?.(o.phase)) ?? []) {
+      sink.stderr(`RSI_AUTO_HOOKS_ACTION agent=${a.agent} action=reinstall reason=${a.reason}\n`);
+    }
+  }
+  return code;
 }

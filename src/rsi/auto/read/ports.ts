@@ -79,6 +79,12 @@ export interface JudgeVerdictPort {
   verdictFor(runId: string, proposalId: string): Promise<JudgeVerdictRead>;
 }
 
+/** 钩子重装提示(W0-53 第 4.5 条):装着的不是 canary 变体 / 准入失败后需要显式重开 */
+export interface HookAction {
+  readonly agent: string;
+  readonly reason: 'not_canary' | 'admission_failed';
+}
+
 export interface AutoReadPorts {
   /** 时钟(时间只经注入) */
   now(): Date;
@@ -96,6 +102,8 @@ export interface AutoReadPorts {
   /** 账 / 状态是否显示曾有转移(`rsi report` 的缺失 / 空审计文件判定) */
   priorActivity(): Promise<boolean>;
   home: HomeReadPort;
+  /** 钩子重装提示;读失败 = 空(只是信息行)。缺 = 不提示 */
+  hookActions?(phase: number): Promise<readonly HookAction[]>;
   recorded: RecordedReadPort;
   judge: JudgeVerdictPort;
   /**
