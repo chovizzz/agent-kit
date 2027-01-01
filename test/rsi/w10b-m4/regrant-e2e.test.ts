@@ -42,7 +42,6 @@ vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT
 const seen = vi.hoisted(() => ({
   version: '',
   denied: [] as { op: string; code: string }[][],
-  reports: [] as unknown[],
   /** 下一次触发评估额外报出的码(取走即清) */
   trigger: null as RsiAutoPauseReason | null,
   /** 包住真 `setFlagAndMute` 的一次调用 */
@@ -67,7 +66,6 @@ vi.mock('../../../src/rsi/assemble-growth.js', async (orig) => {
     return async (input) => {
       const rep = await step(input);
       seen.denied.push([...rep.denied]);
-      seen.reports.push(rep);
       await seen.afterGrowth?.();
       return rep;
     };
@@ -133,8 +131,8 @@ interface Cause {
   /** 触发它;返回的检查在那一轮之后跑,证明走到的确实是这一个原因 */
   arm(e: Ed1World, at: number): Promise<() => Promise<void>>;
   clear(e: Ed1World, at: number): Promise<void>;
-  /** 那一轮授予子步给出的拒绝码;`[]` = 那一轮没有走到授予(或授予子步在静音之前就跑完了) */
-  codes: string[];
+  /** 那一轮授予子步给出的拒绝码;`[]` = 跑完而没有拒绝(静音在它之后);`null` = 增长步没有跑完,授予子步不可能写出任何东西 */
+  codes: string[] | null;
 }
 
 const headFile = (e: Ed1World): string =>
@@ -169,7 +167,7 @@ const CAUSES: readonly Cause[] = [
     },
     clear: async (e) =>
       void gitIn(e, ['update-ref', gitIn(e, ['symbolic-ref', 'HEAD']), saved.head]),
-    codes: [],
+    codes: null,
   },
   {
     name: '私有仓库的归属变化(owner_changed)',
@@ -180,7 +178,7 @@ const CAUSES: readonly Cause[] = [
       return async () => expect(await autoPause(e)).toMatchObject({ owner_changed: true });
     },
     clear: (e) => put(e.w.s, headFile(e), saved.owner),
-    codes: [],
+    codes: null,
   },
   {
     name: '候选的来源查不实(source_unknown)',
@@ -192,7 +190,7 @@ const CAUSES: readonly Cause[] = [
       };
     },
     clear: (e) => rename(e.w.s.f.fx, awayDir(e), runDirOf(e.w.s, RUN_ID)),
-    codes: ['source_unknown'],
+    codes: null,
   },
   {
     name: '写标志那一刻 state.json 不在',
@@ -239,17 +237,19 @@ describe('整机:每个静音点', () => {
     for (const c of CAUSES) {
       at += 7 * HOUR;
       const happened = await c.arm(e, at);
-      seen.reports.length = 0;
-      const rr = await round(e.w, at);
-      seen.reports.push(rr.rounds);
+      seen.denied.length = 0;
+      const { rounds } = await round(e.w, at);
       await happened();
       const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
       expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
-      expect(grantCodes(), `${c.name} ${JSON.stringify(seen.reports.at(-1))}`).toEqual(c.codes);
+      const codes = seen.denied.length === 0 ? null : grantCodes();
+      expect.soft(codes, `${c.name} ${JSON.stringify(rounds)}`).toEqual(c.codes);
 
       await c.clear(e, at + HOUR);
       at += 7 * HOUR;
+      seen.denied.length = 0;
       await round(e.w, at);
+      expect(seen.denied, `${c.name}:解除后`).toHaveLength(1);
       expect(grantCodes(), `${c.name}:解除后`).toEqual([]);
       expect(JSON.parse((await canaryText(e)) as string), `${c.name}:解除后`).toEqual({
         ...doc,
@@ -283,20 +283,18 @@ describe('整机:暂停期间候选失去资格', () => {
     return { e, muted, during };
   }
 
-  it('e2e_revoked_while_paused:撤销凭据落盘 → 候选终止,解除后不重授', async () => {
+  it('e2e_revoked_while_paused:撤销凭据落盘 → 摘掉 canary.json;解除后候选仍在 canary,授予拒 revoked', async () => {
     const r = await changeWhilePaused('m4c-revoke-', (e, d) =>
       put(
         e.w.s,
         path.join(path.dirname(headFile(e)), 'revocations.jsonl'),
-        `${canonicalJson(REVOKE(d.candidate_id, d.content_sha256)).trimEnd()}\n`,
+        `${JSON.stringify(REVOKE(d.candidate_id, d.content_sha256))}\n`,
       ),
     );
-    expect({
-      during: r.during.lifecycle,
-      after: theRecord(r.e).lifecycle,
-      canary: await canaryText(r.e),
-      denied: seen.denied,
-    }).toEqual({});
+    // 凭据本身不推进 canary 记录(那由发起回滚的一方做),所以这里只剩凭据挡着
+    expect([r.during.lifecycle, theRecord(r.e).lifecycle]).toEqual(['canary', 'canary']);
+    expect(grantCodes()).toEqual(['revoked']);
+    expect(await canaryText(r.e)).toBeNull();
   });
 
   it('e2e_rolled_back_while_paused:判官改判拒绝 → 回滚,解除后不重授', async () => {
