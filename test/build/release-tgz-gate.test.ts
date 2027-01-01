@@ -12,13 +12,8 @@ import { readText, stat } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
 import { rawSymlink } from '../helpers/raw-links.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
-import {
-  buildRealPack,
-  ensureTscOut,
-  repackReal,
-  type EditableFile,
-  type RealPack,
-} from './real-pack-helper.js';
+import { buildRealPack, repackReal, type EditableFile, type RealPack } from './real-pack-helper.js';
+import { ensureTscOut } from './tsc-out.js';
 
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-release-tgz.mjs');
 /** 源码里的相位常量,声明为 number(不让 TS 按字面量类型 0 把「与 1 比较」判成不可能) */
@@ -29,7 +24,7 @@ let real: RealPack;
 
 beforeAll(async () => {
   real = await buildRealPack('reltgz-');
-  ensureTscOut(real.sb);
+  await ensureTscOut(real.sb);
 }, 300_000);
 
 interface Gate {
