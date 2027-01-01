@@ -42,6 +42,7 @@ vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT
 const seen = vi.hoisted(() => ({
   version: '',
   denied: [] as { op: string; code: string }[][],
+  halted: null as string | null,
   /** 下一次触发评估额外报出的码(取走即清) */
   trigger: null as RsiAutoPauseReason | null,
   /** 包住真 `setFlagAndMute` 的一次调用 */
@@ -66,6 +67,7 @@ vi.mock('../../../src/rsi/assemble-growth.js', async (orig) => {
     return async (input) => {
       const rep = await step(input);
       seen.denied.push([...rep.denied]);
+      seen.halted = rep.halted;
       await seen.afterGrowth?.();
       return rep;
     };
@@ -102,6 +104,7 @@ vi.mock('../../../src/rsi/assemble-personal.js', async (orig) => {
 beforeEach(() => {
   seen.version = `${PI_VERSION}\n`;
   seen.denied.length = 0;
+  seen.halted = null;
   seen.trigger = null;
   seen.aroundFlags = null;
   seen.afterGrowth = null;
@@ -131,8 +134,11 @@ interface Cause {
   /** 触发它;返回的检查在那一轮之后跑,证明走到的确实是这一个原因 */
   arm(e: Ed1World, at: number): Promise<() => Promise<void>>;
   clear(e: Ed1World, at: number): Promise<void>;
-  /** 那一轮授予子步给出的拒绝码;`[]` = 跑完而没有拒绝(静音在它之后);`null` = 增长步没有跑完,授予子步不可能写出任何东西 */
-  codes: string[] | null;
+  /**
+   * 那一轮授予子步给出的拒绝码;`[]` = 跑完而没有拒绝(静音在它之后)。
+   * 字符串 = 授予子步没有跑:`threw`(增长步抛了)或个人步的中止码。原因本身也否决授予,见 `regrant-step.test.ts`
+   */
+  codes: string[] | string;
 }
 
 const headFile = (e: Ed1World): string =>
@@ -167,7 +173,7 @@ const CAUSES: readonly Cause[] = [
     },
     clear: async (e) =>
       void gitIn(e, ['update-ref', gitIn(e, ['symbolic-ref', 'HEAD']), saved.head]),
-    codes: null,
+    codes: 'repo_deferred',
   },
   {
     name: '私有仓库的归属变化(owner_changed)',
@@ -178,7 +184,7 @@ const CAUSES: readonly Cause[] = [
       return async () => expect(await autoPause(e)).toMatchObject({ owner_changed: true });
     },
     clear: (e) => put(e.w.s, headFile(e), saved.owner),
-    codes: null,
+    codes: 'repo_deferred',
   },
   {
     name: '候选的来源查不实(source_unknown)',
@@ -190,15 +196,34 @@ const CAUSES: readonly Cause[] = [
       };
     },
     clear: (e) => rename(e.w.s.f.fx, awayDir(e), runDirOf(e.w.s, RUN_ID)),
-    codes: null,
+    codes: 'threw',
   },
   {
-    name: '写标志那一刻 state.json 不在',
+    name: '写标志时 state.json 不在,到授予时仍不在',
+    arm: async (e) => {
+      let good: string | null = null;
+      seen.aroundFlags = async (call) => {
+        good = await stateText(e);
+        await writeInRound(e, () => rm(e.w.s, path.join(e.w.s.rsi, 'state.json')));
+        return call();
+      };
+      // 扫尾之前放回去:扫尾的静音是另一个静音点
+      seen.afterGrowth = () => writeInRound(e, () => putState(e, good as string));
+      return async () => expect(good).not.toBeNull();
+    },
+    clear: async () => {
+      seen.aroundFlags = null;
+      seen.afterGrowth = null;
+    },
+    codes: ['state_invalid'],
+  },
+  {
+    name: '写标志时 state.json 不合规(写失败),随后恢复',
     arm: async (e) => {
       let hit = 0;
       seen.aroundFlags = async (call) => {
         const good = await stateText(e);
-        await writeInRound(e, () => rm(e.w.s, path.join(e.w.s.rsi, 'state.json')));
+        await writeInRound(e, () => putState(e, '{'));
         try {
           hit += 1;
           return await call();
@@ -242,7 +267,7 @@ describe('整机:每个静音点', () => {
       await happened();
       const muted = { ...doc, agents_inject: [], p_by_agent: {}, generation: ++generation };
       expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
-      const codes = seen.denied.length === 0 ? null : grantCodes();
+      const codes = seen.denied.length === 0 ? 'threw' : (seen.halted ?? grantCodes());
       expect.soft(codes, `${c.name} ${JSON.stringify(rounds)}`).toEqual(c.codes);
 
       await c.clear(e, at + HOUR);
@@ -283,7 +308,7 @@ describe('整机:暂停期间候选失去资格', () => {
     return { e, muted, during };
   }
 
-  it('e2e_revoked_while_paused:撤销凭据落盘 → 摘掉 canary.json;解除后候选仍在 canary,授予拒 revoked', async () => {
+  it('e2e_revoked_while_paused:撤销凭据落盘 → 下一轮就摘掉 canary.json 并回滚,解除后不重授', async () => {
     const r = await changeWhilePaused('m4c-revoke-', (e, d) =>
       put(
         e.w.s,
@@ -291,9 +316,7 @@ describe('整机:暂停期间候选失去资格', () => {
         `${JSON.stringify(REVOKE(d.candidate_id, d.content_sha256))}\n`,
       ),
     );
-    // 凭据本身不推进 canary 记录(那由发起回滚的一方做),所以这里只剩凭据挡着
-    expect([r.during.lifecycle, theRecord(r.e).lifecycle]).toEqual(['canary', 'canary']);
-    expect(grantCodes()).toEqual(['revoked']);
+    expect(r.during.lifecycle).toBe('rolled_back');
     expect(await canaryText(r.e)).toBeNull();
   });
 
