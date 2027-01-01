@@ -20,7 +20,8 @@ const ENTRY = 'src/rsi/assemble-worker.ts';
  * 原有三条「闭包无增影响符号与模块」「类型闭包无增长授权」「C2 调用点收敛」改为在**切开增长装配根**(`virtual` 把它换成空模块)的闭包上断言——原严格语义不变:
  * 装配入口 / 其余装配根(`assemble-personal` 等)没有任何别的路径通往增影响汇点;另加「全闭包」一档(`FULL_*`):增影响符号只许出现在登记的文件里(增长装配根 + 各符号的定义 / 既有使用方),
  * `openPersonalRepo({mode:'bootstrap'})` 只许出现在增长装配根。**D2 S1-c 订正(W0-43 第 22 条)**:授予汇点 `canary-writer.ts` / `growth-sinks.ts` 经授予子步进入闭包,`grantCanary` 等改为逐文件登记,
- * `grantCanary` 的引用另由 AST 门精确到「`assemble-growth.ts` 的函数 `makeGrantSinkPort` 内一次调用」;`admission-write.ts`(`stepAdmission`)仍整体禁入。
+ * `grantCanary` 的引用另由 AST 门精确到「`assemble-growth.ts` 的函数 `makeGrantSinkPort` 内一次调用」。**W10b M3 订正(W0-53 第 4.6 条)**:`admission-write.ts` 按同一先例移出整体禁入,
+ * `stepAdmission` / `revokeAdmission` 的引用各精确到「`assemble-growth.ts` 的函数 `makeAdmissionSinkPort` 内一次调用」。
  */
 const GROWTH_ROOT = 'src/rsi/assemble-growth.ts';
 const cutGrowth = (): Record<string, string> => ({ [GROWTH_ROOT]: 'export {};' });
@@ -142,14 +143,16 @@ const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   evaluateGrowth: [
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
-    // W0-43 第 22 条 G1:授予铸造口(与 claim.ts 同口径,只读)
+    // W0-43 第 22 条 G1:授予铸造口(与 claim.ts 同口径,只读);W0-53 第 4.1 条:admission pass 的唯一铸造口
     'src/rsi/personal/growth/grant-mint.ts',
+    'src/rsi/personal/growth/admission-mint.ts',
     'src/rsi/personal/stage/growth.ts',
   ],
   requireGrowth: [
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
     'src/rsi/personal/growth/grant-mint.ts',
+    'src/rsi/personal/growth/admission-mint.ts',
     // 提交前复核(S1-b)在汇点回调里消耗 pass;随汇点模块首次进闭包
     'src/rsi/canary/growth-recheck.ts',
     'src/rsi/personal/stage/growth.ts',
@@ -158,13 +161,24 @@ const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
     'src/rsi/personal/growth/grant-mint.ts',
+    'src/rsi/personal/growth/admission-mint.ts',
     'src/rsi/canary/growth-recheck.ts',
     'src/rsi/personal/stage/growth.ts',
   ],
   // W0-43 第 22 条 G1:授予汇点与它的 pass 校验首次进 worker 生产闭包。每项仍是「符号 → 允许文件」的逐文件表;
   // `grantCanary` 在装配根里的**引用**不由本表判定(本表对它放行装配根只因 identHits 按文件计),精确到「文件:函数:一处调用」由下面的 AST 门 `grant_sink_only_referenced_from_makeGrantSinkPort` 判定。
   grantCanary: ['src/rsi/canary/canary-writer.ts', GROWTH_ROOT],
-  hasSinkPass: ['src/rsi/canary/canary-writer.ts', 'src/rsi/canary/growth-sinks.ts'],
+  hasSinkPass: [
+    'src/rsi/canary/canary-writer.ts',
+    'src/rsi/canary/growth-sinks.ts',
+    'src/rsi/canary/admission-write.ts',
+  ],
+  // W0-53 第 4.6 条:准入写者按 W0-43 第 22 条的先例从「整体禁入」改成逐文件白名单;「恰一处调用、在哪个函数里」由下面的 AST 门判定
+  stepAdmission: ['src/rsi/canary/admission-write.ts', GROWTH_ROOT],
+  revokeAdmission: ['src/rsi/canary/admission-write.ts', GROWTH_ROOT],
+  makeAdmissionSinkPort: [GROWTH_ROOT],
+  makeAdmissionPassMint: [GROWTH_ROOT, 'src/rsi/personal/growth/admission-mint.ts'],
+  runAdmissionStep: [GROWTH_ROOT, 'src/rsi/canary/admission-step.ts'],
   GROWTH_SINKS: ['src/rsi/canary/growth-sinks.ts'],
   makeGrantPassMint: [GROWTH_ROOT, 'src/rsi/personal/growth/grant-mint.ts'],
   runGrantStep: [GROWTH_ROOT, 'src/rsi/personal/growth/grant-step.ts'],
@@ -174,10 +188,6 @@ const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   // FULL 档独有:授予子步是 `applyEvent` 的第四个调用点(CALL_SITES 原样不动,cutGrowth 档不含它)
   applyEvent: [...APPLY_BASE_SITES, 'src/rsi/personal/growth/grant-step.ts'],
 };
-// W0-43 第 22 条 G2:`canary-writer.ts`(汇点)与 `growth-sinks.ts`(它的传递依赖)移出整体禁入;`admission-write.ts`(`stepAdmission`)仍整体禁入
-const FULL_BANNED_MODULES = ['src/rsi/canary/admission-write.ts'].filter((f) =>
-  existsSync(path.join(ROOT, f)),
-);
 const fullViolations = (c: ReturnType<typeof closureOf>): string[] =>
   identHits(c, Object.keys(FULL_SITES)).filter((h) => {
     const i = h.lastIndexOf(':');
@@ -212,13 +222,12 @@ describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
     expect(bootstrapModeLiterals('a.ts', "f({ mode: 'read' });")).toEqual([]);
     expect(bootstrapModeLiterals('a.ts', "type T = { mode: 'bootstrap' };")).toEqual([]);
   });
-  it('增影响符号只出现在登记文件;canary 写者 / 汇点登记表模块不在闭包(运行时与类型两种口径)', () => {
+  it('增影响符号只出现在登记文件(运行时与类型两种口径)', () => {
     for (const includeTypes of [false, true]) {
       const c = closureOf([ENTRY], { includeTypes });
       expect(c.unresolved).toEqual([]);
       expect(c.files.has(GROWTH_ROOT), '自检:增长装配根在全闭包里').toBe(true);
       expect(fullViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
-      expect([...c.files].filter((f) => FULL_BANNED_MODULES.includes(f))).toEqual([]);
       // 登记项不是摆设:增长符号确实在登记的装配根里出现
       expect(identHits(c, ['runPersonalStep', 'makeGrowthClaim', 'makeBootstrapAuth'])).toEqual(
         expect.arrayContaining([
@@ -286,16 +295,48 @@ describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
  */
 const GRANT_DEF_FILE = 'src/rsi/canary/canary-writer.ts';
 const GRANT_SINK_FN = 'makeGrantSinkPort';
-export function grantSinkViolations(sources: Readonly<Record<string, string>>): string[] {
+/** 同一份源码只解析一次:全闭包要按 3 个汇点 × 2 种口径各扫一遍,AST 只读,可以共用 */
+const parsed = new Map<string, { source: string; sf: ts.SourceFile }>();
+function parsedOnce(file: string, source: string): ts.SourceFile {
+  const hit = parsed.get(file);
+  if (hit?.source === source) return hit.sf;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  parsed.set(file, { source, sf });
+  return sf;
+}
+
+interface SinkSpec {
+  readonly symbol: string;
+  readonly defFile: string;
+  /** 装配根里唯一允许的引用所在函数 */
+  readonly rootFn: string;
+}
+const GRANT_SPEC: SinkSpec = {
+  symbol: 'grantCanary',
+  defFile: GRANT_DEF_FILE,
+  rootFn: GRANT_SINK_FN,
+};
+const ADMISSION_DEF_FILE = 'src/rsi/canary/admission-write.ts';
+const ADMISSION_SPECS: readonly SinkSpec[] = ['stepAdmission', 'revokeAdmission'].map((symbol) => ({
+  symbol,
+  defFile: ADMISSION_DEF_FILE,
+  rootFn: 'makeAdmissionSinkPort',
+}));
+export function grantSinkViolations(
+  sources: Readonly<Record<string, string>>,
+  spec: SinkSpec = GRANT_SPEC,
+): string[] {
+  const module = path.posix.basename(spec.defFile, '.ts');
   const out: string[] = [];
   const refs: string[] = [];
   for (const [file, source] of Object.entries(sources)) {
-    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const sf = parsedOnce(file, source);
     const specOf = (n: ts.Node & { moduleSpecifier?: ts.Expression }): string =>
       n.moduleSpecifier !== undefined && ts.isStringLiteralLike(n.moduleSpecifier)
         ? n.moduleSpecifier.text
         : '';
-    const isWriter = (spec: string): boolean => /(^|\/)canary-writer(\.js)?$/.test(spec);
+    const isWriter = (from: string): boolean =>
+      [module, `${module}.js`].includes(from.slice(from.lastIndexOf('/') + 1));
     const visit = (n: ts.Node): void => {
       if (ts.isImportDeclaration(n)) {
         const nb = n.importClause?.namedBindings;
@@ -306,8 +347,8 @@ export function grantSinkViolations(sources: Readonly<Record<string, string>>): 
           for (const el of nb.elements) {
             // 说明符名可以是字符串字面量(`import { "grantCanary" as g }`):按 `.text` 比,不按带引号的源码文本
             const orig = (el.propertyName as { text?: string } | undefined)?.text;
-            if (orig === 'grantCanary') out.push(`${file}:alias_import`);
-            else if (el.name.text === 'grantCanary' && file !== GROWTH_ROOT) {
+            if (orig === spec.symbol) out.push(`${file}:alias_import`);
+            else if (el.name.text === spec.symbol && file !== GROWTH_ROOT) {
               out.push(`${file}:import_outside_root`);
             }
           }
@@ -330,14 +371,14 @@ export function grantSinkViolations(sources: Readonly<Record<string, string>>): 
         n.exportClause.elements.some(
           (el) =>
             ((el.propertyName as { text?: string } | undefined)?.text ?? el.name.text) ===
-            'grantCanary',
+            spec.symbol,
         )
       ) {
         out.push(`${file}:reexport_named`);
       }
-      if (ts.isIdentifier(n) && n.text === 'grantCanary') {
+      if (ts.isIdentifier(n) && n.text === spec.symbol) {
         const p = n.parent;
-        const isDef = ts.isFunctionDeclaration(p) && p.name === n && file === GRANT_DEF_FILE;
+        const isDef = ts.isFunctionDeclaration(p) && p.name === n && file === spec.defFile;
         if (!isDef) {
           let fn = '-';
           for (let a: ts.Node | undefined = n.parent; a !== undefined; a = a.parent) {
@@ -355,7 +396,7 @@ export function grantSinkViolations(sources: Readonly<Record<string, string>>): 
     };
     visit(sf);
   }
-  const want = `${GROWTH_ROOT}:${GRANT_SINK_FN}:call`;
+  const want = `${GROWTH_ROOT}:${spec.rootFn}:call`;
   for (const r of refs) if (r !== want) out.push(`bad_ref:${r}`);
   if (refs.length !== 1) out.push(`ref_count:${refs.length}`);
   return out.sort();
@@ -365,12 +406,18 @@ describe('W0-43 第 22 条 G3:grant_sink_only_referenced_from_grant_step(grantCa
   const sourcesOf = (c: ReturnType<typeof closureOf>): Record<string, string> =>
     Object.fromEntries([...c.files].map((f) => [f, readTextSync(path.join(ROOT, f))]));
 
-  it('生产全闭包(运行时与类型两种口径):无违规;`stepAdmission` 零引用;`admission-write.ts` 不在闭包', () => {
+  it('生产全闭包(运行时与类型两种口径):无违规;`stepAdmission` / `revokeAdmission` 各恰一处调用,都在装配根的 makeAdmissionSinkPort(W0-53 第 4.6 条)', () => {
     for (const includeTypes of [false, true]) {
       const c = closureOf([ENTRY], { includeTypes });
       expect(c.files.has(GRANT_DEF_FILE), '自检:汇点模块确实在闭包里').toBe(true);
       expect(grantSinkViolations(sourcesOf(c)), `includeTypes=${includeTypes}`).toEqual([]);
-      expect(identHits(c, ['stepAdmission']), `includeTypes=${includeTypes}`).toEqual([]);
+      expect(c.files.has(ADMISSION_DEF_FILE), '自检:准入写者在闭包里').toBe(true);
+      for (const spec of ADMISSION_SPECS) {
+        expect(
+          grantSinkViolations(sourcesOf(c), spec),
+          `${spec.symbol} includeTypes=${includeTypes}`,
+        ).toEqual([]);
+      }
       // G2 补回(模块级精度):谁能 import 这两个已移出整体禁入的模块,逐文件钉死
       const importers = (re: RegExp): string[] =>
         Object.entries(sourcesOf(c))
@@ -384,7 +431,40 @@ describe('W0-43 第 22 条 G3:grant_sink_only_referenced_from_grant_step(grantCa
       expect(
         importers(/from\s+['"][^'"\n]*growth-sinks(?:\.js)?['"]/),
         'growth-sinks 的导入方',
-      ).toEqual([GRANT_DEF_FILE]);
+      ).toEqual([ADMISSION_DEF_FILE, GRANT_DEF_FILE].sort());
+      expect(
+        importers(/from\s+['"][^'"\n]*admission-write(?:\.js)?['"]/),
+        'admission-write 的导入方',
+      ).toEqual([GROWTH_ROOT, 'src/rsi/canary/admission-step.ts'].sort());
+    }
+  });
+
+  it('正向对照(准入写者):零引用 / 第二处调用 / 换函数 / 别的文件调用 → 同一检查报出', () => {
+    for (const spec of ADMISSION_SPECS) {
+      const n = spec.symbol;
+      const imp = `import { ${n} } from './canary/admission-write.js';\n`;
+      const def = { [ADMISSION_DEF_FILE]: `export async function ${n}() {}` };
+      const good = { ...def, [GROWTH_ROOT]: `${imp}export function ${spec.rootFn}() { ${n}(); }` };
+      expect(grantSinkViolations(good, spec), n).toEqual([]);
+      expect(grantSinkViolations(def, spec)).toEqual(['ref_count:0']);
+      expect(
+        grantSinkViolations(
+          { ...def, [GROWTH_ROOT]: `${imp}export function ${spec.rootFn}() { ${n}(); ${n}(); }` },
+          spec,
+        ),
+      ).toContain('ref_count:2');
+      expect(
+        grantSinkViolations(
+          { ...def, [GROWTH_ROOT]: `${imp}export function other() { ${n}(); }` },
+          spec,
+        ),
+      ).toContain(`bad_ref:${GROWTH_ROOT}:other:call`);
+      expect(
+        grantSinkViolations(
+          { ...good, 'src/rsi/probe-adm.ts': `${imp}export const f = () => ${n}();` },
+          spec,
+        ),
+      ).toContain('src/rsi/probe-adm.ts:import_outside_root');
     }
   });
 

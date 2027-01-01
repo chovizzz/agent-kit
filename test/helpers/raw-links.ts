@@ -31,3 +31,8 @@ export async function rawUnlink(target: string): Promise<void> {
 export async function rawSymlink(target: string, linkPath: string): Promise<void> {
   await fsp.symlink(abs(target), abs(linkPath));
 }
+
+/** 设定一个文件的修改时间(不改内容):会话静止时长取自现场 mtime,用注入时钟的用例要让它落在过去 */
+export async function rawUtimes(target: string, at: Date): Promise<void> {
+  await fsp.utimes(abs(target), at, at);
+}

@@ -36,7 +36,7 @@ import type { RoundFacts } from './round-facts.js';
 const OP_PHASE: Readonly<Record<GrowthOpName, RsiAutoPhaseName>> = Object.freeze({
   bootstrap: 'V1a',
   candidate_create: 'V1a',
-  admission: 'V1a',
+  admission: 'V1b',
   shadow_to_canary: 'V1b',
   grant: 'V1b',
   deploy_inject: 'V1b',

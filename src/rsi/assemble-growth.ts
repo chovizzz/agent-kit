@@ -23,6 +23,16 @@ import { CANARY_FILES } from './canary/files.js';
 import { readCanaryDoc } from './canary/permit-read.js';
 import { grantCanary, type CanaryWriterDeps, type GrantInput } from './canary/canary-writer.js';
 import { makeGrowthRecheck } from './canary/growth-recheck.js';
+import {
+  revokeAdmission,
+  stepAdmission,
+  type AdmissionInputs,
+  type AdmissionWriterDeps,
+} from './canary/admission-write.js';
+import { collectAdmissionInputs } from './canary/admission-inputs.js';
+import { runAdmissionStep, type AdmissionStepPorts } from './canary/admission-step.js';
+import { makeAdmissionReadPorts } from './assemble-admission.js';
+import { piDirIsSet } from './services/open.js';
 import { RsiLockError } from './lock-error.js';
 import { assembleReadAdapters, type ReadAdapters } from './assemble-read.js';
 import {
@@ -54,6 +64,7 @@ import { makeFingerprint } from './personal/fp/exact-fp.js';
 import { makeFpKeyPort } from './personal/fp/fp-key.js';
 import { makeNearFpProducer, makeNearHasher } from './personal/fp/near-algo.js';
 import { makeNearFpCapabilitySource, nearFpReady } from './personal/fp/near-capability.js';
+import { ADMISSION_GROWTH_STAGE, makeAdmissionPassMint } from './personal/growth/admission-mint.js';
 import { makeBootstrapAuth } from './personal/growth/bootstrap-auth.js';
 import { makeGrowthClaim, D2B_GROWTH_STAGE, D3D_GROWTH_STAGE } from './personal/growth/claim.js';
 import { makeCandidateExtra } from './personal/growth/candidate-extra.js';
@@ -290,6 +301,26 @@ export function makeGrantSinkPort(d: {
   };
 }
 
+/**
+ * W10b M3(W0-53 第 4.2 条):准入写者在 worker 生产闭包里的**唯一引用**(闭包门精确到本函数、各一处调用)。
+ *  - `step` 是增影响写,经 `round.writeAdapter('admission', …)`;
+ *  - `revoke` 只减影响、不带 pass,与静音同类,经 `round.writeAdapter('safety_mute', …)`(不置脏)。
+ */
+export function makeAdmissionSinkPort(d: {
+  readonly round: BothRound;
+  readonly writer: AdmissionWriterDeps;
+}): Pick<AdmissionStepPorts<GrowthPass>, 'step' | 'revoke'> {
+  const { round, writer } = d;
+  return {
+    step: round.writeAdapter('admission', (inputs: AdmissionInputs, pass: GrowthPass) =>
+      stepAdmission(writer, inputs, pass),
+    ),
+    revoke: round.writeAdapter('safety_mute', (inputs: AdmissionInputs) =>
+      revokeAdmission(writer, inputs),
+    ),
+  };
+}
+
 export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
   return async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
     const ra = d.assemblies.get(round);
@@ -504,6 +535,47 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       },
     });
 
+    // ---- 准入子步(W0-53 第 4.2 条):在 bootstrap 判定之前——没有仓库且没有提案时下面会提前返回,而探针与候选无关;撤销也因此先于本轮的授予子步 ----
+    const pauseNow = async (): Promise<boolean> => {
+      const p = await readPauseDetail(ctx);
+      return !p.valid || p.marker || p.autoPause || p.flags;
+    };
+    const admissionDenied = await runAdmissionStep<GrowthPass>({
+      collect: () =>
+        collectAdmissionInputs(
+          makeAdmissionReadPorts({
+            phase: d.phase,
+            io,
+            cfg,
+            home,
+            rsiDir,
+            locks: { rsi: ctx.lock, personal: held },
+            now: ctx.now,
+            // 与 L0 同一判据;个人轮的 ctx 不带 env,取 worker 自己的进程环境
+            piDirSet: piDirIsSet(undefined),
+            confirmed: confirmedNow,
+            paused: pauseNow,
+            stats: (since) => reads.analysis.stats(since),
+          }),
+        ),
+      mint: makeAdmissionPassMint({ round, readers, stage: ADMISSION_GROWTH_STAGE }),
+      ...makeAdmissionSinkPort({
+        round,
+        writer: {
+          io,
+          rsiDir,
+          locks: { rsi: ctx.lock, personal: held },
+          recheck: makeGrowthRecheck({
+            round,
+            readers,
+            readRecord,
+            // 准入没有候选:复核不读权威记录与撤销凭据;被误用到授予时一律拒
+            revoked: async () => true,
+          }),
+        },
+      }),
+    });
+
     // ---- bootstrap:仓库不存在 ∧ 有暂存提案才建(增长由提案驱动;无提案不建仓) ----
     // 读路径零写(W0-40 第 17 条):判定「是否需要建仓 / 续做」只走纯读读口;写副作用只经 `openPersonalRepo`(bootstrap)与被包装的叶子写端口
     const first = await k.pure.readAll();
@@ -518,6 +590,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       denied: [],
       effectsFailed: [],
     };
+    report.denied.push(...admissionDenied);
     // 合法 bootstrap journal(planned / initialized 等)在场 = 先前被中断的建仓:续做(`recoverBootstrap` 各边界仍经 auth 新 pass),不折叠成 invalid;
     // 续做与首次建仓同口径:增长由提案驱动,当轮没有暂存提案就不动(journal 原样保留,待有提案时续做;授权仍由读口当场判定)
     const resume = first.kind === 'bootstrap_pending';

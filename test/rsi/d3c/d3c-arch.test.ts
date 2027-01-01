@@ -345,6 +345,8 @@ describe('D3c 架构门', () => {
         .map(([k]) => k)
         .sort(),
     ).toEqual([
+      // W10b M3(W0-53 占位):准入子步真调用 `stepAdmission`(`w10b-m3/admission-e2e.test.ts`)
+      'admission_wired',
       // D3d(W0-40第 7 条)迁移:`assemble-growth.ts` 注入后三键置真(依据:契约把置真绑定到注入它的提交);其余真假集合不变
       // CAP-B(W0-46 占位):`audit_appender` / `audit_compaction` / `effects_ledger_write` 在两处装配点真接线后置真(`capb/capb-wiring.test.ts`)
       // CAP-AS(W0-47 占位):`audit_sweep` / `recovery_scan` 在 S1 第 6 步 + 终态效果恢复真接线后置真(`capas/capas-wiring.test.ts`)

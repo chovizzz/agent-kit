@@ -44,6 +44,7 @@ import {
   type ApplyEnv,
   type LockHandle,
 } from '../../sync/apply.js';
+import { makeVariantOf } from '../auto/hook-action.js';
 import { piDirIsSet } from '../services/open.js';
 import type { RsiEarlyContext, RsiSubcommand } from '../types.js';
 import { randomBytes } from 'node:crypto';
@@ -91,8 +92,8 @@ export interface HooksDeps {
   trace?: (event: string) => void;
   /** 本机 agent 版本探测(形状表 `agent_versions` 非 null 时才会被调用;缺省 undefined = 未知)。生产接线见 {@link subcommand}(`agent-version.ts`) */
   agentVersion?: (agent: RsiAgentId) => Promise<string | undefined> | string | undefined;
-  /** 安装的变体(缺省 plain;canary 由 `[rsi.auto]` 状态在安装时决定,§21 之前恒 plain) */
-  variantOf?: (agent: RsiAgentId) => HookVariant;
+  /** 安装的变体(缺省 plain)。生产接线见 {@link subcommand}:由 `[rsi.auto]` 与相位在安装时决定(W0-53 第 4.5 条) */
+  variantOf?: (agent: RsiAgentId) => Promise<HookVariant> | HookVariant;
   /** 拿 sync 锁(测试:失锁演练) */
   acquireLock?: (env: ApplyEnv) => Promise<LockHandle>;
   /** sync 锁的注入(pid 存活、时间) */
@@ -271,7 +272,7 @@ export async function runHooksCommand(ctx: RsiEarlyContext, deps: HooksDeps = {}
     if (p.mode === 'print') {
       const agent = p.agent as RsiAgentId;
       const shape = shapes[agent];
-      const variant = variantOf(agent);
+      const variant = await variantOf(agent);
       const verified = isShapeWritable(shape, await versionOf(agent));
       snap.verified = verified;
       snap.plan = { kind: 'print', before_exists: null, ops: [] };
@@ -341,7 +342,7 @@ export async function runHooksCommand(ctx: RsiEarlyContext, deps: HooksDeps = {}
       agent: RsiAgentId,
     ): Promise<Computed> => {
       const shape = shapes[agent];
-      const variant = variantOf(agent);
+      const variant = await variantOf(agent);
       if (agent === 'pi' && piDirIsSet(ctx.env)) throw notRun('agent_dir_overridden');
       if (!(await (fs as HooksFs).agentRootExists(agent))) throw notRun('agent_not_installed');
       const ledger = await ledgerForPlan(env);
@@ -584,5 +585,8 @@ export const subcommand: RsiSubcommand = {
   name: 'hooks',
   owner: 'A5',
   // 生产接线:版本探测经 io/exec.ts 的专用出口(只跑 `pi --version`,3 秒超时,失败即未知);形状表 / 故障注入仍不从 CLI 暴露
-  run: (ctx) => runHooksCommand(ctx, { agentVersion: makeAgentVersionProbe(getExecPath(ctx.env)) }),
+  run: (ctx) => {
+    const agentVersion = makeAgentVersionProbe(getExecPath(ctx.env));
+    return runHooksCommand(ctx, { agentVersion, variantOf: makeVariantOf(ctx, agentVersion) });
+  },
 };

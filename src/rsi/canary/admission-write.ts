@@ -5,6 +5,8 @@
  * 现有文件读不到 / 不合规(`unreadable`):**不覆盖、不重探**,返回 `blocked`(fail-closed:一个损坏的准入文件不该被静默替换成「重新开始」——
  * hint 对它的解释是 `permit_unreadable`,也就是不授予);修复(删除坏文件)是人的动作。文件不存在 = 没有任何 agent 条目。
  * 本函数不决定是否「应该运行」(自动循环有效等条件在 `AdmissionPlanInput` 里传入判定)。
+ *
+ * 两个写入函数:`stepAdmission`(增影响汇点,带 pass 与提交前复核)与 {@link revokeAdmission}(只减影响,不带 pass;W0-53 第 4.2 条)。
  */
 import { canonicalJson } from '../../io/canonical-json.js';
 import { CanaryAdmissionSchema } from '../../contracts/rsi-personal.js';
@@ -20,6 +22,7 @@ import { planAdmission, type AdmissionChange, type AdmissionPlanInput } from './
 import { CANARY_FILES } from './files.js';
 import { readAdmissionDoc } from './permit-read.js';
 import { hasSinkPass } from './growth-sinks.js';
+import { RsiFailClosedError } from '../types.js';
 import type { GrowthPass } from '../personal/stage/growth.js';
 
 export interface AdmissionWriterDeps {
@@ -75,5 +78,34 @@ export async function stepAdmission(
     if (e instanceof PreRenameDenied) return { kind: 'blocked', why: `growth_denied:${e.code}` };
     throw e;
   }
+  return { kind: 'written', changes: plan.changes };
+}
+
+/** `revokeAdmission` 的依赖:没有 `recheck`(减影响的写不走增影响闸) */
+export type AdmissionRevokeDeps = Omit<AdmissionWriterDeps, 'recheck'>;
+export type AdmissionRevoke =
+  | { kind: 'unchanged' }
+  | { kind: 'written'; changes: AdmissionChange[] }
+  | { kind: 'blocked'; why: 'admission_file_unreadable' };
+
+/**
+ * **只撤销**(W0-53 第 4.2 条第 4 步):铸造被拒(暂停、熔断、闸不过)时,已准入 / 探针中的条目仍要能变成 `failed`。
+ * 强制 `autoLoopEffective: false`,所以判定里的重新 armed 与 admitted 都不可达;写之前再断言全部变更的 `to === 'failed'`,
+ * 不成立 = 判定与本函数的前提不符,抛内部错误、零写入。不带 pass:调用方手里若有 pass,调用前必须已作废。
+ */
+export async function revokeAdmission(
+  d: AdmissionRevokeDeps,
+  inputs: AdmissionInputs,
+): Promise<AdmissionRevoke> {
+  const held = [d.locks.rsi, d.locks.personal];
+  for (const h of held) await h.assertHeld();
+  const prev = await readAdmissionDoc(d.rsiDir);
+  if (prev.kind === 'unreadable') return { kind: 'blocked', why: 'admission_file_unreadable' };
+  const current = prev.kind === 'ok' ? prev.value : null;
+  const plan = planAdmission({ ...inputs, autoLoopEffective: false, current });
+  if (!plan.changed) return { kind: 'unchanged' };
+  if (!plan.changes.every((c) => c.to === 'failed')) throw new RsiFailClosedError('internal');
+  const text = canonicalJson(CanaryAdmissionSchema.parse(plan.next));
+  await writeRsiFileAtomic(d.io, d.rsiDir, CANARY_FILES.admission, text, held);
   return { kind: 'written', changes: plan.changes };
 }

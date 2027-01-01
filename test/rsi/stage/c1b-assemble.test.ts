@@ -67,6 +67,8 @@ describe('production_capability_table_matches_delivered', () => {
       'recovery_scan',
       // D3-nf(W0-50 占位):近似指纹算法冻结 + 两处装配点注入产生方(组合验收见 `d3nf/near-freeze-e2e.test.ts`)
       'near_fp_producer',
+      // W10b M3(W0-53 占位):准入子步真调用 `stepAdmission`(端到端见 `w10b-m3/admission-e2e.test.ts`)
+      'admission_wired',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -76,9 +78,10 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of ['facts_provider_complete', 'fp_key', 'creation_ready_real'] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
     }
-    // W10b M0(W0-53 占位)加六键(V1b 必备),登记时全为假:不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
+    // W10b M0(W0-53 占位)加六键(V1b 必备),登记时全为假;M3 起 `admission_wired` 为真,其余五键不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
+    expect([...RSI_ASSEMBLY_CAPS]).toContain('admission_wired');
+    expect(PRODUCTION_CAPABILITY_TABLE.admission_wired).toBe(true);
     for (const k of [
-      'admission_wired',
       'agent_version_source',
       'pi_canary_variant',
       'grant_input_source',
@@ -92,6 +95,7 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
+      'admission_wired',
       'audit_appender',
       'audit_compaction',
       'audit_sweep',
@@ -118,11 +122,12 @@ describe('production_capability_table_matches_delivered', () => {
     // D3-nf(W0-50 占位)起对照用同一形状的一对:V1a 里最后翻真的 `near_fp_producer` 置假 → 不在集合里;置回真 → 出现
     const without = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: false };
     expect(wiredFromTable(without).has('near_fp_producer')).toBe(false);
-    // W10b M0:表里另有六个仍为假的 V1b 键,基数从「全集」改为「当前为真的键数」(= 18,字面量钉住),仍要求恰少一个
-    expect(wiredFromTable().size).toBe(18);
-    expect(wiredFromTable(without).size).toBe(17);
+    // W10b M0:表里另有仍为假的 V1b 键,基数从「全集」改为「当前为真的键数」(M3 起 = 19,字面量钉住),仍要求恰少一个
+    expect(wiredFromTable().size).toBe(19);
+    expect(wiredFromTable(without).size).toBe(18);
     const t = { ...without, near_fp_producer: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
+      'admission_wired',
       'audit_appender',
       'audit_compaction',
       'audit_sweep',
@@ -152,7 +157,7 @@ describe('production_capability_table_matches_delivered', () => {
     expect(assembleWorkerStage().eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
-    // W10b M0(W0-53 占位):V1b 的六项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补上六项即恢复(正向对照)
+    // W10b M0(W0-53 占位):V1b 仍有五项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补齐即恢复(正向对照)
     for (const phase of [2, 9]) {
       expect(assembleWorkerStage({ phase }).eligible(), String(phase)).toBe(false);
       expect(assembleWorkerStage({ phase, wired: ALL_CAPS }).eligible(), String(phase)).toBe(true);

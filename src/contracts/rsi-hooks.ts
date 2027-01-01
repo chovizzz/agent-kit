@@ -399,7 +399,7 @@ export const PRODUCTION_SHAPES: ShapeTable = deepFreeze({
     failure_handling: '扩展内任何失败都吞掉、不抛错;session_shutdown 为 reload 时不 poke',
     trust_step: null,
     parent_dirs: ['extensions'],
-    // canary 源码在真机核对前是假设;`variantOf` 在生产里恒为 plain,装不出去(W0-53 第 3 条)
+    // canary 源码在真机核对前是假设;`variantOf` 只在自动循环有效且相位 ≥ V1b 时给 canary,相位 1 装不出去(W0-53 第 3、4.5 条)
     variants: { plain: PI_EXTENSION_SOURCE_PLAIN, canary: PI_EXTENSION_SOURCE_CANARY },
   },
 } satisfies Record<RsiAgentId, HookShape>);
@@ -541,6 +541,15 @@ export const HooksLedgerSchema = z
     }
   });
 export type HooksLedger = z.infer<typeof HooksLedgerSchema>;
+
+/** 该 agent 最新的已提交事务(`aborted` 不算;`restored` / `discarded` 也算——它们之后的 restore 不可用,R20-15.23)。worker 的 rearm 判定也用它(W0-53 第 4.4 条:worker 闭包不得含 `src/rsi/hooks/**`,所以放在契约层) */
+export function latestCommitted(l: HooksLedger, agent: RsiAgentId): HooksTxnRecord | undefined {
+  for (let i = l.applied_txns.length - 1; i >= 0; i--) {
+    const t = l.applied_txns[i] as HooksTxnRecord;
+    if (t.agent === agent && t.status !== 'aborted') return t;
+  }
+  return undefined;
+}
 
 export const HooksPlanOpSchema = z.strictObject({
   op: z.enum(['add', 'remove']),
