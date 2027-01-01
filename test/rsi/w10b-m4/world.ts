@@ -61,6 +61,7 @@ export const dropSyncLedger = (e: Ed1World): Promise<void> => rm(e.w.s, syncLedg
 export const admitPi = (e: Ed1World): Promise<void> =>
   putAdmission(e.w, canonicalJson(adm(piAdmitted(), 'pi')));
 
+const RATIONALE = '同一类失败在多个会话里重复出现。';
 /** 重写暂存提案:带一条有效的判官记录,或撑过判官读端口的大小上限(读不出) */
 export async function judgeSource(e: Ed1World, how: 'accept' | 'reject' | 'oversized') {
   const dir = runDirOf(e.w.s, RUN_ID);
@@ -69,8 +70,11 @@ export async function judgeSource(e: Ed1World, how: 'accept' | 'reject' | 'overs
   const rule = await readText(path.join(dir, 'rules', 'personal', `${ATOM_ID}.md`));
   const next =
     how === 'oversized'
-      ? { ...now, rationale: `${now.rationale} ${'pad '.repeat(17_000)}` }
-      : spawnedJudged({ verdict: how, ruleSha: ruleSha256(rule) }, now);
+      ? { ...now, rationale: `${RATIONALE} ${'pad '.repeat(17_000)}` }
+      : spawnedJudged(
+          { verdict: how, ruleSha: ruleSha256(rule) },
+          { ...now, rationale: RATIONALE },
+        );
   await put(e.w.s, file, stringify(next, { lineWidth: 0 }), 0o644);
   await recommit(e.w);
 }

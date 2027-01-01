@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
 import type { Ed1World } from '../d3d/ed1-fixture.js';
-import { PI_VERSION } from '../w10b-m3/fixture.js';
+import { PI_VERSION, caught } from '../w10b-m3/fixture.js';
 import { HOUR, hintText, putAdmission, round } from '../w10b-m3/world.js';
 import {
   T3,
@@ -164,13 +164,12 @@ describe('真实授予', () => {
 describe('growth_guard:提交前复核', () => {
   it('e2e_veto_between_mint_and_rename:铸 pass 之后、rename 之前出现暂停标记 → canary.json 不落盘;撤掉标记后下一轮授予', async () => {
     const e = await ready('m4-veto-');
-    let fired = 0;
+    const marked: unknown[] = [];
     seen.beforeRecheck = async () => {
-      fired++;
-      await pause(e);
+      marked.push(await caught(pause(e)));
     };
     await round(e.w, T3);
-    expect(fired).toBe(1);
+    expect(marked, '恰一次,且标记写成功').toEqual([null]);
     expect(lastDenied()).toEqual([{ op: 'grant', code: 'growth_denied:stale:vetoed' }]);
     expect(await canaryText(e)).toBeNull();
     expect(theRecord(e)).toMatchObject({ lifecycle: 'canary', deploy: { pi: 'none' } });
