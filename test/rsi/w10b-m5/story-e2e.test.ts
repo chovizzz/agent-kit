@@ -183,7 +183,7 @@ const INJECTING: Row = {
   hint: 'first',
 };
 /**
- * 已有候选注入着、又创建第二条的那一轮:S2 扫尾过之后 S3 里还有会置脏的写,不再扫第二次,本轮记 `safety_not_settled`(W0-40 第 12 条残余③,只影响当轮)。
+ * 已有候选注入着、又创建第二条的那一轮:S2 扫尾过之后 S3 里还有会置脏的写,不再扫第二次,本轮记 `safety_not_settled`,只影响当轮(机制同 W0-40 第 12 条残余③,那里说的是判官的写;这里具体是哪次写没有追)。
  */
 const createdAt = (at: number): Row => ({
   ...INJECTING,
