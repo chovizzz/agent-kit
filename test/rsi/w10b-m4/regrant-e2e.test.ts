@@ -143,6 +143,8 @@ interface Cause {
    * 字符串 = 授予子步没有跑:`threw`(增长步抛了)或个人步的中止码。原因本身也否决授予,见 `regrant-step.test.ts`
    */
   codes: string[] | string;
+  /** 给了就在原因仍在时再跑一轮:拒绝码是它,文件逐字节不变 */
+  again?: string[];
 }
 
 const headFile = (e: Ed1World): string =>
@@ -200,7 +202,9 @@ const CAUSES: readonly Cause[] = [
       };
     },
     clear: (e) => rename(e.w.s.f.fx, awayDir(e), runDirOf(e.w.s, RUN_ID)),
+    // 第一轮:计数文件还列着这个运行,暂存提案读不出,增长步在授予子步之前抛出。随后 L0 重算计数,第二轮走得到授予
     codes: 'threw',
+    again: ['taint_pending'],
   },
   {
     name: '写标志时 state.json 不在,到授予时仍不在',
@@ -278,6 +282,14 @@ describe('整机:每个静音点', () => {
       expect(JSON.parse((await canaryText(e)) as string), c.name).toEqual(muted);
       const codes = seen.denied.length === 0 ? 'threw' : (seen.halted ?? grantCodes());
       expect.soft(codes, `${c.name} ${JSON.stringify(rounds)}`).toEqual(c.codes);
+
+      if (c.again !== undefined) {
+        const before = await canaryText(e);
+        at += 7 * HOUR;
+        await round(e.w, at);
+        expect(grantCodes(), `${c.name}:第二轮`).toEqual(c.again);
+        expect(await canaryText(e), `${c.name}:第二轮`).toBe(before);
+      }
 
       await c.clear(e, at + HOUR);
       at += 7 * HOUR;

@@ -8828,14 +8828,14 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 - **汇点拒空**:`grantCanary` 在文档其余检查通过之后,`agents_inject` 为空则拒 `doc_invalid:agents_empty`,不写文件。否则静音文件与空授予无法区分。
 - **静音原因都否决授予**:原因仍在时,不会重授。
 
-  | 静音原因                                        | 否决授予的检查                                                      |
-  | ----------------------------------------------- | ------------------------------------------------------------------- |
-  | 用户暂停标记、熔断标记、`state.json` 里的熔断码 | G3 `paused`                                                         |
-  | `diverged`、`owner_changed`                     | G3 `flags`;整机里个人步先以 `repo_deferred` 中止,授予子步不运行     |
-  | `state.json` 缺失或不合规                       | G2 `config`(确认记录也在这个文件里)、G3 `state_invalid`             |
-  | 写标志失败                                      | G5 `recovery_incomplete`                                            |
-  | 候选来源查不实                                  | G6 `source_unknown`;整机里运行目录缺失时增长步先抛错,授予子步不运行 |
-  | S0 或扫尾故障                                   | `unsettled`                                                         |
+  | 静音原因                                        | 否决授予的检查                                                  |
+  | ----------------------------------------------- | --------------------------------------------------------------- |
+  | 用户暂停标记、熔断标记、`state.json` 里的熔断码 | G3 `paused`                                                     |
+  | `diverged`、`owner_changed`                     | G3 `flags`;整机里个人步先以 `repo_deferred` 中止,授予子步不运行 |
+  | `state.json` 缺失或不合规                       | G2 `config`(确认记录也在这个文件里)、G3 `state_invalid`         |
+  | 写标志失败                                      | G5 `recovery_incomplete`                                        |
+  | 候选来源查不实                                  | G6 `taint_pending`(本轮扫描已记下)、`source_unknown`            |
+  | S0 或扫尾故障                                   | `unsettled`                                                     |
 
   `mintGrant` 与提交前复核各自再判一次暂停与标志。步骤级枚举见 `regrant-step.test.ts`,整机逐个静音点见 `regrant-e2e.test.ts`。
 
