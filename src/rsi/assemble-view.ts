@@ -9,12 +9,10 @@
  * 只有 `rsi/lock` 丢失会抛出;其余一律以返回值报告,不阻断 worker 的其它步骤。
  */
 import * as path from 'node:path';
-import type { AutoView, PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
+import type { AutoView } from '../contracts/rsi-personal.js';
 import { RSI_AUTO_VIEW_FILE } from '../contracts/rsi.js';
 import { readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
-import { lazyRecordedOf } from './assemble-near.js';
 import { productionGitSpawn } from './auto/deps.js';
-import { resolveAutoConfig } from './auto-config.js';
 import { resolveWiredGitPath } from './auto/git-path.js';
 import { interpretView } from './auto/read/view-read.js';
 import {
@@ -22,22 +20,17 @@ import {
   deriveViewMarks,
   makeWorkingStore,
   readViewAudit,
+  readViewBudgetPct,
 } from './assemble-personal.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
 import { RSI_DIR_OWNER, RSI_FILE_OWNER, rsiDirReadonly } from './lock-read.js';
 import { personalRepoPureReader } from './personal/candidate-repo.js';
-import { quotaUsedPct, type ResidentAuto } from './personal/facts/budget-collector.js';
-import { residentOf } from './personal/facts/gate-globals.js';
-import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
-import { isLockish } from './personal/gate-probe.js';
 import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import { acquirePersonalLock, type PersonalLockHandle } from './personal/personal-lock.js';
 import { isRsiLockLost } from './personal/stage/errors.js';
-import { makeHomeReadPort } from './personal/read/home-reads.js';
 import { wrapPersonalLock } from './personal/stage/lock-identity.js';
-import { rollbackPending } from './personal/transition-table.js';
 import { buildAutoView } from './personal/view-build.js';
 import { carryTruncated, collectViewSnapshot } from './personal/view-collect.js';
 import { writeAutoView } from './personal/view-write.js';
@@ -114,43 +107,6 @@ async function withStickyRsiLock(
   return out;
 }
 
-/**
- * 自动配额占用(W0-53 M4c):逐条取占用渲染预算的记录在私有仓库 HEAD 里的原子文件,与 G5 同一套读口和口径。没有这样的记录 = 不读 git、记 0。
- * 回滚已经把文件删掉、`deploy` 还没清完的记录不再占用,记 0:否则视图恰好在回滚没做完的时候停住。其余任何一条读不出、对不上、或档位不可用 → `null`(本次不写视图)。
- */
-async function budgetUsedPctOf(
-  ctx: PortViewCtx,
-  home: string,
-  records: readonly PersonalLifecycleRecord[],
-): Promise<number | null> {
-  const held = records.filter(
-    (r) => r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
-  );
-  if (held.length === 0) return 0;
-  const auto = resolveAutoConfig(ctx.sctx.config);
-  if (auto.status !== 'ok') return null;
-  const atoms = makeHeadAtomReader({
-    home: makeHomeReadPort(home),
-    recorded: lazyRecordedOf({
-      gitPath: () => resolveWiredGitPath(),
-      gitSpawn: productionGitSpawn,
-      gitDir: path.join(personalHome(ctx.sctx.io, home).repoDir, '.git'),
-    }),
-  });
-  try {
-    const residents: ResidentAuto[] = [];
-    for (const r of held) {
-      // MUTATION-ANCHOR: view-removed-atom-not-resident
-      if (rollbackPending(r) && (await atoms.read(r)) === null) continue;
-      residents.push(await residentOf(r, (x) => atoms.read(x)));
-    }
-    return quotaUsedPct(residents, auto.profile);
-  } catch (e) {
-    if (isLockish(e)) throw e;
-    return null;
-  }
-}
-
 async function refreshLocked(
   ctx: PortViewCtx,
   rsiDir: string,
@@ -210,7 +166,16 @@ async function refreshLocked(
     audit: cls.rows,
     authorityMarks,
     previous,
-    budgetUsedPct: await budgetUsedPctOf(ctx, home, all.value),
+    budgetUsedPct: await readViewBudgetPct(
+      {
+        io,
+        config,
+        home,
+        gitPath: () => resolveWiredGitPath(),
+        gitSpawn: productionGitSpawn,
+      },
+      all.value,
+    ),
   });
   if (!collected.ok) return failed(collected.why);
   const built = buildAutoView(collected.snapshot);
