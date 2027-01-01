@@ -101,6 +101,8 @@ export const greenPlan = (over: Partial<GrantPlanSources> = {}): GrantPlanSource
 });
 
 export interface GrantRigOpts {
+  /** 当前策略指纹的唯一来源:判断是否已授予、写进授予输入都用它。`plan.policyFp` 另给时只换授予输入那一份 */
+  policyFp?: () => Promise<string>;
   plan?: Partial<GrantPlanSources>;
   /** 只换授予输入看到的准入来源;G11 另给 */
   planAdmitted?: Partial<AdmittedSources>;
@@ -156,7 +158,8 @@ export async function makeGrantRig(o: GrantRigOpts = {}) {
   const mint = makeGrantPassMint({ round, readers, stage: D2B_GROWTH_STAGE, readRecord });
   const claim = makeGrowthClaim({ round, readers, stage: D2B_GROWTH_STAGE, readRecord });
   const head = o.head ?? (async () => ATOM_TEXT);
-  const planSources = greenPlan(o.plan);
+  const policyFp = o.policyFp ?? (async () => POLICY_FP);
+  const planSources = greenPlan({ policyFp, ...o.plan });
   const sink = makeGrantSinkPort({
     round,
     canary: {
@@ -185,7 +188,7 @@ export async function makeGrantRig(o: GrantRigOpts = {}) {
         const r = await w3.store.readAll();
         return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
       },
-      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c),
+      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c, await policyFp()),
       mintGrant: (c) => mint.mintGrant(c),
       plan,
       grant: sink,

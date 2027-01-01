@@ -153,7 +153,7 @@ async function build(o: Partial<Knobs> = {}) {
         const r = await store.readAll();
         return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
       },
-      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c),
+      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c, POLICY),
       mintGrant: async (c) => {
         const m = await mint.mintGrant(c);
         if (!m.ok) return m;

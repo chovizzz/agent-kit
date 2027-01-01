@@ -25,6 +25,7 @@ import { baseState } from '../ro-fixture.js';
 import { piFailed } from '../w10b-m3/fixture.js';
 import {
   PAYLOAD_SHA,
+  POLICY_FP,
   admDoc,
   makeGrantRig,
   type GrantRigOpts,
@@ -156,6 +157,7 @@ async function nextRound(on: GrantWorld, o: GrantRigOpts = {}) {
   return { ...(await rig.run()), text: await rig.text() };
 }
 const MUTED = { agents_inject: [], p_by_agent: {}, generation: 2 };
+const NEW_POLICY = 'd'.repeat(64);
 
 describe('静音之后重授', () => {
   it('regrant_after_clear:静音 → 解除 → 重授:除 generation 外整份文档与暂停前相同;记录已是 injected,不再提交;之后的健康轮不动文件', async () => {
@@ -297,19 +299,106 @@ describe('每个静音原因都否决授予', () => {
   }
 });
 
+describe('策略指纹变化之后重授', () => {
+  const policyFp = async (): Promise<string> => NEW_POLICY;
+  const unconfirmed = {
+    config: async () => ({ trusted: true, autoEnabled: true, confirmed: false }),
+  };
+
+  it('regrant_after_policy_change:策略变了且已确认 → 重授,只有 policy_fp 与 generation 变;记录已是 injected,不再提交;之后的健康轮不动文件', async () => {
+    const g = await granted();
+    const back = await nextRound(g.on, { policyFp });
+    expect(back.denied).toEqual([]);
+    expect(back.granted).toEqual([g.first.record.id]);
+    expect(back.deployed).toEqual([]);
+    expect(docOf(back.text)).toEqual({
+      ...docOf(g.text),
+      policy_fp: NEW_POLICY,
+      generation: 2,
+    });
+    expect(g.first.commits(), '没有第二次 deploy_inject 提交').toBe(g.commits);
+    for (let i = 0; i < 3; i++) {
+      const h = await nextRound(g.on, { policyFp });
+      expect(h).toMatchObject({ granted: [], deployed: [], denied: [] });
+      expect(h.text).toBe(back.text);
+    }
+  });
+
+  it('policy_unconfirmed:策略变了而没有确认 → 每轮都拒 config,文件逐字节不变;确认后重授', async () => {
+    const g = await granted();
+    for (let i = 0; i < 3; i++) {
+      const r = await nextRound(g.on, { policyFp, sources: unconfirmed });
+      expect(r.denied).toEqual([{ op: 'grant', code: 'config' }]);
+      expect(r.text).toBe(g.text);
+    }
+    const back = await nextRound(g.on, { policyFp });
+    expect(docOf(back.text)).toMatchObject({ policy_fp: NEW_POLICY, generation: 2 });
+  });
+
+  it.each<readonly [string, () => Promise<string>]>([
+    ['空串', async () => ''],
+    ['不成形', async () => 'not-a-fingerprint'],
+    ['抛错', () => Promise.reject(new Error('eio'))],
+  ])(
+    'policy_fp_unknown:现算的指纹%s → 拒 canary_unreadable;已授予、已静音、还没有文件三种都不写',
+    async (_, unknown) => {
+      const refused = {
+        granted: [],
+        deployed: [],
+        denied: [{ op: 'grant', code: 'canary_unreadable' }],
+      };
+      const g = await granted();
+      // 授予输入那一份仍算得出:只有「是否已授予」的判断在拦
+      const o: GrantRigOpts = { policyFp: unknown, plan: { policyFp: async () => POLICY_FP } };
+      const r = await nextRound(g.on, o);
+      expect(r).toMatchObject(refused);
+      expect(r.text).toBe(g.text);
+      await muteCanary({ io: g.on.cw.io, rsiDir: g.on.cw.rsi, locks: { rsi: held } });
+      const m = await nextRound(g.on, o);
+      expect(m).toMatchObject(refused);
+      expect(docOf(m.text)).toMatchObject(MUTED);
+
+      const fresh = await makeGrantRig(o);
+      expect(await fresh.run()).toMatchObject(refused);
+      expect(await fresh.text()).toBeNull();
+    },
+  );
+
+  it('policy_fp_sources_disagree:写进文件的指纹与现算的不同 → 本轮不注入(不提交 deploy_inject)', async () => {
+    const rig = await makeGrantRig({ policyFp, plan: { policyFp: async () => POLICY_FP } });
+    const r = await rig.run();
+    expect(r.deployed).toEqual([]);
+    expect(r.denied).toEqual([{ op: 'deploy_inject', code: 'canary_not_matching_after_grant' }]);
+    expect(rig.commits()).toBe(0);
+  });
+});
+
 describe('单个读口', () => {
-  it('canary_read_of:只有 id、sha 都对应且 agents 非空才是已授予;读不出不当成待授予', () => {
+  it('canary_read_of:只有 id、sha、策略指纹都对应且 agents 非空才是已授予;文件或指纹读不出都不当成待授予', () => {
     const cand = { id: 'c1', content_sha256: 'a'.repeat(64) };
-    const value = { candidate_id: cand.id, content_sha256: cand.content_sha256 };
+    const value = {
+      candidate_id: cand.id,
+      content_sha256: cand.content_sha256,
+      policy_fp: POLICY_FP,
+    };
     const agents: CanaryDoc['agents_inject'] = ['pi'];
-    const ok = (over: Partial<typeof value>, agents_inject = agents) =>
-      canaryReadOf({ kind: 'ok', value: { ...value, ...over, agents_inject } }, cand);
+    const ok = (over: Partial<typeof value>, agents_inject = agents, now = POLICY_FP) =>
+      canaryReadOf({ kind: 'ok', value: { ...value, ...over, agents_inject } }, cand, now);
     expect(ok({})).toEqual({ kind: 'match', agents });
     expect(ok({ candidate_id: 'c2' }), 'id 不对应').toEqual({ kind: 'none' });
     expect(ok({ content_sha256: 'b'.repeat(64) }), 'sha 不对应').toEqual({ kind: 'none' });
     expect(ok({}, []), '已静音').toEqual({ kind: 'none' });
-    expect(canaryReadOf({ kind: 'absent' }, cand)).toEqual({ kind: 'none' });
-    expect(canaryReadOf({ kind: 'unreadable' }, cand)).toEqual({ kind: 'unreadable' });
+    expect(ok({ policy_fp: NEW_POLICY }), '策略变了').toEqual({ kind: 'none' });
+    expect(canaryReadOf({ kind: 'absent' }, cand, POLICY_FP)).toEqual({ kind: 'none' });
+    expect(canaryReadOf({ kind: 'unreadable' }, cand, POLICY_FP)).toEqual({ kind: 'unreadable' });
+    for (const bad of ['', 'c'.repeat(63), 'C'.repeat(64), `${POLICY_FP}\n`]) {
+      // 连文件里的值与它逐字相等时也不算已授予
+      expect(ok({ policy_fp: bad }, agents, bad), JSON.stringify(bad)).toEqual({
+        kind: 'unreadable',
+      });
+      expect(ok({}, [], bad), '已静音').toEqual({ kind: 'unreadable' });
+      expect(canaryReadOf({ kind: 'absent' }, cand, bad)).toEqual({ kind: 'unreadable' });
+    }
   });
 
   it('canary_unreadable_not_regranted:canary.json 读不出 → 拒 canary_unreadable,文件逐字节不变', async () => {
@@ -384,6 +473,72 @@ describe('任意序列', () => {
         expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
       }),
       { numRuns: 30 },
+    );
+  });
+
+  type PolicyOp =
+    | { readonly op: 'policy'; readonly to: number }
+    | { readonly op: 'confirm' }
+    | { readonly op: 'pause'; readonly facts: Facts }
+    | { readonly op: 'resume' };
+  const FPS = [POLICY_FP, NEW_POLICY, 'e'.repeat(64)] as const;
+  const policyOp: fc.Arbitrary<PolicyOp> = fc.oneof(
+    fc.record({ op: fc.constant('policy' as const), to: fc.nat(FPS.length - 1) }),
+    fc.record({ op: fc.constant('confirm' as const) }),
+    fc.record({ op: fc.constant('pause' as const), facts }),
+    fc.record({ op: fc.constant('resume' as const) }),
+  );
+
+  it('property: 任意「改策略 / 确认 / 暂停 / 解除」序列:未确认或有停用原因时 agents_inject 不会由空变非空,policy_fp 只在已确认且没有停用原因时变', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(policyOp, { minLength: 1, maxLength: 8 }), async (ops) => {
+        const g = await granted();
+        let prev = g.text;
+        let policy = 0;
+        let confirmedFor = 0;
+        let now = CLEAR;
+        const round = () =>
+          nextRound(g.on, {
+            policyFp: async () => FPS[policy] as string,
+            sources: {
+              config: async () => ({
+                trusted: true,
+                autoEnabled: true,
+                confirmed: confirmedFor === policy,
+              }),
+            },
+          });
+        for (const o of ops) {
+          if (o.op === 'policy') policy = o.to;
+          else if (o.op === 'confirm') confirmedFor = policy;
+          else now = o.op === 'pause' ? o.facts : CLEAR;
+          await putFacts(g.on.cw, now);
+          const r = await round();
+          const was = docOf(prev);
+          const is = docOf(r.text);
+          const injecting = was.agents_inject.length > 0;
+          if (anyCause(now)) {
+            expect(is).toEqual(
+              injecting
+                ? { ...was, agents_inject: [], p_by_agent: {}, generation: was.generation + 1 }
+                : was,
+            );
+          } else if (confirmedFor !== policy) {
+            expect(r.text, '未确认:一个字节都不动').toBe(prev);
+          } else if (injecting && was.policy_fp === FPS[policy]) {
+            expect(r.text, '健康轮不动文件').toBe(prev);
+          } else {
+            expect(is).toEqual({
+              ...docOf(g.text),
+              policy_fp: FPS[policy],
+              generation: was.generation + 1,
+            });
+          }
+          prev = r.text;
+        }
+        expect(g.first.commits(), '整个序列没有第二次 deploy_inject 提交').toBe(g.commits);
+      }),
+      { numRuns: 40 },
     );
   });
 });
