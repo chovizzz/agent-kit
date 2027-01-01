@@ -4,6 +4,7 @@
  */
 import * as path from 'node:path';
 import { parse, stringify } from 'yaml';
+import { vi } from 'vitest';
 import { ProposalSchema } from '../../../src/contracts/proposal.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
@@ -38,8 +39,24 @@ export async function canaryText(e: Ed1World): Promise<string | null> {
   const f = stateFile(e.w, 'canary.json');
   return (await exists(f)) ? readText(f) : null;
 }
-export const pause = (e: Ed1World): Promise<void> =>
+/** `state.json` 里的熔断状态(没有该键 = null) */
+export async function autoPause(e: Ed1World): Promise<unknown> {
+  const doc = JSON.parse(await readText(stateFile(e.w, 'state.json'))) as { auto_pause?: unknown };
+  return doc.auto_pause ?? null;
+}
+const pause = (e: Ed1World): Promise<void> =>
   put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
+/** 在一轮之内写暂停标记:`round` 期间真实 HOME 被指到假 HOME,夹具的写出口会拒绝写它;只在这一次写的前后换回去 */
+export async function pauseInRound(e: Ed1World): Promise<void> {
+  const key = 'KIT_REAL_HOME_OVERRIDE';
+  const during = process.env[key];
+  vi.stubEnv(key, undefined);
+  try {
+    await pause(e);
+  } finally {
+    vi.stubEnv(key, during);
+  }
+}
 export const unpause = (e: Ed1World): Promise<void> => rm(e.w.s, stateFile(e.w, 'AUTO_PAUSE'));
 
 const syncLedger = (e: Ed1World): string =>

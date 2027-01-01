@@ -16,11 +16,12 @@ import {
   T4,
   T5,
   admitPi,
+  autoPause,
   canaryText,
   dropSyncLedger,
   headBody,
   judgeSource,
-  pause,
+  pauseInRound,
   putSyncLedger,
   shadowWorld,
   theRecord,
@@ -155,9 +156,10 @@ describe('真实授予', () => {
     const out = await hintText(e.w, T3 + HOUR, 5);
     expect(out).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
 
-    await round(e.w, T4);
+    const again = await round(e.w, T4);
     expect(lastDenied()).toEqual([]);
-    expect(await canaryText(e)).toBe(text);
+    const why = JSON.stringify({ pause: await autoPause(e), rounds: again.rounds });
+    expect(await canaryText(e), why).toBe(text);
   });
 });
 
@@ -166,7 +168,7 @@ describe('growth_guard:提交前复核', () => {
     const e = await ready('m4-veto-');
     const marked: unknown[] = [];
     seen.beforeRecheck = async () => {
-      marked.push(await caught(pause(e)));
+      marked.push(await caught(pauseInRound(e)));
     };
     await round(e.w, T3);
     expect(marked, '恰一次,且标记写成功').toEqual([null]);
