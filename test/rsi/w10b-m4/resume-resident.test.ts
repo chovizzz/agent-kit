@@ -6,17 +6,6 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
-import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
-import { productionGitSpawn } from '../../../src/rsi/auto/deps.js';
-import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
-import { resolveWiredGitPath } from '../../../src/rsi/auto/git-path.js';
-import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
-import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
-import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
-import { loadRsiConfig } from '../../../src/rsi/config.js';
-import { rsiDir } from '../../../src/rsi/rsi-dir.js';
-import { ctxOf } from '../a4-fixture.js';
-import { withRealHome, type Ed1World } from '../d3d/ed1-fixture.js';
 import { PI_VERSION } from '../w10b-m3/fixture.js';
 import { round } from '../w10b-m3/world.js';
 import {
@@ -24,6 +13,7 @@ import {
   T4,
   breakerReason,
   collectShadow,
+  resumeAuto,
   shadowWorld,
   stageSecond,
   theRecord,
@@ -43,36 +33,6 @@ vi.mock('../../../src/io/agent-probe.js', async (orig) => ({
 }));
 afterEach(() => vi.unstubAllEnvs());
 
-async function resume(e: Ed1World, nowMs: number, headReadable: boolean) {
-  const { io } = e.w.s;
-  const now = (): Date => new Date(nowMs);
-  const cfg = await loadRsiConfig({ home: e.home });
-  if (cfg.status !== 'on') throw new Error(`rsi config off (${cfg.reason})`);
-  const a = await assembleWriteAdapters({
-    io,
-    home: e.home,
-    repoPath: cfg.repo,
-    cfg,
-    env: e.w.env,
-    now,
-    phase: 2,
-    gitSpawn: productionGitSpawn,
-    ...(headReadable ? { gitPath: () => resolveWiredGitPath() } : {}),
-  });
-  const ports: WritePorts = {
-    ...a.ports,
-    config: async () => ({ rsiOn: true }),
-    userMarker: async () => makeUserMarkerPort(io, await rsiDir(io), now),
-    outputForbidden: [],
-  };
-  const out = { o: '', e: '' };
-  const ctx = { ...ctxOf(e.w, ['resume'], out), isTty: true };
-  const code = await withRealHome(e.home, () =>
-    runAutoFamily('auto', ctx, { phase: 2, write: makeWriteHandlers(async () => ports) }),
-  );
-  return { code, out: out.o, err: out.e };
-}
-
 describe('已有已部署记录时解除 gate_internal', () => {
   it('resume_resident:HEAD 读不出 → 保持锁存,probe=records_unreadable;读得出 → 放行', async () => {
     version.text = `${PI_VERSION}\n`;
@@ -90,12 +50,12 @@ describe('已有已部署记录时解除 gate_internal', () => {
     expect(await breakerReason(e), '前提:已熔断').toBe('gate_internal');
     await remove(e.w.s.f.fx, stray);
 
-    const blind = await resume(e, T4 + 60_000, false);
+    const blind = await resumeAuto(e, T4 + 60_000, false);
     expect(blind).toMatchObject({
       code: 1,
       err: 'RSI_AUTO_RESUME_BLOCKED reason=gate_internal probe=records_unreadable\n',
     });
-    const ok = await resume(e, T4 + 120_000, true);
+    const ok = await resumeAuto(e, T4 + 120_000, true);
     expect(ok, `${ok.err}${ok.out}`).toMatchObject({ code: 0 });
     expect(ok.out).toContain('cleared=gate_internal');
   });

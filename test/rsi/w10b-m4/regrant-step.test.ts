@@ -1,0 +1,332 @@
+/**
+ * W10b M4c 步骤层:静音过的 `canary.json`(候选对应、`agents_inject` 为空)= 待授予;有任何一个会静音的原因在场时不重授,全部解除后重授。
+ * 真静音阶梯(`runEnforceLadder` + `enforceMute`)、真标志步(`updateFlags`)、真授予子步、真汇点、真提交前复核、真否决读口(`readPauseDetail` / `externalVetoOf` 读真文件);
+ * 假件只有准入来源、正文来源与权威记录库。整机路径见 `regrant-e2e.test.ts`。
+ */
+import * as path from 'node:path';
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { RSI_AUTO_PAUSE_REASONS, type RsiAutoPauseReason } from '../../../src/contracts/rsi.js';
+import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
+import { exists, readText } from '../../../src/io/read-fs.js';
+import { remove, writeFile } from '../../../src/io/safe-fs.js';
+import { externalVetoOf, readPauseDetail } from '../../../src/rsi/assemble-growth.js';
+import { muteCanary, removeCanary } from '../../../src/rsi/canary/canary-mute.js';
+import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
+import { makeBreakerMarkerPort, makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
+import { NO_PAUSE, enforceMute, type AutoPauseState } from '../../../src/rsi/personal/breaker.js';
+import { runEnforceLadder } from '../../../src/rsi/personal/stage/ladder.js';
+import { markRoundUnsettled } from '../../../src/rsi/personal/stage/round.js';
+import { updateFlags } from '../../../src/rsi/personal/steps/flag-update.js';
+import { parseRsiStateDoc } from '../../../src/rsi/state.js';
+import { REVOKE, T0, type CanaryWorld } from '../canary/w5-fixture.js';
+import { baseState } from '../ro-fixture.js';
+import { piFailed } from '../w10b-m3/fixture.js';
+import { admDoc, makeGrantRig, type GrantRigOpts, type GrantWorld } from './fixture.js';
+
+const now = (): Date => new Date(T0);
+const held = { assertHeld: async (): Promise<void> => undefined };
+const docOf = (t: string | null): CanaryDoc => JSON.parse(t as string) as CanaryDoc;
+/** 整份文档去掉 `generation`(把它归一成 0) */
+const sansGeneration = (t: string | null): CanaryDoc => ({ ...docOf(t), generation: 0 });
+
+/** 盘上的停用事实;`state` = state.json 的状况 */
+interface Facts {
+  U: boolean;
+  B: boolean;
+  reasons: readonly RsiAutoPauseReason[];
+  diverged: boolean;
+  owner_changed: boolean;
+  state: 'ok' | 'missing' | 'bad';
+}
+const CLEAR: Facts = {
+  U: false,
+  B: false,
+  reasons: [],
+  diverged: false,
+  owner_changed: false,
+  state: 'ok',
+};
+const anyCause = (f: Facts): boolean =>
+  f.U || f.B || f.reasons.length > 0 || f.diverged || f.owner_changed || f.state !== 'ok';
+
+async function putFacts(cw: CanaryWorld, f: Facts): Promise<void> {
+  const at = (n: string): string => path.join(cw.rsi, n);
+  const set = (n: string, text: string | null): Promise<void> =>
+    text === null ? remove(cw.io, at(n)) : writeFile(cw.io, at(n), text, { mode: 0o600 });
+  await set(CANARY_FILES.pause, f.U ? '' : null);
+  await set(CANARY_FILES.pauseBreaker, f.B ? '' : null);
+  const auto_pause = {
+    reasons: f.reasons,
+    diverged: f.diverged,
+    owner_changed: f.owner_changed,
+  };
+  const text = { ok: JSON.stringify(baseState({ auto_pause })), bad: '{}', missing: null };
+  await set('state.json', text[f.state]);
+}
+
+/** 一轮里的静音侧:S0 阶梯,再加 S1 的标志步(标志没有变化);用的都是生产函数 */
+async function muteSide(cw: CanaryWorld): Promise<void> {
+  const file = path.join(cw.rsi, 'state.json');
+  const kind = async () => {
+    if (!(await exists(file))) return 'missing' as const;
+    return parseRsiStateDoc(Buffer.from(await readText(file))).kind === 'ok' ? 'valid' : 'schema';
+  };
+  const read = async (): Promise<AutoPauseState> => {
+    const k = await kind();
+    if (k === 'missing') return NO_PAUSE;
+    if (k === 'schema') throw new Error('state_invalid');
+    return (JSON.parse(await readText(file)) as { auto_pause: AutoPauseState }).auto_pause;
+  };
+  const state = {
+    read,
+    write: async (s: AutoPauseState) =>
+      writeFile(cw.io, file, JSON.stringify(baseState({ auto_pause: s })), { mode: 0o600 }),
+  };
+  const mute = () => muteCanary({ io: cw.io, rsiDir: cw.rsi, locks: { rsi: held } });
+  await runEnforceLadder({
+    muteCanary: mute,
+    removeCanary: async () => (
+      await removeCanary({ io: cw.io, rsiDir: cw.rsi, locks: { rsi: held } }),
+      true
+    ),
+    ensureBreakerMarker: async () => {
+      throw new Error('前提:阶梯走不到第三级');
+    },
+    assertHeld: held.assertHeld,
+    stateKind: kind,
+    enforceFull: () =>
+      enforceMute({
+        state,
+        canary: { mute },
+        marker: {
+          breaker: makeBreakerMarkerPort(cw.io, cw.rsi, now),
+          user: makeUserMarkerPort(cw.io, cw.rsi, now),
+        },
+        phase: 2,
+      }),
+  });
+  await updateFlags(
+    {
+      ...state,
+      present: () => exists(file),
+      mute: async () => ((await mute()) ? 'muted' : 'nothing'),
+    },
+    {},
+  );
+}
+
+/** 增长闸的暂停事实与外部否决:与生产装配同一对读口 */
+function pauseSources(cw: CanaryWorld): NonNullable<GrantRigOpts['sources']> {
+  const ctx = { sctx: { io: cw.io } } as never;
+  return {
+    state: async () => {
+      const p = await readPauseDetail(ctx);
+      return { valid: p.valid, paused: p.marker || p.autoPause, flags: p.flags };
+    },
+    externalVeto: externalVetoOf(ctx),
+  };
+}
+
+/** 已授予过一次的世界 */
+async function granted() {
+  const first = await makeGrantRig();
+  await putFacts(first.world.cw, CLEAR);
+  const r = await first.run();
+  const text = await first.text();
+  expect(r.denied, '前提:第一次授予成功').toEqual([]);
+  expect(docOf(text)).toMatchObject({ agents_inject: ['pi'], generation: 1 });
+  return { first, text, commits: first.commits(), on: first.world };
+}
+/** 同一世界的下一轮:静音侧先跑,再跑授予子步 */
+async function nextRound(on: GrantWorld, o: GrantRigOpts = {}) {
+  await muteSide(on.cw);
+  const rig = await makeGrantRig({
+    ...o,
+    on,
+    sources: { ...pauseSources(on.cw), ...o.sources },
+  });
+  return { ...(await rig.run()), text: await rig.text() };
+}
+const MUTED = { agents_inject: [], p_by_agent: {}, generation: 2 };
+
+describe('静音之后重授', () => {
+  it('regrant_after_clear:静音 → 解除 → 重授:除 generation 外整份文档与暂停前相同;记录已是 injected,不再提交;之后的健康轮不动文件', async () => {
+    const g = await granted();
+    await putFacts(g.on.cw, { ...CLEAR, U: true });
+    for (let i = 0; i < 3; i++) {
+      const r = await nextRound(g.on);
+      expect(r.granted).toEqual([]);
+      expect(docOf(r.text)).toMatchObject(MUTED);
+    }
+    await putFacts(g.on.cw, CLEAR);
+    const back = await nextRound(g.on);
+    expect(back.denied).toEqual([]);
+    expect(back.granted).toEqual([g.first.record.id]);
+    expect(back.deployed).toEqual([]);
+    expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
+    expect(docOf(back.text).generation).toBe(3);
+    expect(g.first.commits(), '没有第二次 deploy_inject 提交').toBe(g.commits);
+    for (let i = 0; i < 3; i++) {
+      const h = await nextRound(g.on);
+      expect(h.granted).toEqual([]);
+      expect(h.text).toBe(back.text);
+    }
+  });
+
+  it('grant_refuses_empty_agents:授予输入里没有任何 agent → 汇点拒绝,文件不出现 / 逐字节不变', async () => {
+    const fresh = await makeGrantRig();
+    const empty = { agents_inject: [], p_by_agent: {} };
+    const refused = { kind: 'refused', reason: 'doc_invalid:agents_empty' };
+    expect(await fresh.sink(empty)).toEqual(refused);
+    expect(await fresh.text()).toBeNull();
+    expect(await fresh.sink({}), '对照:同一输入带上 agent 就写得下去').toEqual({
+      kind: 'written',
+    });
+    const before = await fresh.text();
+    expect(await (await makeGrantRig({ on: fresh.world })).sink(empty)).toEqual(refused);
+    expect(await fresh.text()).toBe(before);
+  });
+
+  it('regrant_needs_admission:暂停期间失去准入 → 解除后拒 admission,文件保持静音', async () => {
+    const g = await granted();
+    await putFacts(g.on.cw, { ...CLEAR, U: true });
+    await nextRound(g.on);
+    await putFacts(g.on.cw, CLEAR);
+    const lost = { doc: async () => ({ kind: 'ok' as const, value: admDoc(piFailed()) }) };
+    const r = await nextRound(g.on, { g11: lost, planAdmitted: lost });
+    expect(r.denied).toEqual([{ op: 'grant', code: 'admission' }]);
+    expect(docOf(r.text)).toMatchObject(MUTED);
+    // 两处准入来源各自都够拦:只有授予输入那一份失效时,拿不到授予计划
+    const planOnly = await nextRound(g.on, { planAdmitted: lost });
+    expect(planOnly.denied).toEqual([{ op: 'grant', code: 'grant_plan_unavailable' }]);
+    expect(docOf(planOnly.text)).toMatchObject(MUTED);
+  });
+
+  it('regrant_revoked:暂停期间撤销凭据落盘 → 解除后不重授', async () => {
+    const g = await granted();
+    await putFacts(g.on.cw, { ...CLEAR, U: true });
+    await nextRound(g.on);
+    await putFacts(g.on.cw, CLEAR);
+    const { id, content_sha256 } = g.first.record;
+    const r = await nextRound(g.on, { revocations: () => [REVOKE(id, content_sha256)] });
+    expect(r.denied).toEqual([{ op: 'grant', code: 'revoked' }]);
+    expect(docOf(r.text)).toMatchObject(MUTED);
+  });
+});
+
+/** 静音原因 → 否决项。这张表是盘上事实(S0 / S2R / 扫尾 / 兜底 / 标志步据此静音);期望的拒绝码手写 */
+const ON_DISK: readonly (readonly [string, Partial<Facts>, string])[] = [
+  ['用户暂停标记', { U: true }, 'paused'],
+  ['熔断标记', { B: true }, 'paused'],
+  ...RSI_AUTO_PAUSE_REASONS.map(
+    (r) => [`熔断原因 ${r}`, { reasons: [r] }, 'paused'] as [string, Partial<Facts>, string],
+  ),
+  ['仓库分叉', { diverged: true }, 'flags'],
+  ['属主变化', { owner_changed: true }, 'flags'],
+  ['state.json 缺失', { state: 'missing' }, 'state_invalid'],
+  ['state.json 不合规', { state: 'bad' }, 'state_invalid'],
+];
+
+describe('每个静音原因都否决授予', () => {
+  for (const [name, over, code] of ON_DISK) {
+    it(`mute_cause_vetoes:${name} → 静音;铸 pass 拒 ${code};只剩提交前复核时也拒;解除后重授`, async () => {
+      const g = await granted();
+      await putFacts(g.on.cw, { ...CLEAR, ...over });
+      const a = await nextRound(g.on);
+      expect(docOf(a.text), '前提:确实被静音').toMatchObject(MUTED);
+      expect(a.denied).toEqual([{ op: 'grant', code }]);
+      // 铸 pass 时的暂停事实被换成「一切正常」:外部否决单独也拦得住
+      const b = await nextRound(g.on, {
+        sources: { state: async () => ({ valid: true, paused: false, flags: false }) },
+      });
+      expect(b.denied).toEqual([{ op: 'grant', code: 'growth_denied:stale:vetoed' }]);
+      expect(b.text).toBe(a.text);
+      await putFacts(g.on.cw, CLEAR);
+      const back = await nextRound(g.on);
+      expect(back.denied).toEqual([]);
+      expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
+    });
+  }
+
+  /** 不落在标记 / state.json 里的静音:来源查不实(S2P)、标志写失败(S1)、写结果不明(熔断写到一半) */
+  const IN_ROUND: readonly (readonly [string, GrantRigOpts, string])[] = [
+    [
+      '来源查不实',
+      { sources: { candidateTaint: async () => 'unknown' as const } },
+      'source_unknown',
+    ],
+    [
+      '恢复没有完成',
+      { sources: { barrier: async () => ({ ok: false, code: 'recovery_incomplete' }) } },
+      'recovery_incomplete',
+    ],
+    ['本轮 S0 有安全故障', { sources: { s0Clean: false } }, 'safety_fault'],
+    [
+      '熔断写到一半(写结果不明)',
+      { prepare: (r) => markRoundUnsettled(r, 'write_outcome_unknown:trip') },
+      'unsettled',
+    ],
+  ];
+  for (const [name, o, code] of IN_ROUND) {
+    it(`mute_cause_in_round:${name} → 拒 ${code};下一轮没有它了就重授`, async () => {
+      const g = await granted();
+      await muteCanary({ io: g.on.cw.io, rsiDir: g.on.cw.rsi, locks: { rsi: held } });
+      const r = await nextRound(g.on, o);
+      expect(r.denied).toEqual([{ op: 'grant', code }]);
+      expect(docOf(r.text)).toMatchObject(MUTED);
+      const back = await nextRound(g.on);
+      expect(back.denied).toEqual([]);
+      expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
+    });
+  }
+});
+
+describe('任意序列', () => {
+  const facts: fc.Arbitrary<Facts> = fc.oneof(
+    fc.constant(CLEAR),
+    fc.record({
+      U: fc.boolean(),
+      B: fc.boolean(),
+      reasons: fc.uniqueArray(fc.constantFrom(...RSI_AUTO_PAUSE_REASONS), { maxLength: 2 }),
+      diverged: fc.boolean(),
+      owner_changed: fc.boolean(),
+      state: fc.constantFrom('ok', 'ok', 'ok', 'missing', 'bad'),
+    }),
+  );
+  const step = fc.record({ facts, admitted: fc.boolean() });
+
+  it('property: 有任一否决原因在场时 agents_inject 不会由空变非空;全部解除且准入有效时恢复成暂停前的内容', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
+        const g = await granted();
+        let prev = g.text;
+        const lost = { doc: async () => ({ kind: 'ok' as const, value: admDoc(piFailed()) }) };
+        for (const s of steps) {
+          await putFacts(g.on.cw, s.facts);
+          const r = await nextRound(g.on, s.admitted ? {} : { g11: lost, planAdmitted: lost });
+          const was = docOf(prev);
+          const is = docOf(r.text);
+          expect(is.generation).toBeGreaterThanOrEqual(was.generation);
+          if (anyCause(s.facts)) {
+            expect(is.agents_inject).toEqual([]);
+            expect(r.granted).toEqual([]);
+            expect(is.generation).toBe(was.generation + (was.agents_inject.length > 0 ? 1 : 0));
+          } else if (!s.admitted) {
+            expect(r.text, '失去准入:不重授,也不由授予子步撤掉已有的注入').toBe(prev);
+          } else if (was.agents_inject.length > 0) {
+            expect(r.text, '健康轮不动文件').toBe(prev);
+          } else {
+            expect(is.generation).toBe(was.generation + 1);
+          }
+          prev = r.text;
+        }
+        await putFacts(g.on.cw, CLEAR);
+        const back = await nextRound(g.on);
+        expect(back.denied).toEqual([]);
+        expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
+      }),
+      { numRuns: 30 },
+    );
+  });
+});

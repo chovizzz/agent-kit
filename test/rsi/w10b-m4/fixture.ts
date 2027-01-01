@@ -7,6 +7,7 @@ import { parseAtom } from '../../../src/atoms/parse.js';
 import type {
   CanaryAdmission,
   PersonalLifecycleRecord,
+  RsiRevocationLine,
 } from '../../../src/contracts/rsi-personal.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { writeFile } from '../../../src/io/safe-fs.js';
@@ -24,13 +25,21 @@ import {
   type AdmittedSources,
   type GrantPlanSources,
 } from '../../../src/rsi/personal/growth/grant-source.js';
-import { deployViaApply, runGrantStep } from '../../../src/rsi/personal/growth/grant-step.js';
-import { makeGrowthReaders } from '../../../src/rsi/personal/growth/readers.js';
-import { newRoundFacts } from '../../../src/rsi/personal/growth/round-facts.js';
+import {
+  canaryReadOf,
+  deployViaApply,
+  runGrantStep,
+} from '../../../src/rsi/personal/growth/grant-step.js';
+import {
+  makeGrowthReaders,
+  type GrowthReaderSources,
+} from '../../../src/rsi/personal/growth/readers.js';
+import { newRoundFacts, type RoundFacts } from '../../../src/rsi/personal/growth/round-facts.js';
 import type { GrowthPass, GrowthReaders } from '../../../src/rsi/personal/stage/growth.js';
-import { CID, adm, admitted, makeCanaryWorld } from '../canary/w5-fixture.js';
+import type { BothRound } from '../../../src/rsi/personal/stage/round.js';
+import { CID, adm, admitted, makeCanaryWorld, type CanaryWorld } from '../canary/w5-fixture.js';
 import { rec } from '../personal/transition-fixture.js';
-import { world3 } from '../personal/w3-fixture.js';
+import { world3, type World3 } from '../personal/w3-fixture.js';
 import { openBoth } from '../stage/c1-fixture.js';
 import { PI_VERSION, greenSources, piAdmitted } from '../w10b-m3/fixture.js';
 
@@ -100,15 +109,28 @@ export interface GrantRigOpts {
   record?: PersonalLifecycleRecord;
   /** 预先放在 `canary.json` 的原始字节 */
   canary?: string;
+  /** 在已有的世界里再开一个新回合(同一份 `canary.json` 与权威记录);缺省 = 新世界 */
+  on?: GrantWorld;
+  /** 逐项覆盖增长闸的事实源 */
+  sources?: Partial<GrowthReaderSources>;
+  /** 撤销凭据(授予汇点与提交前复核读同一份) */
+  revocations?: () => readonly RsiRevocationLine[];
+  /** 子步开始之前对本回合做的事 */
+  prepare?: (round: BothRound, facts: RoundFacts) => void;
+}
+export interface GrantWorld {
+  cw: CanaryWorld;
+  w3: World3;
 }
 
 /** 真 `runGrantStep` + 真铸造口 + 真 `grantCanary` + 真复核 + 真 `applyEvent`;假件只有各来源的读口 */
 export async function makeGrantRig(o: GrantRigOpts = {}) {
-  const cw = await makeCanaryWorld('w10b-m4-');
-  const w3 = world3({ phase: 2 });
+  const cw = o.on?.cw ?? (await makeCanaryWorld('w10b-m4-'));
+  const w3 = o.on?.w3 ?? world3({ phase: 2 });
   const { round } = await openBoth();
   const record = o.record ?? candidate();
-  w3.store.put(record);
+  if (o.on === undefined) w3.store.put(record);
+  const lines = o.revocations ?? (() => []);
   const file = path.join(cw.rsi, 'canary.json');
   if (o.canary !== undefined) {
     await writeFile(cw.io, file, o.canary, { mode: 0o600 });
@@ -118,6 +140,7 @@ export async function makeGrantRig(o: GrantRigOpts = {}) {
   const facts = newRoundFacts();
   facts.recordRescanDone(round.id);
   facts.recordScan(round.id, 'ok');
+  o.prepare?.(round, facts);
   const g11 = greenAdmitted(o.g11);
   const base = makeGrowthReaders(
     greenSources({
@@ -125,6 +148,7 @@ export async function makeGrantRig(o: GrantRigOpts = {}) {
       candidateTaint: async () => 'clean',
       candidateExtra: { check: async () => ({ ok: true }) },
       admission: () => admissionFactOf(g11),
+      ...o.sources,
     }),
   );
   const readers: GrowthReaders = { ...base, judge: async () => ({ ok: true }) };
@@ -133,42 +157,51 @@ export async function makeGrantRig(o: GrantRigOpts = {}) {
   const claim = makeGrowthClaim({ round, readers, stage: D2B_GROWTH_STAGE, readRecord });
   const head = o.head ?? (async () => ATOM_TEXT);
   const planSources = greenPlan(o.plan);
+  const sink = makeGrantSinkPort({
+    round,
+    canary: {
+      io: cw.io,
+      rsiDir: cw.rsi,
+      locks: { rsi: held, personal: held },
+      revocations: { read: async () => ({ kind: 'ok', lines: [...lines()] }) },
+      store: w3.store,
+      bodyOf: makeBodySource((r) => head(r)),
+      recheck: makeGrowthRecheck({
+        round,
+        readers,
+        readRecord,
+        revoked: async (id, sha) =>
+          lines().some((l) => l.candidate_id === id && l.content_sha256 === sha),
+      }),
+    },
+  });
+  const plan = makeGrantPlan({
+    ...planSources,
+    admitted: o.planAdmitted === undefined ? planSources.admitted : greenAdmitted(o.planAdmitted),
+  });
   const run = () =>
     runGrantStep<GrowthPass, GrantInput>({
       readAll: async () => {
         const r = await w3.store.readAll();
         return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
       },
-      readCanary: async (c) => {
-        const doc = await readCanaryDoc(cw.rsi);
-        if (doc.kind === 'unreadable') return { kind: 'unreadable' };
-        return doc.kind === 'ok' && doc.value.candidate_id === c.id
-          ? { kind: 'match', agents: doc.value.agents_inject }
-          : { kind: 'none' };
-      },
+      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c),
       mintGrant: (c) => mint.mintGrant(c),
-      plan: makeGrantPlan({
-        ...planSources,
-        admitted:
-          o.planAdmitted === undefined ? planSources.admitted : greenAdmitted(o.planAdmitted),
-      }),
-      grant: makeGrantSinkPort({
-        round,
-        canary: {
-          io: cw.io,
-          rsiDir: cw.rsi,
-          locks: { rsi: held, personal: held },
-          revocations: { read: async () => ({ kind: 'ok', lines: [] }) },
-          store: w3.store,
-          bodyOf: makeBodySource((r) => head(r)),
-          recheck: makeGrowthRecheck({ round, readers, readRecord, revoked: async () => false }),
-        },
-      }),
+      plan,
+      grant: sink,
       deploy: deployViaApply({ ...w3.d, growth: claim }),
     });
   return {
     run,
     record,
+    world: { cw, w3 } satisfies GrantWorld,
+    /** 不经授予子步:铸一张真 pass,改掉授予输入里的几项,直接交给真汇点 */
+    sink: async (over: Partial<GrantInput>) => {
+      const m = await mint.mintGrant({ id: record.id, content_sha256: record.content_sha256 });
+      const p = await plan(record);
+      if (!m.ok || p === null) throw new Error('前提:pass 与授予输入都应可得');
+      return sink({ ...p, ...over }, m.pass);
+    },
     /** 候选类 op 的真授权:放行 = `null`,否则拒绝码 */
     denial: async (op: 'shadow_to_canary' | 'deploy_inject'): Promise<string | null> => {
       const c = await claim.claim(op, { id: record.id, content_sha256: record.content_sha256 });

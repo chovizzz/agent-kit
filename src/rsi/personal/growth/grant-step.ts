@@ -10,7 +10,7 @@
  *  - 失锁类与 `RoundInternalError` 原样传播(之后零端口调用);`grant` 抛错(写结果不可判定)→ 本候选本轮止、不继续 deploy;任何端口读失败 = 拒绝,不存在「读失败放行」。
  *  - `applyEvent` 返回 `halt`(完整性类)→ 整个子步立即中止并上报 `halted`。
  */
-import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
+import type { CanaryDoc, PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
 import { applyEvent, type ApplyDeps } from '../candidate-apply.js';
 import type { StepHalt } from '../candidate-ports.js';
 import { PersonalLockLost, RoundInternalError, isRsiLockLost } from '../stage/errors.js';
@@ -19,6 +19,25 @@ export type CanaryRead =
   | { readonly kind: 'match'; readonly agents: readonly string[] }
   | { readonly kind: 'none' }
   | { readonly kind: 'unreadable' };
+
+/** `canary.json` 的读结果 → 这个候选的授予状态(生产装配与各夹具共用同一份映射) */
+export function canaryReadOf(
+  doc:
+    | {
+        readonly kind: 'ok';
+        readonly value: Pick<CanaryDoc, 'candidate_id' | 'content_sha256' | 'agents_inject'>;
+      }
+    | { readonly kind: 'absent' }
+    | { readonly kind: 'unreadable' },
+  cand: { readonly id: string; readonly content_sha256: string },
+): CanaryRead {
+  if (doc.kind === 'unreadable') return { kind: 'unreadable' };
+  return doc.kind === 'ok' &&
+    doc.value.candidate_id === cand.id &&
+    doc.value.content_sha256 === cand.content_sha256
+    ? { kind: 'match', agents: doc.value.agents_inject }
+    : { kind: 'none' };
+}
 
 export type DeployOutcome =
   /** `effectsFailed`:权威副本已提交(确已注入),之后的审计 / 效果落地失败原因 */

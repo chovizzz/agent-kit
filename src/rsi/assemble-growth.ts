@@ -737,15 +737,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
           const r = await k.pure.readAll();
           return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
         },
-        readCanary: async (c) => {
-          const doc = await readCanaryDoc(rsiDir);
-          if (doc.kind === 'unreadable') return { kind: 'unreadable' };
-          return doc.kind === 'ok' &&
-            doc.value.candidate_id === c.id &&
-            doc.value.content_sha256 === c.content_sha256
-            ? { kind: 'match', agents: doc.value.agents_inject }
-            : { kind: 'none' };
-        },
+        readCanary: async (c) => canaryReadOf(await readCanaryDoc(rsiDir), c),
         mintGrant: (c) => mint.mintGrant(c),
         plan: makeGrantPlan({
           admitted: admittedSources,
