@@ -1,5 +1,5 @@
 /**
- * W10b M4 的整机夹具:ED1 世界(真 git、真存储核、假 HOME)加已准入的 pi、托管登记表与足够的观测会话,跑到「下一轮就会授予」为止。
+ * W10b M4 的整机夹具:ED1 世界(真 git、真存储核、假 HOME)加已准入的 pi 与托管登记表,跑到候选进入 shadow、「下一轮就会授予」为止。
  * worker 走生产入口,只用 `assembleWorkerStage` 已有的两个测试缝;判官来源是暂存目录里的真提案文件。不调用被测判定。
  */
 import * as path from 'node:path';
@@ -22,19 +22,16 @@ import {
   recordOf,
   type Ed1World,
 } from '../d3d/ed1-fixture.js';
-import { claudeLine, jl, put as putSession, uuid } from '../l0-fixture.js';
 import { spawnedJudged } from '../personal/judge-fixture.js';
 import { put, rm, runDirOf } from '../services-fixture.js';
 import { piAdmitted } from '../w10b-m3/fixture.js';
 import { HOUR, piSource, putAdmission, putPi, round } from '../w10b-m3/world.js';
 import { PAYLOAD_SHA } from './fixture.js';
 
-/** 会话进计数库的那一轮 */
+/** 准备轮(T1、T2)之后的各轮;L0 每轮都到期 */
 export const T3 = T2 + 7 * HOUR;
-/** 条件齐全后的第一轮:推进到 canary 并授予 */
 export const T4 = T3 + 7 * HOUR;
 export const T5 = T4 + 7 * HOUR;
-export const T6 = T5 + 7 * HOUR;
 
 const stateFile = (w: A4World, name: string): string => path.join(w.s.rsi, name);
 export async function canaryText(e: Ed1World): Promise<string | null> {
@@ -78,43 +75,6 @@ export async function judgeSource(e: Ed1World, how: 'accept' | 'reject' | 'overs
   await recommit(e.w);
 }
 
-/** 进入 shadow 之后开始的 22 个会话,其中 4 个含「Bash 失败后重试」 */
-async function observed(e: Ed1World): Promise<void> {
-  const cwd = e.w.roots.cur;
-  for (let i = 1; i <= 22; i++) {
-    const ts = (k: number): string => new Date(T2 + HOUR + i * 60_000 + k * 1000).toISOString();
-    const use = (id: string, k: number) => ({
-      type: 'assistant',
-      cwd,
-      timestamp: ts(k),
-      message: {
-        role: 'assistant',
-        content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'x' } }],
-      },
-    });
-    const failed = {
-      type: 'user',
-      cwd,
-      timestamp: ts(2),
-      message: {
-        role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: `m${i}`, is_error: true, content: 'boom' }],
-      },
-    };
-    const first = claudeLine(cwd, { timestamp: ts(0) });
-    const lines =
-      i <= 4
-        ? [first, use(`m${i}`, 1), failed, use(`n${i}`, 3)]
-        : [first, claudeLine(cwd, { timestamp: ts(1) })];
-    await putSession(
-      { home: e.home, fx: e.w.s.f.fx },
-      'claude',
-      `p/${uuid(200 + i)}.jsonl`,
-      jl(...lines),
-    );
-  }
-}
-
 export interface CandidateRow {
   id: string;
   content_sha256: string;
@@ -133,7 +93,7 @@ export function headBody(e: Ed1World): string {
   return t.slice(t.indexOf('**做**')).trimEnd();
 }
 
-/** 三轮之后:候选在 shadow、22 个会话已进计数库;下一轮(T4)就会推进并授予 */
+/** 两轮之后:仓库已建、候选在 shadow */
 export async function shadowWorld(prefix: string, o: { phase?: number } = {}): Promise<Ed1World> {
   const e = await makeEd1World(prefix);
   const ext = path.join(e.home, '.pi', 'agent', 'extensions');
@@ -145,8 +105,7 @@ export async function shadowWorld(prefix: string, o: { phase?: number } = {}): P
   await admitPi(e);
   await putSyncLedger(e);
   await judgeSource(e, 'accept');
-  for (const at of [T1, T2, T3]) {
-    if (at === T3) await observed(e);
+  for (const at of [T1, T2]) {
     const r = await round(e.w, at, o);
     const faults = r.rounds.flatMap((x) => x.faults);
     if (r.rounds.length !== 1 || faults.length > 0) {
