@@ -10,6 +10,7 @@ import { replayText } from '../../src/budget/ledger-core.js';
 import { realBuildId } from '../../src/budget/quota-id.js';
 import type { Manifest } from '../../src/ports/types.js';
 import { sourcesCurrencySha256 } from '../../src/realcorpus/currency-pin.js';
+import { KwError } from '../../src/ports/errors.js';
 import { utf8 } from '../../src/util/hash.js';
 import { makeBudgetEnv, type BudgetEnv } from '../helpers/budget-env.js';
 import { outcome } from '../helpers/outcome.js';
@@ -93,6 +94,22 @@ describe('RC14 正向(M-RC-POSITIVE)', () => {
       release_id: w.rendered.release.release_id,
       mirror: 'not_synced',
     });
+  });
+});
+
+describe('发布阶段的 E_BACKEND_IO(真语料编排)', () => {
+  it('错误带 release_id 与封闭枚举的 reason', async () => {
+    const w = await realWorld();
+    const err = await w
+      .publish({
+        proc: { onPut: () => Promise.reject(new KwError('E_BACKEND_IO', { reason: 'timeout' })) },
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as KwError,
+      );
+    expect(err?.code).toBe('E_BACKEND_IO');
+    expect(err?.detail).toEqual({ release_id: w.rendered.release.release_id, reason: 'timeout' });
   });
 });
 

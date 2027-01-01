@@ -12,6 +12,7 @@ import { TRACKED_DIRS } from '../../scripts/lib/pack-cli.mjs';
 import { moduleSpecifiers } from '../../scripts/lib/pack-imports.mjs';
 import type { CliHost } from '../../src/cli/host.js';
 import { cloudflarePortsOf } from '../../src/cli/setup.js';
+import { packageRootOf } from '../../src/paths/guard.js';
 import { WORKER_BUNDLE_DIR } from '../../src/setup/worker-bundle.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { MemFs } from '../helpers/mem-fs.js';
@@ -60,9 +61,9 @@ function installed(files: readonly string[]): MemFs {
   return mem;
 }
 
-/** 进程装配的推导:入口在 `<包>/dist/cli/bin.js`,包目录是它往上两级(`cli/bin.ts`)。 */
+/** 入口在 `<包>/dist/cli/bin.js`;包目录用进程装配(`cli/bin.ts`)同一个推导函数。 */
 const hostAt = (mem: MemFs): CliHost => {
-  const pkgRoot = join(dirname(`${INSTALLED}/dist/cli/bin.js`), '..', '..');
+  const pkgRoot = packageRootOf(`${INSTALLED}/dist/cli/bin.js`);
   return {
     fs: mem,
     homeDir: '/home/member',
@@ -81,6 +82,10 @@ describe('M-DIST-WORKER-DIR:安装形态下 setup 找得到包里带的部署包
     expect(WORKER_BUNDLE_DIR).toBe(WORKER_DIST);
     expect(pkg.files).toContain(`${WORKER_BUNDLE_DIR}/`);
     expect(read('src/cli/bin.ts')).toContain('workerBundleDir: join(pkgRoot, WORKER_BUNDLE_DIR),');
+    expect(read('src/cli/bin.ts')).toContain(
+      'const pkgRoot = packageRootOf(fileURLToPath(import.meta.url));',
+    );
+    expect(packageRootOf(`${INSTALLED}/dist/cli/bin.js`)).toBe(INSTALLED);
   });
 
   it('包里的部署包经生产端口读出:闭包完整,不是 worker_bundle_missing', async () => {

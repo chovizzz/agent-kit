@@ -92,7 +92,13 @@ describe('同 record_id 多份:取最弱(I16)', () => {
   it('只有一份合格陈述、另一份没有这个标志 -> 不一致', () => {
     const plain = kit.rec({ value: '5', eff: false });
     const v = only([plain, copyOf(kit, plain, { stated_current: true })]);
-    expect(flags(v)).toMatchObject({ stated: false, rejected: true, mismatch: true });
+    expect(flags(v)).toMatchObject({
+      effective: false,
+      stated: false,
+      rejected: true,
+      mismatch: true,
+      blocks: ['other_value'],
+    });
   });
   it('hedged 取或,日期取最晚,权威取最高', () => {
     const v = only([base, copyOf(kit, base, { hedged: true, date: '2026-04-01', authority: 90 })]);
@@ -153,6 +159,19 @@ describe('严格来源原样通过', () => {
       expect(e.unique[0]).toMatchObject({ hedged: false, rejected: false, mismatch: false });
       expect(e.mismatched).toBe(0);
     }
+  });
+  it('返回值整份冻结(含数组与 blocks),签发记录本身不动', () => {
+    const plain = kit.rec({ value: '5' });
+    const marked = kit.rec({ value: '6', blocks: ['other_value'], reject: 'future', n: 1 });
+    const e = resolveEligibility([plain, marked]);
+    expect(e.unique).toHaveLength(2);
+    expect([e, e.issued, e.unique].map((x) => Object.isFrozen(x))).toEqual([true, true, true]);
+    for (const v of [...e.issued, ...e.unique]) {
+      expect(Object.isFrozen(v)).toBe(true);
+      expect(Object.isFrozen(v.blocks)).toBe(true);
+      expect(v.rec === plain || v.rec === marked).toBe(true);
+    }
+    expect([plain, marked].some((r) => Object.isFrozen(r))).toBe(false);
   });
   it('不改写输入', () => {
     const a = kit.rec({ value: '5', stated: true });

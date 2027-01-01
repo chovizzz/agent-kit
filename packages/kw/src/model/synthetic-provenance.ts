@@ -42,6 +42,14 @@ export type SyntheticPairFacts = {
   source_subject?: SourceSubject;
 };
 
+/** 冻结对集里的一对 -> 判定请求的入参(登记与发送前预扫描共用;没有声明时不带 `source_subject` 键)。 */
+export const pairRequestInput = (p: SyntheticPairFacts): JudgeRequest => ({
+  chunk_text: p.chunk_text,
+  quote: p.quote,
+  fields: p.fields as JudgeRequest['fields'],
+  ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
+});
+
 export type SyntheticProvenanceInit = {
   /** 冻结对集文件摘要(`FREEZE.json` 的 `pairs_sha256`):并入上下文,换对集 = 新上下文,旧标签不通用。 */
   pairsSha256: string;
@@ -122,12 +130,7 @@ export function createSyntheticProvenance(init: SyntheticProvenanceInit): Synthe
   // MUTATION-ANCHOR: M-WIRE-SYNTH-PAIR-SET(集合成员只在构造时一次建好;放宽为「任意请求都签发」-> 对集外的请求被放行)
   for (const p of init.pairs) {
     if (typeof p !== 'object' || p === null) return bad('pair_shape');
-    const req = judgeRequestOf({
-      chunk_text: p.chunk_text,
-      quote: p.quote,
-      fields: p.fields,
-      ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
-    });
+    const req = judgeRequestOf(pairRequestInput(p));
     if (typeof p.id !== 'string' || p.id === '' || req === null) return bad('pair_shape');
     const user = canonicalJson(req);
     // 重复 id / 重复请求字节:call_id 撞键 -> 拒装配(不自行改冻结对集)

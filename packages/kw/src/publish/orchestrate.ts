@@ -3,7 +3,7 @@
  */
 import { checkLinks } from '../render/check.js';
 import { verifySnapshot } from '../source/snapshot.js';
-import { KwError } from '../ports/errors.js';
+import { KwError, backendIoReason, isKwError } from '../ports/errors.js';
 import type { KwErrorCode } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import type { Head, PublishTarget } from '../ports/remote.js';
@@ -95,7 +95,9 @@ export function createTargetPublisher<D, H extends Head = Head>(
       await best(() =>
         d.budget.closeBuild(req.buildId, code === 'E_BUDGET_VETO' ? 'vetoed' : 'failed'),
       );
-      return { kind: 'aborted', release_id: id, code };
+      // MUTATION-ANCHOR: M-PUB-IO-REASON-ONLY
+      const reason = isKwError(e, 'E_BACKEND_IO') ? backendIoReason(e.detail['reason']) : undefined;
+      return { kind: 'aborted', release_id: id, code, ...(reason === undefined ? {} : { reason }) };
     };
     // PRECHECK -> PREFIX_WRITTEN -> VERIFIED;暂存与隔离的清理归目标实现
     let proof;

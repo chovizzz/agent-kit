@@ -28,8 +28,11 @@ const trimEnd = (p: string): string => p.replace(/(?<=.)\/+$/, '');
 const within = (p: string, base: string): boolean => p === base || p.startsWith(`${base}/`);
 const usable = (p: string | undefined): p is string => p !== undefined && trimEnd(p).length > 1;
 
+/** 归类结果:整段换成一个标签;或(data_dir 之下)换掉前缀,尾部还要继续归类。 */
+type Placed = string | { readonly head: string; readonly tail: string };
+
 /** `rest` = 从路径起点到串尾(路径可含空格与引号,结尾无从判断,整段一起换掉)。 */
-function placeOf(rest: string, roots: ErrorRoots): string {
+function placeOf(rest: string, roots: ErrorRoots): Placed {
   if (rest.startsWith('~')) return '<home>';
   const D = usable(roots.dataDir) ? trimEnd(roots.dataDir) : null;
   const S = usable(roots.storeRoot) ? trimEnd(roots.storeRoot) : null;
@@ -37,9 +40,9 @@ function placeOf(rest: string, roots: ErrorRoots): string {
     const tail = rest.slice(D.length + 1);
     // 只有 data_dir 之下给相对部分;带 `..` 的尾部能指回树外,只给类别
     // MUTATION-ANCHOR: M-ERRLINE-DOTDOT
-    if (tail === '' || tail.split('/').includes('..')) return '<data_dir>';
+    if (tail === '' || (tail.includes('..') && tail.split('/').includes('..'))) return '<data_dir>';
     // MUTATION-ANCHOR: M-ERRLINE-TAIL(尾部不再过一遍 -> 尾部里的第二条绝对路径原样输出)
-    return `<data_dir>/${scrub(tail, roots)}`;
+    return { head: '<data_dir>/', tail };
   }
   if (S !== null && within(rest, S)) return '<storage_root>';
   // data_dir / 存放目录的祖先(如 ancestor_writable):给出向上几层
@@ -67,9 +70,19 @@ function placeOf(rest: string, roots: ErrorRoots): string {
   return best?.label ?? '<path>';
 }
 
+/** 循环而非递归:尾部里路径重复极多时也不爆栈(爆栈会让整份 detail 丢成 `{}`)。 */
 function scrub(text: string, roots: ErrorRoots): string {
-  const m = PATH_START.exec(text);
-  return m === null ? text : text.slice(0, m.index) + placeOf(text.slice(m.index), roots);
+  let done = '';
+  let rest = text;
+  for (;;) {
+    const m = PATH_START.exec(rest);
+    if (m === null) return done + rest;
+    done += rest.slice(0, m.index);
+    const placed = placeOf(rest.slice(m.index), roots);
+    if (typeof placed === 'string') return done + placed;
+    done += placed.head;
+    rest = placed.tail;
+  }
 }
 
 /** 任意值 -> 可序列化且不含绝对路径的值:所有字符串叶子与键名无条件过 `scrub`,不按键名放行。 */

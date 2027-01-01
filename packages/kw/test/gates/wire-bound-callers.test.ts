@@ -16,6 +16,18 @@ const SHARED = /\b(?:roleModelNames|answerModelNames)\s*\(/;
 const HAND_APPENDED = /\.\.\.\s*roleModelNames\s*\(|\broleModelNames\s*\([^;]*?\)\s*\.concat\b/;
 const DEFINER = 'adapters/wire-bound.ts';
 
+/** 先把 roleModelNames 的结果赋给变量,再往里追加(push / unshift / splice / concat / 展开)。 */
+function appendsLater(code: string): boolean {
+  const assigned = code.matchAll(
+    /\b(?:const|let|var)\s+(\w+)\s*(?::[^=;]+)?=\s*(?:\[\s*\.\.\.\s*)?roleModelNames\s*\(/g,
+  );
+  return [...assigned].some(([, n]) =>
+    new RegExp(
+      `(?<![\\w.])${n}\\s*\\.\\s*(?:push|unshift|splice|concat)\\s*\\(|\\.\\.\\.\\s*${n}\\b`,
+    ).test(code),
+  );
+}
+
 function violationsOf(files: ReadonlyMap<string, string>): string[] {
   const out: string[] = [];
   for (const [rel, text] of files) {
@@ -23,7 +35,7 @@ function violationsOf(files: ReadonlyMap<string, string>): string[] {
     const code = stripComments(text);
     if (!USES_BOUND.test(code)) continue;
     if (!SHARED.test(code)) out.push(`${rel}: 用上界公式但不经 roleModelNames / answerModelNames`);
-    if (HAND_APPENDED.test(code)) out.push(`${rel}: 手写追加模型名`);
+    if (HAND_APPENDED.test(code) || appendsLater(code)) out.push(`${rel}: 手写追加模型名`);
     if (HAND_ROLLED.test(code)) out.push(`${rel}: 手写取模型名表`);
   }
   return out;
@@ -66,15 +78,24 @@ describe('依赖闸:上界模型名表同源', () => {
       ['cli/e.ts', 'const m = [...roleModelNames(x.models), a]; wireInputUpperBound(w, m, r);'],
       ['cli/f.ts', 'const m = roleModelNames(x.models).concat(a); wireInputUpperBound(w, m, r);'],
       ['cli/g.ts', 'const m = answerModelNames(x.models, a); wireInputUpperBound(w, m, r);'],
+      ['cli/h.ts', 'const m = roleModelNames(x.models); m.push(a); wireInputUpperBound(w, m, r);'],
+      [
+        'cli/i.ts',
+        'let m: string[] = roleModelNames(x.models);\nconst n = [...m, a]; wireInputUpperBound(w, n, r);',
+      ],
+      [
+        'cli/j.ts',
+        'const m = roleModelNames(x.models); rows.push(a); wireInputUpperBound(w, m, r);',
+      ],
     ]);
     const v = violationsOf(m);
     expect(v.filter((x) => x.startsWith('cli/a.ts')).length).toBe(2);
     expect(v.filter((x) => x.startsWith('cli/b.ts')).length).toBe(1);
-    for (const f of ['cli/e.ts', 'cli/f.ts'])
+    for (const f of ['cli/e.ts', 'cli/f.ts', 'cli/h.ts', 'cli/i.ts'])
       expect(
         v.filter((x) => x.startsWith(f)),
         f,
       ).toEqual([`${f}: 手写追加模型名`]);
-    expect(v.filter((x) => /^cli\/[cdg]\.ts/.test(x))).toEqual([]);
+    expect(v.filter((x) => /^cli\/[cdgj]\.ts/.test(x))).toEqual([]);
   });
 });

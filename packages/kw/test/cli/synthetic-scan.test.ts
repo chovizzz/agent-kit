@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { prescanSyntheticPairs, syntheticOutboundScanner } from '../../src/cli/synthetic-scan.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
-import { createSyntheticProvenance } from '../../src/model/synthetic-provenance.js';
+import {
+  createSyntheticProvenance,
+  pairRequestInput,
+} from '../../src/model/synthetic-provenance.js';
 import type { SyntheticPairFacts } from '../../src/model/synthetic-provenance.js';
 import { DEFAULT_SCAN } from '../../src/scan/scanner.js';
+import { canonicalJson } from '../../src/util/hash.js';
 
 /** KW5 W5(§19.26-w5):合成批预扫描与发送前扫描同一套配置;命中 / 配置不合格都在任何发送之前拒。合成词运行时拼装。 */
 const BLOCK = { ...DEFAULT_SCAN, on_hit: 'block' as const };
@@ -95,5 +99,19 @@ describe('同一套配置(M-WIRE-SYNTH-SCAN-CFG)', () => {
     const sc = syntheticOutboundScanner(BLOCK);
     expect(sc.scan(ghLike()).length).toBeGreaterThan(0);
     expect(sc.scan('plain text').length).toBe(0);
+  });
+});
+
+describe('对 -> 判定请求入参:登记与预扫描共用一个构造器', () => {
+  const pair = { id: 'p-1', chunk_text: 'c', quote: 'q', fields: { value: '5' } };
+  it('没有声明时不带 source_subject 键;有声明时原样带上;不带对 id', () => {
+    expect(canonicalJson(pairRequestInput(pair))).toBe(
+      canonicalJson({ chunk_text: 'c', quote: 'q', fields: { value: '5' } }),
+    );
+    expect(Object.hasOwn(pairRequestInput(pair), 'source_subject')).toBe(false);
+    const source_subject = { type: 'entity', key: 'alpha' };
+    expect(canonicalJson(pairRequestInput({ ...pair, source_subject }))).toBe(
+      canonicalJson({ chunk_text: 'c', quote: 'q', fields: { value: '5' }, source_subject }),
+    );
   });
 });

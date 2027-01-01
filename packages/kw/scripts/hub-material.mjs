@@ -4,6 +4,7 @@
 //   npm pack @chovizzz/kw@<版本>
 //   node packages/kw/scripts/hub-material.mjs --tgz <tgz> --version <版本> --out <目录>
 // `--check` 只核对 `<目录>` 下已有的材料,不写任何文件。
+// namespace 已注册后缺省不生成 PROMOTION.json;首次注册加 `--first-registration`(核对时同样要带)。
 import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,

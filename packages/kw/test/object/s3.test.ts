@@ -241,6 +241,17 @@ describe('列举', () => {
     ]);
   });
 
+  it('`<?xml` 后须是空白:别的处理指令不当作 XML 声明', async () => {
+    const root =
+      '<ListBucketResult><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>';
+    for (const head of ['<?xml-stylesheet href="a.xsl"?>', '<?xmlfoo?>']) {
+      const e = env(() => reply(200, `${head}\n${root}`));
+      expect(await outcome(e.store.list('p/')), head).toMatchObject({ reason: 'list_shape' });
+    }
+    const ok = env(() => reply(200, `<?xml\tversion="1.0"?>${root}`));
+    expect(await ok.store.list('p/')).toEqual([]);
+  });
+
   it('对照:合法的空桶与完整条目、转义键照常通过', async () => {
     const head = '<Name>kw-demo</Name><Prefix>p/</Prefix><MaxKeys>1000</MaxKeys>';
     expect(await listing(`${head}<KeyCount>0</KeyCount>`)).toEqual([]);

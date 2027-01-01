@@ -66,6 +66,18 @@ describe('语义丢弃诊断:原因 × 字段名(§23)', () => {
     ]);
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['effective', { effective_claimed: true }],
+    ['scope', { scope: 'eu' }],
+    ['supersedes_target', { supersedes: { target_value: '即日起', quote: '即日起启用' } }],
+  ])('正向:请求过的 %s 未获支持 -> 记它自己的子键', async (field, over) => {
+    expect(await diagOf(judgeOf({ value: 'unsupported', [field]: 'unsupported' }), over)).toEqual([
+      'semantic_unsupported.statement_or_value',
+      'semantic_unsupported.statement_or_value.value',
+      `semantic_unsupported.statement_or_value.${field}`,
+    ]);
+  });
+
   it('判定器多给的键不进计数,与对象自带属性同名的键也一样', async () => {
     // `constructor` / `toString` 在请求字段对象上按原型可读到,只靠「请求过没有」挡不住
     const extra = { constructor: 'unsupported', toString: 'unsupported', 'zq-key': 'unsupported' };
