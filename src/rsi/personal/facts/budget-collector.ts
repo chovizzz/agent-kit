@@ -10,7 +10,7 @@
  * 任一来源读失败 / 形状不对 → 抛(`GateUnavailableError` 由闸在 `validatedQuotaTargets` 再把关一次);不吞 `RsiLockError`。
  */
 import type { CandidateDraft, GateBudget, GateQuotaTarget, QuotaClass } from '../gate-types.js';
-import { QUOTA_REQUIRED_TARGETS, QUOTA_TARGET_BUDGET } from '../gates.js';
+import { QUOTA_REQUIRED_TARGETS, QUOTA_TARGET_BUDGET, quotaOf } from '../gates.js';
 import { countBytes, countLines } from '../../../budget/targets.js';
 
 export type RenderLevel = 'ok' | 'near' | 'over';
@@ -51,6 +51,19 @@ export function footprintOf(a: Footprintable): { lines: number; bytes: number } 
     bytes += countBytes(s) + (s.endsWith('\n') ? 0 : 1);
   }
   return { lines, bytes };
+}
+
+/** 常驻自动原子占自动配额的百分比(状态视图用,不参与判定):三个渲染目标各算一遍取最高的,一位小数,截到 100;配额口径同 G5({@link quotaOf}) */
+export function quotaUsedPct(
+  residents: readonly ResidentAuto[],
+  profile: GateBudget['profile'],
+): number {
+  const ratios = QUOTA_REQUIRED_TARGETS.map((t) => {
+    const { unit, total } = QUOTA_TARGET_BUDGET[t];
+    const used = residents.reduce((n, r) => n + footprintOf(r)[unit], 0);
+    return used / quotaOf(total, profile);
+  });
+  return Math.min(100, Math.round(Math.max(...ratios) * 1000) / 10);
 }
 
 export function makeBudgetCollector(

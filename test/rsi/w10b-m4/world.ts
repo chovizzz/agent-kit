@@ -11,7 +11,17 @@ import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp } from '../../../src/io/safe-fs.js';
 import { ruleSha256 } from '../../../src/lifecycle/rule-hash.js';
-import { recommit, type A4World } from '../a4-fixture.js';
+import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
+import { productionAutoPorts, productionGitSpawn } from '../../../src/rsi/auto/deps.js';
+import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
+import { resolveWiredGitPath } from '../../../src/rsi/auto/git-path.js';
+import type { AutoStatusDoc } from '../../../src/rsi/auto/read/status.js';
+import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
+import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
+import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
+import { loadRsiConfig } from '../../../src/rsi/config.js';
+import { rsiDir } from '../../../src/rsi/rsi-dir.js';
+import { ctxOf, recommit, type A4World } from '../a4-fixture.js';
 import { adm } from '../canary/w5-fixture.js';
 import {
   ATOM_ID,
@@ -22,6 +32,7 @@ import {
   lifecycleFiles,
   makeEd1World,
   recordOf,
+  withRealHome,
   type Ed1World,
 } from '../d3d/ed1-fixture.js';
 import { sig } from '../../fixtures/reflect/world.js';
@@ -262,6 +273,59 @@ export const atomInHead = (e: Ed1World, r: CandidateRow): boolean =>
 export function headBody(e: Ed1World): string {
   const t = gitIn(e, ['show', `HEAD:${theRecord(e).target_paths[0]}`]);
   return t.slice(t.indexOf('**做**')).trimEnd();
+}
+
+/** 真 `rsi auto resume`(生产写侧装配 + 真命令);`headReadable: false` = 私有仓库的 HEAD 读不出 */
+export async function resumeAuto(e: Ed1World, nowMs: number, headReadable: boolean) {
+  const { io } = e.w.s;
+  const now = (): Date => new Date(nowMs);
+  const cfg = await loadRsiConfig({ home: e.home });
+  if (cfg.status !== 'on') throw new Error(`rsi config off (${cfg.reason})`);
+  const a = await assembleWriteAdapters({
+    io,
+    home: e.home,
+    repoPath: cfg.repo,
+    cfg,
+    env: e.w.env,
+    now,
+    phase: 2,
+    gitSpawn: productionGitSpawn,
+    ...(headReadable ? { gitPath: () => resolveWiredGitPath() } : {}),
+  });
+  const ports: WritePorts = {
+    ...a.ports,
+    config: async () => ({ rsiOn: true }),
+    userMarker: async () => makeUserMarkerPort(io, await rsiDir(io), now),
+    outputForbidden: [],
+  };
+  const out = { o: '', e: '' };
+  const ctx = { ...ctxOf(e.w, ['resume'], out), isTty: true };
+  const code = await withRealHome(e.home, () =>
+    runAutoFamily('auto', ctx, { phase: 2, write: makeWriteHandlers(async () => ports) }),
+  );
+  return { code, out: out.o, err: out.e };
+}
+
+/** 真 `rsi auto status` 的两种输出(生产只读装配) */
+export async function autoStatus(
+  e: Ed1World,
+  nowMs: number,
+): Promise<{ doc: AutoStatusDoc; text: string }> {
+  const run = async (argv: string[]): Promise<string> => {
+    const out = { o: '', e: '' };
+    const code = await withRealHome(e.home, () =>
+      runAutoFamily('auto', ctxOf(e.w, argv, out), {
+        phase: 2,
+        ports: async (ctx) => ({ ...(await productionAutoPorts(ctx)), now: () => new Date(nowMs) }),
+      }),
+    );
+    if (code !== 0) throw new Error(`auto status 退 ${code}:${out.e}`);
+    return out.o;
+  };
+  return {
+    doc: JSON.parse(await run(['status', '--json'])) as AutoStatusDoc,
+    text: await run(['status']),
+  };
 }
 
 /** 两轮之后:仓库已建、候选在 shadow */

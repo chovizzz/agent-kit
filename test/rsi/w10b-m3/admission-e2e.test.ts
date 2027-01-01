@@ -211,7 +211,7 @@ describe('生产装配里的拒绝', () => {
     expect(await piState(w)).toMatchObject({ state: 'failed', reason: 'probe_expired' });
   });
 
-  it('e2e_production_set_reaches_admission:生产能力集合只补上尚未置真的三项 → 相位 2 下真的写出准入文件;只用生产集合 → 仍不运行', async () => {
+  it('e2e_production_set_reaches_admission:生产能力集合只补上尚未置真的两项 → 相位 2 下真的写出准入文件;只用生产集合 → 仍不运行', async () => {
     const w = await ready('m3-e2e-prod-');
     const closed = await round(w, T, { wired: RSI_PRODUCTION_WIRED_CAPS });
     expect(closed.rounds).toEqual([]);
@@ -220,7 +220,6 @@ describe('生产装配里的拒绝', () => {
       ...RSI_PRODUCTION_WIRED_CAPS,
       'agent_version_source',
       'pi_canary_variant',
-      'canary_grant_durable',
     ]);
     await round(w, T + 7 * HOUR, { wired });
     expect(await piState(w)).toMatchObject({ state: 'probing', generation: 1 });

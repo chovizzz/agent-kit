@@ -91,7 +91,9 @@ export interface ReadAdapters {
 }
 
 /** 惰性 `recorded`:第一次调用时才解析 git 路径;解析不到 → 与 `unwiredRecordedRead` 同一行为 */
-function lazyRecorded(d: AssembleReadDeps): RecordedReadPort {
+export function lazyRecorded(
+  d: Pick<AssembleReadDeps, 'gitPath' | 'gitSpawn' | 'gitDir'>,
+): RecordedReadPort {
   let port: Promise<RecordedReadPort> | undefined;
   const get = (): Promise<RecordedReadPort> =>
     (port ??= d

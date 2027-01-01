@@ -117,6 +117,42 @@ describe('汇总口径', () => {
     });
   });
 
+  it('有占用且调用方给得出百分比 → 照写;没有占用的记录时恒为 0(W0-53 M4c)', () => {
+    const r = rec('canary', {
+      transitions: [entry(1), entry(2, 'canary', '2026-11-05T00:00:00Z')],
+      deploy: { claude: 'none', pi: 'injected', codex: 'none' },
+    });
+    expect(viewOf(sources({ records: [r], budgetUsedPct: 12.5 })).budget).toEqual({
+      used_pct: 12.5,
+    });
+    expect(collectViewSnapshot(sources({ records: [r], budgetUsedPct: null })).ok).toBe(false);
+    expect(viewOf(sources({ budgetUsedPct: 12.5 })).budget).toEqual({ used_pct: 0 });
+  });
+
+  it('gate_deferred:有回滚没清完部署且有 proposed → 写条数;缺任何一个条件都不写这个键(W0-53 M4c)', () => {
+    const rolling = (
+      lifecycle: RsiLifecycleState,
+      pi: 'removal_pending' | 'none',
+    ): PersonalLifecycleRecord => ({
+      ...recordOf(9, lifecycle),
+      deploy: { claude: 'none', pi, codex: 'none' },
+    });
+    const two = [recordOf(1, 'proposed'), recordOf(2, 'proposed')];
+    const of = (records: PersonalLifecycleRecord[]) =>
+      viewOf(sources({ records, budgetUsedPct: 0 }));
+    expect(of([...two, rolling('rolling_back', 'removal_pending')]).gate_deferred).toEqual({
+      rollback_pending: 2,
+    });
+    for (const records of [
+      two,
+      [recordOf(1, 'shadow'), rolling('rolling_back', 'removal_pending')],
+      [...two, rolling('rolling_back', 'none')],
+      [...two, rolling('canary', 'removal_pending')],
+    ]) {
+      expect(of(records)).not.toHaveProperty('gate_deferred');
+    }
+  });
+
   it('保护标记:审计行 + 上一版视图接续(审计已压缩);90 日外的移除;非保护原因的行不算', () => {
     const previous = viewOf(sources({ audit: [mark(1, '2026-11-01T00:00:00Z')] }));
     const audit: RsiAuditLine[] = [

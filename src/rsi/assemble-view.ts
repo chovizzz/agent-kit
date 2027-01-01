@@ -1,6 +1,6 @@
 /**
  * `auto-view.json` 的**生产装配**(契约 §21.24 W0-22 第 7 条:写入方 = worker;口径与写入时机见 W0-52 注记)。
- * 只被生产组装处 `worker-entry.ts` import(存储核经 `assemble-personal.ts` 到达,本文件不直接引存储核);worker 经叶子端口 `WorkerViewPort` 调它(依赖倒置:`worker.ts` 不认识个人层)。
+ * 只被生产组装处 `worker-entry.ts` import(存储核经 `assemble-personal.ts` 到达,配额占用经 `assemble-worker.ts` 的 `viewBudgetPct` 取得;本文件不直接引存储核与增长装配根);worker 经叶子端口 `WorkerViewPort` 调它(依赖倒置:`worker.ts` 不认识个人层)。
  *
  * 一次 `refresh`:(调用方已持 `rsi/lock`)试取 `personal/lock` → **纯读**权威记录(零写;不恢复 journal、不改仓库)→ 由权威记录派生保护标记 → 读分组账 / 审计 / 工作副本 / 上一版视图
  * → 纯汇总 → `buildAutoView` → `writeAutoView`(每个写点复核两把锁)。
@@ -19,6 +19,7 @@ import {
   makeWorkingStore,
   readViewAudit,
 } from './assemble-personal.js';
+import { viewBudgetPct } from './assemble-worker.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
@@ -163,6 +164,14 @@ async function refreshLocked(
     audit: cls.rows,
     authorityMarks,
     previous,
+    budgetUsedPct: await viewBudgetPct(
+      {
+        cfg: config,
+        home,
+        gitDir: path.join(personalHome(io, home).repoDir, '.git'),
+      },
+      all.value,
+    ),
   });
   if (!collected.ok) return failed(collected.why);
   const built = buildAutoView(collected.snapshot);

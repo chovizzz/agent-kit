@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { RUN_ID, type Ed1World } from '../d3d/ed1-fixture.js';
+import { makeViewRefresher } from '../../../src/rsi/assemble-view.js';
 import { PI_VERSION } from '../w10b-m3/fixture.js';
 import { round } from '../w10b-m3/world.js';
 import {
@@ -17,6 +18,7 @@ import {
   T7,
   SECOND_RUN,
   atomInHead,
+  autoStatus,
   breakerReason,
   collectShadow,
   judgeSource,
@@ -103,9 +105,10 @@ describe('回滚未完成时的新候选', () => {
     await judgeSource(e, 'accept', 'second');
     seen.crashAt = 'enter:rollback_complete';
     // 连续两轮都停在同一处:第一轮由判官启动回滚,第二轮由 S1 续做
+    const view = makeViewRefresher();
     for (const at of [T5, T6]) {
       const before = seen.crashes;
-      await round(e.w, at);
+      await round(e.w, at, { view });
       expect(seen.crashes, '前提:执行器确实停在第四段入口').toBeGreaterThan(before);
       expect(first(e), '前提:回滚未完成').toMatchObject({
         lifecycle: 'rolling_back',
@@ -118,13 +121,25 @@ describe('回滚未完成时的新候选', () => {
       expect(seen.gated.at(-1)).toEqual([{ id: waiting.id, outcome: 'queued:rollback_pending' }]);
       // 整条权威记录没有变化 = 没有转移、没有终态理由
       expect(second(e)).toEqual(waiting);
+      // 状态视图在这种中间状态下照常刷新,并说得出为什么没有过闸(W0-53 M4c)
+      const s = await autoStatus(e, at);
+      expect(s.doc.auto).toMatchObject({
+        view_state: 'fresh',
+        as_of: new Date(at).toISOString(),
+        gate_deferred: { rollback_pending: 1 },
+      });
+      expect(s.doc.budget, '原子文件已删:不再算占用').toEqual({ used_pct: 0 });
+      expect(s.text).toContain('gate_deferred: rollback_pending=1\n');
     }
 
     seen.crashAt = null;
-    await round(e.w, T7);
+    await round(e.w, T7, { view });
     expect(first(e)).toMatchObject({ lifecycle: 'rolled_back', deploy: { pi: 'none' } });
     expect(await breakerReason(e)).toBeNull();
     expect(seen.gated.at(-1)).toEqual([{ id: waiting.id, outcome: 'green' }]);
     expect(second(e)).toMatchObject({ lifecycle: 'shadow' });
+    const done = (await autoStatus(e, T7)).doc;
+    expect(done.auto.gate_deferred).toEqual({ rollback_pending: 0 });
+    expect(done.pipeline?.states).toMatchObject({ rolled_back: 1, shadow: 1 });
   });
 });

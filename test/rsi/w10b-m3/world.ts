@@ -14,6 +14,7 @@ import type { AdmissionEntry } from '../../../src/rsi/canary/canary-decide.js';
 import { runHint } from '../../../src/rsi/hint.js';
 import { runHooksCommand } from '../../../src/rsi/hooks/command.js';
 import type { PersonalRound } from '../../../src/rsi/personal/stage/types.js';
+import type { WorkerViewPort } from '../../../src/rsi/worker-personal-port.js';
 import { runWorker } from '../../../src/rsi/worker.js';
 import { sessionRefFor } from '../../../src/signals/ids.js';
 import { rawUtimes } from '../../helpers/raw-links.js';
@@ -64,11 +65,11 @@ export async function hooksCmd(
   return { code, out: out.o, err: out.e };
 }
 
-/** 跑一轮真 worker;相位与能力集合是 `assembleWorkerStage` 已有的两个测试缝 */
+/** 跑一轮真 worker;相位与能力集合是 `assembleWorkerStage` 已有的两个测试缝。`view` 不给 = 不写状态视图(入口给的是 `makeViewRefresher()`) */
 export async function round(
   w: A4World,
   nowMs: number,
-  o: { phase?: number; wired?: ReadonlySet<string> } = {},
+  o: { phase?: number; wired?: ReadonlySet<string>; view?: WorkerViewPort } = {},
 ): Promise<{ rounds: PersonalRound[]; outcome: string }> {
   const real = assembleWorkerStage({
     phase: o.phase ?? 2,
@@ -81,15 +82,18 @@ export async function round(
       writeAudit: () => undefined,
       now: () => new Date(nowMs),
       nowMs: () => nowMs,
-      personal: bindWorkerPersonal({
-        eligible: () => real.eligible(),
-        run: async (ctx) => {
-          const x = await real.run(ctx);
-          rounds.push(x);
-          return x;
+      personal: bindWorkerPersonal(
+        {
+          eligible: () => real.eligible(),
+          run: async (ctx) => {
+            const x = await real.run(ctx);
+            rounds.push(x);
+            return x;
+          },
+          safetyFallback: (ctx) => real.safetyFallback(ctx),
         },
-        safetyFallback: (ctx) => real.safetyFallback(ctx),
-      }),
+        ...(o.view === undefined ? [] : [o.view]),
+      ),
     }),
   );
   return { rounds, outcome: r.kind === 'ran' ? r.outcome : r.kind };

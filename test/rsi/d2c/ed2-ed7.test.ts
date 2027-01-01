@@ -22,7 +22,11 @@ import { readCanaryDoc } from '../../../src/rsi/canary/permit-read.js';
 import type { RevocationRead } from '../../../src/rsi/personal/candidate-ports.js';
 import { D2B_GROWTH_STAGE, makeGrowthClaim } from '../../../src/rsi/personal/growth/claim.js';
 import { makeGrantPassMint } from '../../../src/rsi/personal/growth/grant-mint.js';
-import { deployViaApply, runGrantStep } from '../../../src/rsi/personal/growth/grant-step.js';
+import {
+  canaryReadOf,
+  deployViaApply,
+  runGrantStep,
+} from '../../../src/rsi/personal/growth/grant-step.js';
 import { makeGrowthReaders } from '../../../src/rsi/personal/growth/readers.js';
 import type { GrowthReaderSources } from '../../../src/rsi/personal/growth/readers.js';
 import { newRoundFacts } from '../../../src/rsi/personal/growth/round-facts.js';
@@ -149,15 +153,7 @@ async function build(o: Partial<Knobs> = {}) {
         const r = await store.readAll();
         return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
       },
-      readCanary: async (c) => {
-        const doc = await readCanaryDoc(cw.rsi);
-        if (doc.kind === 'unreadable') return { kind: 'unreadable' };
-        return doc.kind === 'ok' &&
-          doc.value.candidate_id === c.id &&
-          doc.value.content_sha256 === c.content_sha256
-          ? { kind: 'match', agents: doc.value.agents_inject }
-          : { kind: 'none' };
-      },
+      readCanary: async (c) => canaryReadOf(await readCanaryDoc(cw.rsi), c),
       mintGrant: async (c) => {
         const m = await mint.mintGrant(c);
         if (!m.ok) return m;

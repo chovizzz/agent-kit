@@ -353,6 +353,8 @@ describe('D3c 架构门', () => {
       'audit_appender',
       'audit_compaction',
       'audit_sweep',
+      // W10b M4c(W0-53 占位):暂停解除后重授
+      'canary_grant_durable',
       'creation_ready_real',
       // W10b M4b(W0-53 占位):常驻占用
       'deployed_residents',

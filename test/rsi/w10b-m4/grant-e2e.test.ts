@@ -7,14 +7,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
-import { RUN_ID, type Ed1World } from '../d3d/ed1-fixture.js';
+import { RUN_ID, gitIn, type Ed1World } from '../d3d/ed1-fixture.js';
 import { PI_VERSION, caught } from '../w10b-m3/fixture.js';
-import { HOUR, hintText, putAdmission, round } from '../w10b-m3/world.js';
+import { HOUR, hintText, piState, putAdmission, round } from '../w10b-m3/world.js';
 import {
   T3,
   T4,
   T5,
   T6,
+  T7,
   SECOND_RUN,
   admitPi,
   breakerReason,
@@ -159,17 +160,46 @@ describe('真实授予', () => {
     expect(await hintText(e.w, T6 + HOUR, 6)).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
   });
 
-  it('e2e_pause_mutes:授予后出现暂停标记 → 下一轮静音;撤掉标记后静音不自动恢复(**现状,不是期望**:恢复规则待定,见 W0-53 M4b 实现登记)', async () => {
+  it('e2e_pause_regrant:授予后出现暂停标记 → 下一轮静音,暂停期间零授予;撤掉标记后的下一轮重授,内容同暂停前;之后的健康轮不动文件', async () => {
     const e = await ready('m4-pause-');
     await round(e.w, T3);
-    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject({ agents_inject: ['pi'] });
+    const before = JSON.parse((await canaryText(e)) as string) as CanaryDoc;
+    expect(before).toMatchObject({ agents_inject: ['pi'], p_by_agent: { pi: 0.5 }, generation: 1 });
+    const shown = `\n${before.content_sha12}\n${before.body}\n`;
+
     await pause(e);
     await round(e.w, T4);
-    const muted = { agents_inject: [], p_by_agent: {}, generation: 2 };
-    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject(muted);
-    await unpause(e);
+    const muted = await canaryText(e);
+    expect(JSON.parse(muted as string)).toEqual({
+      ...before,
+      agents_inject: [],
+      p_by_agent: {},
+      generation: 2,
+    });
+    expect(await hintText(e.w, T4 + HOUR, 7)).not.toContain(before.body);
     await round(e.w, T5);
-    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject(muted);
+    expect(lastDenied()).toContainEqual({ op: 'grant', code: 'paused' });
+    expect(await canaryText(e), '暂停期间多轮:文件不再变').toBe(muted);
+    // 重授的前置:候选仍在 canary,准入仍有效,部署状态仍是 injected
+    const head = gitIn(e, ['rev-parse', 'HEAD']);
+    expect(theRecord(e)).toMatchObject({ lifecycle: 'canary', deploy: { pi: 'injected' } });
+    expect((await piState(e.w))?.state).toBe('admitted');
+
+    await unpause(e);
+    const r = await round(e.w, T6);
+    expect(r.rounds.flatMap((x) => x.faults)).toEqual([]);
+    expect(lastDenied()).toEqual([]);
+    const back = await canaryText(e);
+    expect(JSON.parse(back as string)).toEqual({ ...before, generation: 3 });
+    expect(gitIn(e, ['rev-parse', 'HEAD']), '没有第二次 deploy_inject 提交').toBe(head);
+    expect(await hintText(e.w, T6 + HOUR, 8)).toContain(shown);
+
+    for (const at of [T7, T7 + 7 * HOUR]) {
+      const h = await round(e.w, at);
+      expect(h.rounds.flatMap((x) => x.faults)).toEqual([]);
+      expect(await canaryText(e)).toBe(back);
+    }
+    expect(await hintText(e.w, T7 + 8 * HOUR, 9)).toContain(shown);
   });
 });
 

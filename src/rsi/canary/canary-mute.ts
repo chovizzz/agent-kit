@@ -15,7 +15,7 @@ export interface CanaryMuteDeps {
   locks: { rsi: HeldLock };
 }
 
-/** `AUTO_PAUSE` / 熔断:置为不注入(`generation + 1`)。无现有有效文件 = 无事可做。返回是否写了 */
+/** `AUTO_PAUSE` / 熔断:置为不注入(`generation + 1`)。无现有有效文件 = 无事可做。返回是否写了。静音后的文件 = 候选待授予(`canaryReadOf`),停用原因全部消失后由授予子步重授 */
 export async function muteCanary(d: CanaryMuteDeps): Promise<boolean> {
   await d.locks.rsi.assertHeld();
   const cur = await readCanaryDoc(d.rsiDir);

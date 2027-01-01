@@ -80,6 +80,7 @@ describe('键集合与文本 / JSON 形状', () => {
         'protection_marks',
         'rollback_stalled_truncated',
         'protection_marks_truncated',
+        'gate_deferred',
         'breaker_marker',
       ].sort(),
     );
@@ -92,7 +93,8 @@ describe('键集合与文本 / JSON 形状', () => {
       a['protection_marks'],
       a['rollback_stalled_truncated'],
       a['protection_marks_truncated'],
-    ]).toEqual([null, null, null, null, null, null]);
+      a['gate_deferred'],
+    ]).toEqual([null, null, null, null, null, null, null]);
     expect([j['pipeline'], j['budget'], j['cost'], j['canary'], j['last_rollback']]).toEqual([
       null,
       null,
@@ -121,6 +123,16 @@ describe('键集合与文本 / JSON 形状', () => {
     expect(t.code).toBe(0);
     expect(t.out).toContain('view: state=fresh');
     expect(t.out).toContain('pipeline: shadow=1');
+  });
+
+  it('gate_deferred(W0-53 M4c):视图里有推迟 → 条数照出,文本多一行;视图没有这个键 → 0,文本没有这一行', async () => {
+    const line = 'gate_deferred: rollback_pending=2\n';
+    const w = makeWorld({ view: rawView(viewOf({ gate_deferred: { rollback_pending: 2 } })) });
+    expect((await docOf(w)).auto.gate_deferred).toEqual({ rollback_pending: 2 });
+    expect((await run(w, { json: false })).out).toContain(line);
+    const none = makeWorld({ view: rawView(viewOf()) });
+    expect((await docOf(none)).auto.gate_deferred).toEqual({ rollback_pending: 0 });
+    expect((await run(none, { json: false })).out).not.toContain('gate_deferred');
   });
 
   it('profile_effective:相位 < V3 恒为 lite,相位 ≥ V3 取配置值', async () => {

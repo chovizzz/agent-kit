@@ -24,6 +24,8 @@ export interface ViewSources {
   authorityMarks: readonly RsiAuditLine[];
   /** 上一版合法视图(缺失 / 损坏 = `null`):审计压缩会删掉旧行,90 日内的保护标记从这里接续 */
   previous: AutoView | null;
+  /** 有记录占用渲染预算时的自动配额占用百分比;`null` / 不给 = 算不出来 */
+  budgetUsedPct?: number | null;
 }
 
 export type ViewCollect =
@@ -55,12 +57,13 @@ function groupCountsOf(
 }
 
 export function collectViewSnapshot(x: ViewSources): ViewCollect {
-  // V1 没有占用渲染预算的候选(deploy 维度转移不存在),所以占用恒可算出 0;出现占用 = 本汇总器不支持,宁可不产出也不写 0
+  // 没有占用渲染预算的记录 → 占用是算出来的 0;有占用就要调用方给出实际占用,给不出 = 不产出,不写 0
   const occupied = x.records.some(
     (r) => r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
   );
+  const budgetUsedPct = occupied ? (x.budgetUsedPct ?? null) : 0;
   // MUTATION-ANCHOR: view-budget-fail-closed
-  if (occupied) return { ok: false, why: 'budget_unavailable' };
+  if (budgetUsedPct === null) return { ok: false, why: 'budget_unavailable' };
 
   const counts = groupCountsOf(x.ledger);
   const groupCounts = new Map<string, { treat: number; control: number }>();
@@ -86,7 +89,7 @@ export function collectViewSnapshot(x: ViewSources): ViewCollect {
       recordOid: x.recordOid,
       records: x.records,
       groupCounts,
-      budgetUsedPct: 0,
+      budgetUsedPct,
       cost: { injectedBytesMean: observed === 0 ? 0 : bytes / observed, s2Count },
       protectionMarks: [
         ...marksOfAudit(x.audit),

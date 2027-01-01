@@ -58,6 +58,7 @@ import { decideShadowStep, pickPromotionHead } from './transition.js';
 import {
   evaluationSlotOccupied,
   isTerminalLifecycle,
+  rollbackPending,
   queueExpired,
   utcDay,
   type TransitionCtx,
@@ -156,14 +157,6 @@ function judgeBlockedIds(rep: unknown): string[] | null {
   }
   return ids;
 }
-
-/**
- * 该记录的回滚还没清完部署(W0-53 M4b 登记):原子文件可能已从私有仓库删掉,而 `deploy` 仍占配额,此时常驻占用算不出来。
- * 这是回滚的正常中间状态,不是闸故障。两个条件须同时成立:已注入(`injected`)记录的文件缺失 / 哈希不符仍走 `gate_internal`。
- */
-const rollbackPending = (r: PersonalLifecycleRecord): boolean =>
-  r.lifecycle === 'rolling_back' &&
-  [r.deploy.claude, r.deploy.pi, r.deploy.codex].includes('removal_pending');
 
 const byId = (a: { id: string }, b: { id: string }): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
