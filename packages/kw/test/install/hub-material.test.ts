@@ -14,6 +14,7 @@ import {
   HUB_REPO_URL,
   buildMaterial,
   checkMaterial,
+  hubFiles,
   lsRemoteArgs,
   materialDir,
   npmViewArgs,
@@ -402,6 +403,14 @@ describe('缺省(namespace 已注册):不生成 PROMOTION.json', () => {
     expect([...plain.keys()].sort()).toEqual(ROUTINE);
     expect(check(plain, { firstRegistration: false })).toEqual([]);
     expect(check(material(), { firstRegistration: false })).toContain('files:extra:PROMOTION.json');
+  });
+
+  it('只有布尔 true 才算首次注册:别的真值一律按更新版本的文件集合', () => {
+    const loose = hubFiles as (v: unknown) => readonly string[];
+    expect([...loose(true)].sort()).toEqual(['PROMOTION.json', ...ROUTINE]);
+    for (const v of [1, 'true', 'false', {}, []]) {
+      expect([...loose(v)].sort(), JSON.stringify(v)).toEqual(ROUTINE);
+    }
   });
 
   it('缺省生成恰为三个文件,回读与 --check 都通过', () => {
