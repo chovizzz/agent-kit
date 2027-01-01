@@ -54,6 +54,7 @@ describe('residents:已有已部署记录', () => {
   });
 
   it.each<[string, Partial<GateGlobalDeps>]>([
+    ['分类没有配额口径', { records: async () => [deployed({ category: 'method' })] }],
     ['文件不在', { atomText: async () => null }],
     [
       '文件读不出',

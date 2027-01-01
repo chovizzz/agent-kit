@@ -55,11 +55,15 @@ export interface GateGlobalDeps {
   readonly atomText: (rec: PersonalLifecycleRecord) => Promise<string | null>;
 }
 
-/** 一条已部署记录的配额占用内容。文件不在 / 读不出 / 解析不了 / 内容哈希与记录不符 = 抛 `internal`;失锁类错误原样上抛 */
+/** 一条已部署记录的配额占用内容。分类没有对应的配额口径 / 文件不在 / 读不出 / 解析不了 / 内容哈希与记录不符 = 抛 `internal`;失锁类错误原样上抛 */
 async function residentOf(
   rec: PersonalLifecycleRecord,
   atomText: GateGlobalDeps['atomText'],
 ): Promise<ResidentAuto> {
+  const { category } = rec;
+  if (category !== 'rule' && category !== 'pitfall') {
+    throw new RsiFailClosedError('internal', 'resident category has no quota class');
+  }
   let text: string | null;
   try {
     text = await atomText(rec);
@@ -74,7 +78,7 @@ async function residentOf(
     throw new RsiFailClosedError('internal', 'resident atom hash mismatch');
   }
   const { do: doText, why, verify } = atom.body;
-  return { category: rec.category, title: atom.fm.title, do: doText, why, verify };
+  return { category, title: atom.fm.title, do: doText, why, verify };
 }
 
 export function makeGateGlobalInputs(d: GateGlobalDeps): GateGlobalInputs {
