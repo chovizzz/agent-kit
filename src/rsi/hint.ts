@@ -14,6 +14,7 @@
  *
  * `--canary`(R21-6.2 / R21-6.10 / R21-6.11,V1b):`--agent <id> --format <f> --canary`(必须带 `--format`;纯文本模式不走矩阵)。读集合再追加 `.state/rsi/{canary.json,
  * canary-admission.json,AUTO_PAUSE,AUTO_PAUSE_BREAKER}` 与 HOME 侧 `rsi-personal/revocations.jsonl`(只读,见 `canary/permit-read.ts`);唯一多出的写入是分组账一行(`O_APPEND` + `fsync`)与探针票占用文件。
+ * 判定走到需要 agent 版本的两处时(W0-53 第 2 条),经 `agent-version-source.ts` 起至多一个受限的 `<agent> --version` 子进程(形态 B 改为只读 `.state/rsi/agent-versions.json`);取值之后、第一次写之前再查一次预算。
  * 周报行(R21-13.2):自动循环有效时,每个 UTC 周(周一起)第一次要输出计数行时改出周报行(替换,仍 ≤ 200 字节);
  * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 / 陈旧 / 读超预算 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
  * 视图只在计数行已过去重、canary 部分已完成、本周标记不在时才读(见 {@link withWeekly}),所以读得慢或读失败都丢不掉已算出的计数行与 canary 部分。
@@ -51,9 +52,14 @@ import {
   type RsiProjectIndex,
   type RsiState,
 } from '../contracts/rsi.js';
-import { getRealHome, type WriteAudit } from '../io/paths.js';
+import { getExecPath, getRealHome, type WriteAudit } from '../io/paths.js';
 import { lstat } from '../io/read-fs.js';
 import { createExclusive, mkdirp } from '../io/safe-fs.js';
+import {
+  makeAgentVersionSource,
+  memoizeAgentVersion,
+  type AgentVersionSource,
+} from './agent-version-source.js';
 import type { AttributionProbe, IndexStatus } from './attribution.js';
 import { interpretView } from './auto/read/view-read.js';
 import { isAutoLoopEffective, resolveAutoConfig } from './auto-config.js';
@@ -95,8 +101,8 @@ export interface RunHintDeps {
   randomBytes?: (n: number) => Uint8Array;
   phase?: number;
   home?: string;
-  /** 当前 agent 版本;`null` = 现算不出(契约未给 hint 的取版本方式,缺省恒为 null → 探针与准入一律 fail-closed) */
-  agentVersion?: (agent: RsiAgentId) => string | null;
+  /** 当前 agent 版本;`null` = 取不到(探针与准入一律 fail-closed)。缺省 = `agent-version-source.ts` 的生产组装;惰性,一次调用至多取一次 */
+  agentVersion?: AgentVersionSource['current'];
 }
 
 /** 计数显示:`min(n, 9999)`,超过写 `9999+`(R20-3.3.2) */
@@ -468,6 +474,12 @@ export async function runHint(argv: readonly string[], deps: RunHintDeps = {}): 
     if (c.canary !== null) {
       // `--canary`(R21-6.2):不受 30 分钟去重约束;与计数行独立判定。canary 部分只在账行落盘之后才返回文本(未落账不注入)
       const shape = PRODUCTION_SHAPES[c.agent];
+      const agentVersion =
+        deps.agentVersion ??
+        makeAgentVersionSource({
+          pathEnv: getExecPath(env),
+          cache: { role: 'hint', rsiDir: c.canary.rsiDir, now },
+        }).current;
       canaryOut = await runCanaryPart({
         io: c.io,
         rsiDir: c.canary.rsiDir,
@@ -476,7 +488,7 @@ export async function runHint(argv: readonly string[], deps: RunHintDeps = {}): 
         phase: deps.phase ?? BUILT_PHASE,
         policyFp: c.canary.policyFp,
         shapeVersion: shape.shape_version,
-        agentVersion: (deps.agentVersion ?? ((): null => null))(c.agent),
+        agentVersion: memoizeAgentVersion(() => agentVersion(c.agent)),
         nowMs: now().getTime(),
         port: makePermitPort(c.canary.rsiDir, deps.home ?? getRealHome(env)),
         now,
