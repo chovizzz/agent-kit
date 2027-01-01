@@ -33,8 +33,66 @@ const startsWithThrow = (st: ts.Statement): boolean =>
   ts.isThrowStatement(st) ||
   (ts.isBlock(st) && st.statements[0] !== undefined && ts.isThrowStatement(st.statements[0]));
 
+/** 所在的**顶层函数声明**名(嵌套在它里面的箭头函数也算它);不在任何顶层函数里 = `<top>` */
+function topFnOf(n: ts.Node): string {
+  for (let p: ts.Node = n; !ts.isSourceFile(p); p = p.parent) {
+    if (ts.isSourceFile(p.parent) && ts.isFunctionDeclaration(p)) return p.name?.text ?? '<top>';
+  }
+  return '<top>';
+}
+
+/** 登记的只减影响写者(W0-53 第 4.2 条):文件 → 函数;不在表里的直写照旧报出,表里的另由 {@link reducingProblems} 核对写法 */
+const REDUCING: Readonly<Record<string, readonly string[]>> = {
+  'src/rsi/canary/admission-write.ts': ['revokeAdmission'],
+};
+const REVOKE_PLAN = 'constplan=planAdmission({...inputs,autoLoopEffective:false,current});';
+const REVOKE_GUARD = "!plan.changes.every((c)=>c.to==='failed')";
+/**
+ * 只减影响写者的写法核对:恰一处写、恰 5 个实参;写之前的**顶层**语句里先有强制 `autoLoopEffective: false` 的判定,
+ * 再有 `if (!plan.changes.every((c) => c.to === 'failed')) throw …`。
+ */
+export function reducingProblems(sf: ts.SourceFile, name: string): string[] {
+  const fn = findFn(sf, name);
+  if (fn?.body === undefined) return [`${name}:函数不存在`];
+  const st = fn.body.statements;
+  const out: string[] = [];
+  const flat = (n: ts.Node): string => n.getText(sf).replace(/\s+/g, '');
+  const at = st.findIndex((s) => flat(s).includes('writeRsiFileAtomic'));
+  const w = st[at];
+  const call =
+    w !== undefined && ts.isExpressionStatement(w) && ts.isAwaitExpression(w.expression)
+      ? w.expression.expression
+      : undefined;
+  if (
+    flat(fn.body).split('writeRsiFileAtomic').length !== 2 ||
+    call === undefined ||
+    !ts.isCallExpression(call) ||
+    call.expression.getText(sf) !== 'writeRsiFileAtomic' ||
+    call.arguments.length !== 5
+  ) {
+    out.push(`${name}:不是恰一处顶层的 5 实参写`);
+  }
+  const plan = st.findIndex((s) => flat(s) === REVOKE_PLAN);
+  const guard = st.findIndex(
+    (s) =>
+      ts.isIfStatement(s) &&
+      flat(s.expression) === REVOKE_GUARD &&
+      startsWithThrow(s.thenStatement),
+  );
+  if (plan < 0) out.push(`${name}:判定没有强制 autoLoopEffective: false`);
+  if (guard < 0 || guard < plan || guard > at) {
+    out.push(`${name}:写之前没有「全部变更 to === 'failed'」的断言`);
+  }
+  return out;
+}
+
 /** 问题列表;空 = 合规 */
-export function recheckProblems(sf: ts.SourceFile, name: string, method: string): string[] {
+export function recheckProblems(
+  sf: ts.SourceFile,
+  name: string,
+  method: string,
+  reducing: readonly string[] = [],
+): string[] {
   const fn = findFn(sf, name);
   if (fn?.body === undefined) return [`${name}:函数不存在`];
   const out: string[] = [];
@@ -183,7 +241,7 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
         out.push(
           `${name}:writeRsiFileAtomic 被引用但不是直接调用(别名 / 传参 / .call):${par.getText(sf).slice(0, 40)}`,
         );
-      } else if (!insideFn(n)) {
+      } else if (!insideFn(n) && !reducing.includes(topFnOf(n))) {
         out.push(`${name}:受检函数之外直接调用 writeRsiFileAtomic(无复核回调的写路径)`);
       } else {
         checkCall(par);
@@ -208,9 +266,38 @@ describe('D2b 汇点提交前复核:AST 门', () => {
   for (const s of passParam) {
     it(`${s.fn}:第四条语句核对复核端口;writeRsiFileAtomic 强制传入经 d.recheck 的第 6 实参`, () => {
       const sf = parse(s.file, readTextSync(path.join(ROOT, s.file)));
-      expect(recheckProblems(sf, s.fn, METHOD[s.fn] ?? '?')).toEqual([]);
+      expect(recheckProblems(sf, s.fn, METHOD[s.fn] ?? '?', REDUCING[s.file] ?? [])).toEqual([]);
     });
   }
+
+  it('revokeAdmission(只减影响、不带复核):恰一处写,写前强制循环不有效并断言全部变更为 failed;登记表只有它', () => {
+    const file = 'src/rsi/canary/admission-write.ts';
+    const outside = 'stepAdmission:受检函数之外直接调用 writeRsiFileAtomic(无复核回调的写路径)';
+    expect(REDUCING).toEqual({ [file]: ['revokeAdmission'] });
+    const text = readTextSync(path.join(ROOT, file));
+    expect(reducingProblems(parse(file, text), 'revokeAdmission')).toEqual([]);
+    // 不登记时同一文件会被复核门报出(放行只因登记,不是门变松)
+    expect(recheckProblems(parse(file, text), 'stepAdmission', 'admission')).toEqual([outside]);
+    // 第三个函数直写:登记了 revokeAdmission 也照样报出
+    const third = `${text}\nexport async function sneak(d: D) { await writeRsiFileAtomic(d.io, d.rsiDir, 'n', 't', []); }\n`;
+    expect(
+      recheckProblems(parse(file, third), 'stepAdmission', 'admission', REDUCING[file]),
+    ).toEqual([outside]);
+    // 负例:去掉断言 / 断言改松 / 没有写 / 两处写 / 不强制循环不有效
+    const mut = (from: string, to: string): string[] => {
+      expect(text.split(from).length - 1, from).toBe(1);
+      return reducingProblems(parse(file, text.replace(from, to)), 'revokeAdmission');
+    };
+    const guard =
+      "  if (!plan.changes.every((c) => c.to === 'failed')) throw new RsiFailClosedError('internal');\n";
+    const write =
+      '  await writeRsiFileAtomic(d.io, d.rsiDir, CANARY_FILES.admission, text, held);\n';
+    expect(mut(guard, '')).toHaveLength(1);
+    expect(mut("c.to === 'failed'", "c.to !== 'admitted'")).toHaveLength(1);
+    expect(mut(write, '')).not.toEqual([]);
+    expect(mut(write, write + write)).not.toEqual([]);
+    expect(mut(' autoLoopEffective: false,', '')).not.toEqual([]);
+  });
 
   it('正向对照:不传第 6 实参 / undefined / 非函数 / 回调不经端口 / 空拒绝分支 / if(false) 跳过 / 不核回执 / 回执核对分支为空 / 缺端口核对 / 别名写与合规直调并存 等 → 都被报出', () => {
     const IMPORT = "import { writeRsiFileAtomic } from './atomic-write.js';\n";

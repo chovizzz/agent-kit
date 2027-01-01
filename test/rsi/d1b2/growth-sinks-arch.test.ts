@@ -719,14 +719,16 @@ export function writeExits(file: string, text: string): WriteExit[] {
 }
 
 /**
- * 冻结的写出口白名单(`<文件>:<函数>:<种类>`)。登记汇点自身 + 两个**只减影响**的写者(理由随条):
+ * 冻结的写出口白名单(`<文件>:<函数>:<种类>`)。登记汇点自身 + 三个**只减影响**的写者(理由随条):
  *  - `canary-mute.ts:muteCanary`:熔断 / AUTO_PAUSE 把 canary.json 置为不注入(`agents_inject = []`),只减少影响;
  *  - `canary-mute.ts:removeCanary`:撤销路径删缓存文件(只收紧);
+ *  - `admission-write.ts:revokeAdmission`(W0-53 第 4.2 条):只把准入条目变成 `failed`(写前断言全部变更的 `to === 'failed'`,由 `d2b/sink-recheck-arch.test.ts` 钉住);
  *  - `candidate-apply.ts:applyIn`:`applyEvent` 的内部实现,钩子只来自 `claimed.hook`(上一个用例钉住)。
  */
 const REDUCING_WRITERS: readonly string[] = [
   'src/rsi/canary/canary-mute.ts:muteCanary:canary_write',
   'src/rsi/canary/canary-mute.ts:removeCanary:canary_write',
+  'src/rsi/canary/admission-write.ts:revokeAdmission:canary_write',
   'src/rsi/personal/candidate-apply.ts:applyIn:hooked_commit',
 ];
 const REGISTERED_EXITS: readonly string[] = [

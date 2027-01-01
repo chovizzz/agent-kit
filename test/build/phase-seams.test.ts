@@ -73,6 +73,8 @@ const SEAM_DECLS: Registry = [
   ['src/contracts/rsi-phase-caps.ts#missingPhaseCaps.wired?', 1],
   ['src/contracts/rsi.ts#capabilityAvailable.phase?', 1],
   ['src/contracts/rsi.ts#phaseAtLeast.phase?', 1],
+  // W10b M3(W0-53 第 4 条):准入输入收集器与它的生产来源收到的是 `GrowthAssemblyDeps.phase` 同一份
+  ['src/rsi/assemble-admission.ts#AdmissionSourceDeps.phase', 1],
   ['src/rsi/assemble-growth.ts#GrowthAssemblyDeps.phase', 1],
   ['src/rsi/assemble-growth.ts#GrowthAssemblyDeps.wired', 1],
   ['src/rsi/assemble-personal.ts#PersonalToolkit.phase', 2],
@@ -89,12 +91,18 @@ const SEAM_DECLS: Registry = [
   ['src/rsi/auto/entry.ts#AutoEntryDeps.phase?', 1],
   ['src/rsi/auto/entry.ts#prepare.phase', 1],
   ['src/rsi/auto/git-path.ts#resolveWiredGitPath.wired?', 1],
+  // W10b M3(W0-53 第 4.5 条):安装变体与重装提示;生产调用点都不另给相位(前者取缺省,后者取 `AutoStatusOpts.phase`)
+  ['src/rsi/auto/hook-action.ts#loopDir.phase', 1],
+  ['src/rsi/auto/hook-action.ts#makeVariantOf.phase?', 1],
+  ['src/rsi/auto/hook-action.ts#readHookActions.phase', 1],
+  ['src/rsi/auto/read/ports.ts#AutoReadPorts.phase', 1],
   ['src/rsi/auto/read/status-keys.ts#AutoStatusKeys.phase', 1],
   ['src/rsi/auto/read/status-keys.ts#autoStatusKeys.phase?', 1],
   ['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase?', 1],
   ['src/rsi/auto/read/status.ts#AutoStatusDoc.phase', 1],
   ['src/rsi/auto/read/status.ts#AutoStatusOpts.phase', 1],
   ['src/rsi/auto/read/status.ts#computeAutoStatus.phase', 1],
+  ['src/rsi/canary/admission-inputs.ts#AdmissionReadPorts.phase', 1],
   ['src/rsi/canary/admission-plan.ts#AdmissionPlanInput.phase', 1],
   ['src/rsi/canary/canary-decide.ts#DecideInput.phase', 1],
   ['src/rsi/hint.ts#RunHintDeps.phase?', 1],
@@ -169,7 +177,12 @@ const ENTRY_SITES: Registry = [
   ['src/rsi/auto/deps-write.ts#assembleWriteAdapters({phase: opts.phase ?? BUILT_PHASE})', 2],
   ['src/rsi/auto/deps-write.ts#resolveWiredGitPath()', 1],
   ['src/rsi/auto/deps.ts#resolveWiredGitPath()', 1],
+  [
+    'src/rsi/auto/hook-action.ts#isAutoLoopEffective(confirmed, resolveAutoConfig(config), phase)',
+    1,
+  ],
   ['src/rsi/auto/read/status-keys.ts#offAutoKeys(phase)', 1],
+  ['src/rsi/canary/admission-inputs.ts#isAutoLoopEffective(confirmed, auto, p.phase)', 1],
   [
     'src/rsi/hint.ts#isAutoLoopEffective(true, resolveAutoConfig(config), deps.phase ?? BUILT_PHASE)',
     // 周报资格(R21-13.2)与 canary 部分各一处,实参相同
@@ -198,6 +211,7 @@ const DEFAULT_EXPRS: Registry = [
   ['src/rsi/auto/deps-write.ts#opts.phase ?? BUILT_PHASE', 2],
   ['src/rsi/auto/entry.ts#deps.phase ?? BUILT_PHASE', 1],
   ['src/rsi/auto/git-path.ts#resolveWiredGitPath.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/rsi/auto/hook-action.ts#makeVariantOf.phase=BUILT_PHASE', 1],
   ['src/rsi/auto/read/status-keys.ts#a.phase ?? BUILT_PHASE', 1],
   ['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=BUILT_PHASE', 1],
   ['src/rsi/hint.ts#deps.phase ?? BUILT_PHASE', 3],
