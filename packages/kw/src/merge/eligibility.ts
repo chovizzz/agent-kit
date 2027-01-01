@@ -72,6 +72,12 @@ function weakest(copies: readonly IssuedRecord[], rec: IssuedRecord): RecordView
   };
 }
 
+/** 派生结果交出去之前冻结:丢源检查与合并共用同一份,任一方改动都会影响另一方。`rec` 是已签记录,不动它。 */
+const frozen = (v: RecordView): RecordView => {
+  Object.freeze(v.blocks);
+  return Object.freeze(v);
+};
+
 export function resolveEligibility(records: readonly IssuedRecord[]): Eligibility {
   const byId = new Map<string, IssuedRecord[]>();
   for (const r of records) {
@@ -87,13 +93,19 @@ export function resolveEligibility(records: readonly IssuedRecord[]): Eligibilit
     const rep = copies.reduce((a, b) => (canonicalJson(b) < canonicalJson(a) ? b : a));
     // MUTATION-ANCHOR: M-CUR-EXPLICIT-PASS(严格来源也合成最弱 -> 全 explicit 的丢源与合并结果与 kw-merge-1 不同)
     if (!copies.some(fromStated)) {
-      issued.push(...copies.map(asIs));
-      unique.push(asIs(rep));
+      issued.push(...copies.map((c) => frozen(asIs(c))));
+      unique.push(frozen(asIs(rep)));
       continue;
     }
-    const v = weakest(copies, rep);
+    const v = frozen(weakest(copies, rep));
     issued.push(v);
     unique.push(v);
   }
-  return { issued, unique, mismatched: unique.filter((v) => v.mismatch).length };
+  const mismatched = unique.filter((v) => v.mismatch).length;
+  // MUTATION-ANCHOR: M-CUR-ELIGIBILITY-FROZEN
+  return Object.freeze({
+    issued: Object.freeze(issued),
+    unique: Object.freeze(unique),
+    mismatched,
+  });
 }

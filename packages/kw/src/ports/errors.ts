@@ -97,6 +97,36 @@ export const EXIT_CODE_OF = {
 
 export type KwErrorCode = keyof typeof EXIT_CODE_OF;
 
+/** `E_BACKEND_IO` 的 `reason` 封闭枚举:各传输实现实际抛出的那些词。发布中止结局只透传表内值。 */
+export const BACKEND_IO_REASONS = [
+  'alloc_unconfirmed',
+  'api_shape',
+  'auth',
+  'closed',
+  'head_unstable',
+  'http',
+  'killed',
+  'list_shape',
+  'marker_unconfirmed',
+  'network',
+  'no_bucket',
+  'no_etag',
+  'probe_unconfirmed',
+  'session_lost',
+  'ssh',
+  'throttled',
+  'timeout',
+  'verify_shape',
+  'write_unconfirmed',
+] as const;
+export type BackendIoReason = (typeof BACKEND_IO_REASONS)[number] | 'unclassified';
+
+/** 表外(含缺失、非字符串;远端帧送来的词也走这里)一律归到固定值,不回显原值。 */
+export function backendIoReason(r: unknown): BackendIoReason {
+  // MUTATION-ANCHOR: M-PUB-IO-REASON
+  return BACKEND_IO_REASONS.find((x) => x === r) ?? 'unclassified';
+}
+
 export type ErrorDetail = Record<string, string | number | boolean>;
 
 export class KwError extends Error {

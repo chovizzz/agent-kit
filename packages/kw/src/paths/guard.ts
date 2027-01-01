@@ -211,3 +211,6 @@ export function assertNoOverlap(out: string, roots: readonly string[], what: str
     if (overlaps(out, r)) throw new KwError('E_PATH_OVERLAP', { what });
   }
 }
+
+/** 包目录:CLI 入口文件在 `<包>/{src,dist}/cli/` 下,往上两级。进程装配与安装形态用例共用这一处推导。 */
+export const packageRootOf = (entryFile: string): string => join(dirname(entryFile), '..', '..');

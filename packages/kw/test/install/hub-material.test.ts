@@ -56,11 +56,11 @@ const registryFor = (tgz: Uint8Array): HubRegistry => ({
 });
 
 const material = (): Map<string, Buffer> =>
-  buildMaterial({ tgz: TGZ, version: VERSION, commit: COMMIT });
+  buildMaterial({ tgz: TGZ, version: VERSION, commit: COMMIT, firstRegistration: true });
 
 const check = (
   files: Map<string, Buffer>,
-  o: { tgz?: Buffer; version?: string; registry?: HubRegistry } = {},
+  o: { tgz?: Buffer; version?: string; registry?: HubRegistry; firstRegistration?: boolean } = {},
 ): string[] =>
   checkMaterial({
     files,
@@ -68,6 +68,7 @@ const check = (
     version: o.version ?? VERSION,
     registry: o.registry ?? registryFor(TGZ),
     rules: RULES,
+    firstRegistration: o.firstRegistration ?? true,
   }).problems;
 
 const editJson = (
@@ -148,7 +149,12 @@ describe('M-DIST-HUB-SKILL-DIGEST:材料与已发布 tgz 同源', () => {
   });
   it('负例:本地另打的 tgz 不是 registry 上那份字节', () => {
     const other = tgzWith(`${SKILL}\n`);
-    const files = buildMaterial({ tgz: other, version: VERSION, commit: COMMIT });
+    const files = buildMaterial({
+      tgz: other,
+      version: VERSION,
+      commit: COMMIT,
+      firstRegistration: true,
+    });
     expect(check(files, { tgz: other })).toEqual(['version:tgz_not_published']);
   });
   it('负例:摘要不符的 tgz 不解包(连不是 gzip 的字节也只停在摘要门),命令不写任何文件', () => {
@@ -234,7 +240,7 @@ describe('M-DIST-HUB-SCAN:材料全文过公开扫描', () => {
   });
   it('负例:已发布的技能本身含私有路径,同源也照样判红', () => {
     const tgz = tgzWith(`${SKILL}\n${PRIVATE_PATH}\n`);
-    const files = buildMaterial({ tgz, version: VERSION, commit: COMMIT });
+    const files = buildMaterial({ tgz, version: VERSION, commit: COMMIT, firstRegistration: true });
     expect(check(files, { tgz, registry: registryFor(tgz) })).toEqual([
       ['scan', 'private_path', 'SKILL.md'].join(':'),
     ]);
@@ -302,7 +308,7 @@ describe('命令外壳', () => {
     });
     return { code, written, err, out };
   };
-  const argv = ['--tgz', 'kw.tgz', '--version', VERSION, '--out', 'o'];
+  const argv = ['--tgz', 'kw.tgz', '--version', VERSION, '--out', 'o', '--first-registration'];
 
   it('正例:写出四个文件并回读核对', () => {
     const r = run(argv);
@@ -390,6 +396,13 @@ describe('缺省(namespace 已注册):不生成 PROMOTION.json', () => {
     const names = [...disk.keys()].map((k) => k.slice(k.lastIndexOf('/') + 1)).sort();
     return { code, err, names, disk };
   };
+
+  it('库口径:缺省生成的集合零问题;带认领文件即判多余', () => {
+    const plain = buildMaterial({ tgz: TGZ, version: VERSION, commit: COMMIT });
+    expect([...plain.keys()].sort()).toEqual(ROUTINE);
+    expect(check(plain, { firstRegistration: false })).toEqual([]);
+    expect(check(material(), { firstRegistration: false })).toContain('files:extra:PROMOTION.json');
+  });
 
   it('缺省生成恰为三个文件,回读与 --check 都通过', () => {
     const r = run(argv);

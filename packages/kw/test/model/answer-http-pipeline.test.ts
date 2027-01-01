@@ -211,6 +211,12 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
   // 每轮一份整文(块头 + 正文);另留 10 个字符,最短内容下 wiki 臂的错误文案也读得下
   const chars = c.calls * (c.content.length + path.length + 17);
   let sends = 0;
+  // 两臂的读动作不同:对照臂 read(path),wiki 臂 read_page(id);先跑对照臂,再切换
+  let action = toolCall('read', { path });
+  const pages: WikiView = {
+    ...view,
+    readPage: () => Promise.resolve({ text: c.content }),
+  };
   const e = httpWorld(v, {
     models: c.models,
     answerModel: c.answerModel,
@@ -220,13 +226,18 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
     // 每轮都读整份文件(额度几乎用满);`fail` 时每轮第一次尝试回 503
     reply: () => ({
       status: c.fail && sends++ % 2 === 0 ? 503 : 200,
-      text: '\n'.repeat(c.pad) + toolCall('read', { path }),
+      text: '\n'.repeat(c.pad) + action,
     }),
   });
   const meter = () => new ReadMeter({ max_tool_calls: c.calls, max_read_chars: chars });
   const q = { id: 'q-1', question: c.question } as never;
   await settled(e.w.controlArm(c.calls, chars).run(q, meter()));
-  await settled(e.w.wikiArm(view, c.calls, chars).run(q, meter()));
+  action = toolCall('read_page', { id: 'pages/case.md' });
+  const controlSends = e.bodies.length;
+  await settled(e.w.wikiArm(pages, c.calls, chars).run(q, meter()));
+  // wiki 臂真读到了页面:读过一次之后的请求体里带着页面内容(控制字符以转义形式出现)
+  if (c.calls > 0 && c.content.startsWith('\u0001'))
+    expect((e.bodies.slice(controlSends).at(-1) as string).includes('\\u0001')).toBe(true);
   const rows = (await rowsOf(e.w)).map((r) => r.reserve);
   // 不是空转:两臂都真的跑满轮数(control 每轮读文件,wiki 每轮是无效动作),每笔预留恰一次发送
   expect(rows).toHaveLength(2 * (c.calls + 1) * retry);

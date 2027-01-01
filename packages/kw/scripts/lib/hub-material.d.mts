@@ -5,7 +5,9 @@ export declare const HUB_NAME: 'kw';
 export declare const HUB_OWNER: { readonly kind: 'user'; readonly login: string };
 export declare const HUB_CAPABILITIES: readonly string[];
 export declare const HUB_CLIENTS: readonly string[];
+export declare const HUB_UPDATE_FILES: readonly string[];
 export declare const HUB_FILES: readonly string[];
+export declare function hubFiles(firstRegistration?: boolean): readonly string[];
 export type HubRegistry = {
   publishedIntegrity: (version: string) => string | null;
   tagCommit: (version: string) => string | null;
@@ -25,6 +27,7 @@ export declare function buildMaterial(input: {
   tgz: Uint8Array;
   version: string;
   commit: string;
+  firstRegistration?: boolean;
 }): Map<string, Buffer>;
 export declare function publishedProblems(
   tgz: Uint8Array,
@@ -38,5 +41,6 @@ export declare function checkMaterial(input: {
   version: string;
   registry: HubRegistry;
   rules: ScanRules;
+  firstRegistration?: boolean;
 }): { ok: boolean; problems: string[] };
 export declare function skillNameCollisions(names: readonly string[]): string[];

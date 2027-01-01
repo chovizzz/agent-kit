@@ -65,7 +65,7 @@ const openedIn = (xml: string, name: string): number =>
 
 /** 整份应答的外框:可有 XML 声明,恰一个根元素从头包到尾,前后只许空白;捕获根元素里面的内容。 */
 const LIST_PAGE =
-  /^\s*(?:<\?xml[^<>]*\?>\s*)?<ListBucketResult(?:\s(?:[^<>]*[^<>/])?)?>([\s\S]*)<\/ListBucketResult>\s*$/;
+  /^\s*(?:<\?xml\s[^<>]*\?>\s*)?<ListBucketResult(?:\s(?:[^<>]*[^<>/])?)?>([\s\S]*)<\/ListBucketResult>\s*$/;
 
 /**
  * 取一页列举应答里的全部键。条目认得一条算一条,认不出的一律拒,不当作不存在(否则清除复核会把

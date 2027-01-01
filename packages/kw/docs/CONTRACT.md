@@ -3248,6 +3248,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 6b. **登记格式与 owner 决定(2026-12-24)**。namespace `agent-kit`,所有者为 GitHub 个人账号 `chovizzz`(`PROMOTION.json` 只写 `claim_owner` 的 `kind` 与 `login`),技能名 `kw`,版本 = 包版本。投稿目录 `submissions/agent-kit/kw@<版本>/`,恰含 `SKILL.md`、`skill.json`(不写 `provenance`,没有 `digest` 字段)、`PROMOTION.json`、`SOURCE.md`(skills-hub 的 `skill.json` 键集合是封闭的,第 1 条里的包版本、tgz 摘要、来源与前置说明放在这个载荷文件里)。`capabilities` 为 `external-tool`、`shell`(按「技能让 agent 做什么」填:`SKILL.md` 只让 agent 调本机 MCP 只读工具,随附的前置命令要跑 shell;agent 不碰凭证,kw 自身持有端点配置不算技能的能力,故不声明 `credentials`);`clients` 只有 `claude`(INSTALL 只写了这一种接入)。材料由 `packages/kw/scripts/hub-material.mjs` 从 registry 取回的 tgz 生成并核对(tag 提交按固定仓库地址查,查时不读任何 git 配置,且指向的对象须是提交),除第 3、4 条的锚点外另有 **M-DIST-HUB-FILE-SET**、**M-DIST-HUB-FIELDS**、**M-DIST-HUB-NO-COLLIDE**。
 
+7. **认领文件只在首次注册时带(2026-12-31 增补,修订 6b 的文件集合)**。namespace 注册之后,投稿目录里再带 `claim_owner` 会让 skills-hub 的 promote 失败。因此缺省生成并核对的投稿目录恰含 `SKILL.md`、`skill.json`、`SOURCE.md`;只有脚本显式给 `--first-registration`(首次注册)时才多生成 `PROMOTION.json`,`--check` 须带同一旗标,按对应的文件集合核对(缺省模式下出现 `PROMOTION.json` 判多余文件)。6b 对 `PROMOTION.json` 取值的规定仍适用于首次注册。
+
 ### 21.9 干净机器验证 C1–C4(Q6)
 
 **「干净」的定义**:客户端环境只有 Node 22 与 OpenSSH 客户端;没有仓库检出、没有 pnpm、没有 `node_modules`、没有 `~/.kw`、没有 `~/.claude`;`HOME` 是全新目录;安装来源只有一个 tgz 文件(C4 改为 registry)。

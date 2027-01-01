@@ -92,7 +92,13 @@ describe('同 record_id 多份:取最弱(I16)', () => {
   it('只有一份合格陈述、另一份没有这个标志 -> 不一致', () => {
     const plain = kit.rec({ value: '5', eff: false });
     const v = only([plain, copyOf(kit, plain, { stated_current: true })]);
-    expect(flags(v)).toMatchObject({ stated: false, rejected: true, mismatch: true });
+    expect(flags(v)).toMatchObject({
+      effective: false,
+      stated: false,
+      rejected: true,
+      mismatch: true,
+      blocks: ['other_value'],
+    });
   });
   it('hedged 取或,日期取最晚,权威取最高', () => {
     const v = only([base, copyOf(kit, base, { hedged: true, date: '2026-04-01', authority: 90 })]);

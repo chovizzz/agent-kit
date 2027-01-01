@@ -87,11 +87,13 @@ const hintArb: fc.Arbitrary<RejectedHint> = fc
   }));
 
 /** 同 id 的另一份:加阻断、去掉标志、改 hedged 或日期。 */
-type Variant = 'blocked' | 'unflagged' | 'hedged' | 'date';
-const VARIANTS: readonly Variant[] = ['blocked', 'unflagged', 'hedged', 'date'];
+type Variant = 'blocked' | 'unflagged' | 'hedged' | 'date' | 'future_date';
+const VARIANTS: readonly Variant[] = ['blocked', 'unflagged', 'hedged', 'date', 'future_date'];
 function variantOf(r: IssuedRecord, v: Variant, blocks: readonly StatedBlock[]): IssuedRecord {
   if (v === 'hedged') return copyOf(kit, r, { hedged: !r.hedged });
   if (v === 'date') return copyOf(kit, r, { date: '2026-05-15' });
+  // 晚于快照日:同 id 的另一份带未来日期
+  if (v === 'future_date') return copyOf(kit, r, { date: '2026-07-15' });
   const { mac: _mac, stated_current: _s, stated_reject: _j, stated_blocks: _b, ...rest } = r;
   void [_mac, _s, _j, _b];
   return kit.auth.sign({
@@ -344,7 +346,7 @@ describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
         fc.array(
           fc.record({
             at: fc.nat(),
-            v: fc.constantFrom<Variant>('unflagged', 'hedged', 'date'),
+            v: fc.constantFrom<Variant>('unflagged', 'hedged', 'date', 'future_date'),
           }),
           { maxLength: 2 },
         ),

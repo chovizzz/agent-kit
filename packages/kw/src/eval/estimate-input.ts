@@ -28,8 +28,8 @@ export function projectQuestionsForEstimate(
   return projectionOf(qs);
 }
 
-/** 估算对用户部分的口径:每码元最多 6 字节(与 `eval/answer-estimate.ts` 的 `JSON_BYTES_PER_UNIT` 相同)。 */
-const BYTES_PER_UNIT = 6;
+/** 估算对用户部分的口径:每码元最多 6 字节。题面折算与 `eval/answer-estimate.ts` 的估算共用这一个值。 */
+export const JSON_BYTES_PER_UNIT = 6;
 /**
  * 一道题折算成估算口径的码元数。题面在载荷里先 `JSON.stringify` 一次、请求体编码再转义一次:控制字符与孤立代理项
  * 先变成 6 个字符的 `\uXXXX`,反斜杠再翻倍,一个码元占 7 字节,超出「每码元 6 字节」。所以取「码元数」与「两次编码后的字节数 / 6」的较大者
@@ -37,7 +37,7 @@ const BYTES_PER_UNIT = 6;
  */
 // MUTATION-ANCHOR: M-C6-QUESTION-DOUBLE-ENCODE(只取码元数 -> 大量控制字符的题面估算低于运行期预留)
 const questionUnits = (q: string): number =>
-  Math.max(q.length, Math.ceil((jsonBytes(JSON.stringify(q)) - 4) / BYTES_PER_UNIT));
+  Math.max(q.length, Math.ceil((jsonBytes(JSON.stringify(q)) - 4) / JSON_BYTES_PER_UNIT));
 
 /**
  * 题集 -> 投影(只留题数与最长问题字符数)。`kw eval --estimate` 与完整闸 G9 位置的计划重算(S5.2c-1b,手里是已冻结的 `Frozen.questions`)共用,

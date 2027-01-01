@@ -45,32 +45,55 @@ const PRINT_DERIVED =
   "require('crypto').createHash('sha256').update(process.env.KW_OBJ_REAL_ADMIN).digest('hex')";
 
 type Run = { status: number | null; stdout: string; stderr: string };
-/** 经仓库的窄出口起真子进程(只许 node 与固定表里的 shell);环境由调用方给全。 */
+/**
+ * 经仓库的窄出口起真子进程(只许 node 与固定表里的 shell);环境由调用方给全。
+ * `groupLimitMs`:子进程自成进程组,到点杀整组(孙进程还握着管道时只杀子进程收不到 `close`);须小于用例超时。
+ */
 const launch = (
   spawn: typeof spawnNodeForCapture,
   file: string,
   args: readonly string[],
   env: Record<string, string>,
+  groupLimitMs?: number,
 ): Promise<Run> =>
   new Promise((resolve, reject) => {
     const c = spawn(file, [...args], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000,
+      ...(groupLimitMs === undefined ? { timeout: 30_000 } : { detached: true }),
     });
+    const kill = (): void => {
+      // 没起来(无 pid)时不发信号:-0 会打到本进程组
+      if (c.pid === undefined) return;
+      try {
+        process.kill(-c.pid, 'SIGKILL');
+      } catch {
+        /* 进程组已退出 */
+      }
+    };
+    const timer = groupLimitMs === undefined ? undefined : setTimeout(kill, groupLimitMs);
     let stdout = '';
     let stderr = '';
     c.stdout?.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
     c.stderr?.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
     c.on('error', reject);
-    c.on('close', (status) => resolve({ status, stdout, stderr }));
+    c.on('close', (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
   });
 const node = (args: readonly string[], env: Record<string, string>): Promise<Run> =>
   launch(spawnNodeForCapture, process.execPath, args, env);
-const bash = (args: readonly string[], env: Record<string, string>): Promise<Run> => {
+const bash = (
+  args: readonly string[],
+  env: Record<string, string>,
+  groupLimitMs?: number,
+): Promise<Run> => {
   if (BASH === undefined) throw new Error('no bash in the fixed launch-test table');
-  return launch(spawnForLaunchTest, BASH, args, env);
+  return launch(spawnForLaunchTest, BASH, args, env, groupLimitMs);
 };
+/** 闸拦住时脚本立刻退出;给到远小于用例超时(20 s)的上限,闸被绕过时以状态断言失败。 */
+const GATE_LIMIT_MS = 12_000;
 
 const made: string[] = [];
 afterEach(() => {
@@ -162,14 +185,24 @@ describe('M-DIST-WALK-CF-GATE-FIRST:run.sh cf 闸没过就什么都不做', () =
   // docker 指向不存在的程序、TMPDIR 指向空目录:闸被挪走或删掉时会以别的方式失败,碰不到任何真东西
   const run = async (env: Record<string, string>) => {
     const scratch = temp();
-    const r = await bash([join(W, 'run.sh'), 'cf'], {
-      PATH: PATH_ENV,
-      TMPDIR: scratch,
-      KW_WALK_DOCKER: join(scratch, 'no-such-docker'),
-      ...env,
-    });
+    const r = await bash(
+      [join(W, 'run.sh'), 'cf'],
+      {
+        PATH: PATH_ENV,
+        TMPDIR: scratch,
+        KW_WALK_DOCKER: join(scratch, 'no-such-docker'),
+        ...env,
+      },
+      GATE_LIMIT_MS,
+    );
     return { r, left: readdirSync(scratch) };
   };
+
+  it('子进程上限:孙进程握着管道不退时,整组被杀,结局是没有退出码', async () => {
+    const hang = '"$1" -e "setInterval(() => {}, 1000)" & wait';
+    const r = await bash(['-c', hang, 'hang', process.execPath], { PATH: PATH_ENV }, 500);
+    expect(r.status).toBeNull();
+  });
 
   // MUTATION-ANCHOR(测试侧): M-DIST-WALK-CF-GATE-FIRST
   it('开关没设:退出 3、SKIPPED、没有 PASS、临时目录里什么都没建', async () => {

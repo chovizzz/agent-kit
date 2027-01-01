@@ -8,7 +8,7 @@ import { createCapturePort } from '../adapters/capture-spawn.js';
 import { createFsWatchFactory } from '../adapters/fs-watch.js';
 import { NodeFs } from '../fs/node-fs.js';
 import { createWorktreeWatch } from '../leakscan/runner.js';
-import { resolveToolRepoRoot } from '../paths/guard.js';
+import { packageRootOf, resolveToolRepoRoot } from '../paths/guard.js';
 import { WORKER_BUNDLE_DIR } from '../setup/worker-bundle.js';
 import { errorLine, installCrashGuard } from './error-line.js';
 import { runCli } from './main.js';
@@ -20,7 +20,7 @@ installCrashGuard({
 });
 
 const fs = new NodeFs();
-const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const pkgRoot = packageRootOf(fileURLToPath(import.meta.url));
 // 安装形态(包目录 realpath 含 node_modules 组件)= 包目录;检出形态 = 向上找 .git(CONTRACT §21.4)。realpath 失败 = 启动失败
 const toolRepoRoot = await resolveToolRepoRoot(fs, pkgRoot).then(
   (r) => r.root,

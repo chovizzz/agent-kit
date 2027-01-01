@@ -1,4 +1,5 @@
 import { KwError } from '../ports/errors.js';
+import { JSON_BYTES_PER_UNIT } from './estimate-input.js';
 
 /**
  * 评测答题估算的**草案**纯函数(CONTRACT §19.16 续,S5.3b-3a):`answer_wiki` / `answer_control` 两个计划项。
@@ -78,7 +79,7 @@ const toSafe = (n: bigint): number => {
   return Number(n);
 };
 /** JSON 里一个 UTF-16 码元最坏占用的字节数(`\uXXXX`)。 */
-const JSON_BYTES_PER_UNIT = 6n;
+const BYTES_PER_UNIT = BigInt(JSON_BYTES_PER_UNIT);
 
 function estimate(plan: AnswerArmPlan, i: AnswerEstimateInput): AnswerEstimate {
   if (typeof i !== 'object' || i === null || typeof i.limits !== 'object' || i.limits === null)
@@ -115,10 +116,10 @@ function estimate(plan: AnswerArmPlan, i: AnswerEstimateInput): AnswerEstimate {
   // 第 k 轮用户部分字符数(k 从 1 起):首轮 = a;之后每轮多一份最坏历史(上一轮输出 + 骨架 b),且全部读入 t 都发生在更早的轮次里
   // MUTATION-ANCHOR: M-S53B3-ESTIMATE-HISTORY(漏掉历史累积 / 读入量 -> 多轮估算低于最坏输入)
   const unitsAt = (k: bigint): bigint => a + (k - 1n) * b + (k >= 2n ? t : 0n);
-  const inputAt = (k: bigint): bigint => base + JSON_BYTES_PER_UNIT * unitsAt(k);
+  const inputAt = (k: bigint): bigint => base + BYTES_PER_UNIT * unitsAt(k);
   // 求和用闭式(等差数列),不按轮数循环:max_tool_calls 可以很大,循环既慢又无必要
   const sumUnits = rounds * a + (b * rounds * (rounds - 1n)) / 2n + (rounds - 1n) * t;
-  const sumInput = rounds * base + JSON_BYTES_PER_UNIT * sumUnits;
+  const sumInput = rounds * base + BYTES_PER_UNIT * sumUnits;
   const perQuestion = attempts * (sumInput + rounds * out);
   const tokens = toSafe(perQuestion * BigInt(i.question_count));
   const reservations = toSafe(BigInt(i.question_count) * rounds * attempts);

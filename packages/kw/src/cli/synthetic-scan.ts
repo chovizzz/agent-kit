@@ -8,6 +8,7 @@
  * 只依赖扫描器与合成来源实例;不读环境、不写盘、不碰网络。
  */
 import type { ValidatedConfig } from '../config/types.js';
+import { pairRequestInput } from '../model/synthetic-provenance.js';
 import type { SyntheticProvenance, SyntheticPairFacts } from '../model/synthetic-provenance.js';
 import { KwError } from '../ports/errors.js';
 import { realScanner, scanLabeled } from '../realcorpus/scan.js';
@@ -31,12 +32,7 @@ export function prescanSyntheticPairs(i: {
   const scanner = syntheticOutboundScanner(i.scan);
   // MUTATION-ANCHOR: M-WIRE-SYNTH-PRESCAN(去掉循环体里的扫描 / 只扫一部分对 -> 带命中内容的对到真发送才被拦)
   for (const p of i.pairs) {
-    const spec = i.provenance.verifySend({
-      chunk_text: p.chunk_text,
-      quote: p.quote,
-      fields: p.fields as Record<string, string>,
-      ...(p.source_subject !== undefined ? { source_subject: p.source_subject } : {}),
-    });
+    const spec = i.provenance.verifySend(pairRequestInput(p));
     if (spec === null)
       throw new KwError('E_REAL_CORPUS_GATE', { reason: 'synth_prescan_not_member' });
     const asm = i.provenance.gate.assemble(spec, {
