@@ -76,12 +76,19 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of ['facts_provider_complete', 'fp_key', 'creation_ready_real'] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
     }
-    // W10b M0(W0-53 占位)加三键(V1b 必备),登记时全为假:不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
-    for (const k of ['admission_wired', 'agent_version_source', 'pi_canary_variant'] as const) {
+    // W10b M0(W0-53 占位)加六键(V1b 必备),登记时全为假:不在 DELIVERED 里,下面的逐键比对因此要求它们为 false;这里再以字面量各钉一次
+    for (const k of [
+      'admission_wired',
+      'agent_version_source',
+      'pi_canary_variant',
+      'grant_input_source',
+      'growth_guard',
+      'judge_source',
+    ] as const) {
       expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }
-    expect(RSI_ASSEMBLY_CAPS.length).toBe(21);
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(24);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
@@ -111,7 +118,7 @@ describe('production_capability_table_matches_delivered', () => {
     // D3-nf(W0-50 占位)起对照用同一形状的一对:V1a 里最后翻真的 `near_fp_producer` 置假 → 不在集合里;置回真 → 出现
     const without = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: false };
     expect(wiredFromTable(without).has('near_fp_producer')).toBe(false);
-    // W10b M0:表里另有三个仍为假的 V1b 键,基数从「全集」改为「当前为真的键数」(= 18,字面量钉住),仍要求恰少一个
+    // W10b M0:表里另有六个仍为假的 V1b 键,基数从「全集」改为「当前为真的键数」(= 18,字面量钉住),仍要求恰少一个
     expect(wiredFromTable().size).toBe(18);
     expect(wiredFromTable(without).size).toBe(17);
     const t = { ...without, near_fp_producer: true };
@@ -145,12 +152,12 @@ describe('production_capability_table_matches_delivered', () => {
     expect(assembleWorkerStage().eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
-    // W10b M0(W0-53 占位):V1b 的三项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补上三项即恢复(正向对照)
+    // W10b M0(W0-53 占位):V1b 的六项为假 → 相位 ≥ 2 在生产集合下不 eligible(此前为真,因为 V1b 没有必备能力);补上六项即恢复(正向对照)
     for (const phase of [2, 9]) {
       expect(assembleWorkerStage({ phase }).eligible(), String(phase)).toBe(false);
       expect(assembleWorkerStage({ phase, wired: ALL_CAPS }).eligible(), String(phase)).toBe(true);
     }
-    // 相位 2:从全集剥离任一键(含 V1a 的 18 项与 V1b 的 3 项),缺口恰为它
+    // 相位 2:从全集剥离任一键(含 V1a 的 18 项与 V1b 的 6 项),缺口恰为它
     for (const k of RSI_ASSEMBLY_CAPS) {
       const w = new Set<string>(ALL_CAPS);
       w.delete(k);

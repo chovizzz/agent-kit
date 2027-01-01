@@ -1,9 +1,9 @@
 /**
- * W10b M0(W0-53 占位):V1b 的三项必备能力登记进能力闸。
- *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为三项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
- *  - 三项不在 V1a;契约生产集合与装配能力表两侧都为假;
- *  - 属性:缺口随相位单调不减;三项只在相位 ≥ 2 出现;越界 / 非整数相位的缺口是任一合法相位缺口的超集(默认拒绝)。
- * 三项与相位下标都用**字面量**写,不从被测表反推(否则表写错时期望值跟着错)。
+ * W10b M0(W0-53 占位):V1b 的六项必备能力登记进能力闸。
+ *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为六项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
+ *  - 六项不在 V1a;契约生产集合与装配能力表两侧都为假;
+ *  - 属性:缺口随相位单调不减;六项只在相位 ≥ 2 出现;越界 / 非整数相位的缺口是任一合法相位缺口的超集(默认拒绝)。
+ * 键、数量与相位下标都用**字面量**写,不从被测表反推(否则表写错时期望值跟着错)。
  */
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -22,7 +22,14 @@ import {
   assembleWorkerStage,
 } from '../../../src/rsi/assemble-worker.js';
 
-const V1B = ['admission_wired', 'agent_version_source', 'pi_canary_variant'] as const;
+const V1B = [
+  'admission_wired',
+  'agent_version_source',
+  'pi_canary_variant',
+  'grant_input_source',
+  'growth_guard',
+  'judge_source',
+] as const;
 /** V1b 的相位下标(字面量;`RSI_AUTO_PHASE_ORDER[2]` 由第一条用例核对) */
 const V1B_PHASE = 2;
 const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
@@ -30,8 +37,8 @@ const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
 const wiredArb = fc.subarray([...RSI_ASSEMBLY_CAPS]).map((a) => new Set<string>(a));
 const phaseArb = fc.integer({ min: 0, max: LAST });
 
-describe('w10b_v1b_caps_registered:三项登记为 V1b 必备,登记时为假', () => {
-  it('V1b 恰要求三项;V1a 不含任何一项;契约生产集合与装配能力表都没有它们', () => {
+describe('w10b_v1b_caps_registered:六项登记为 V1b 必备,登记时为假', () => {
+  it('V1b 恰要求六项;V1a 不含任何一项;契约生产集合与装配能力表都没有它们', () => {
     expect(RSI_AUTO_PHASE_ORDER[V1B_PHASE]).toBe('V1b');
     expect([...RSI_PHASE_REQUIRES.V1b]).toEqual([...V1B]);
     for (const k of V1B) {
@@ -40,11 +47,13 @@ describe('w10b_v1b_caps_registered:三项登记为 V1b 必备,登记时为假', 
       expect(RSI_PRODUCTION_WIRED_CAPS.has(k), k).toBe(false);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }
-    // V1a 的 18 项全为真:假的恰好只有三项
+    expect(RSI_PHASE_REQUIRES.V1b.length).toBe(6);
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(24);
+    // V1a 的 18 项全为真:假的恰好只有这六项
     expect(RSI_ASSEMBLY_CAPS.filter((k) => !PRODUCTION_CAPABILITY_TABLE[k])).toEqual([...V1B]);
   });
 
-  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为三项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
+  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为六项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
     expect(missingPhaseCaps(1)).toEqual([]);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
     for (let p = V1B_PHASE; p <= LAST; p++) {
@@ -61,7 +70,7 @@ describe('w10b_v1b_caps_registered:三项登记为 V1b 必备,登记时为假', 
     expect((thrown as PhaseCapsMissingError).missing).toEqual([...V1B]);
   });
 
-  it('三项各缺一项都拦相位 2、不影响相位 1;三项齐全才放行(正向对照)', () => {
+  it('六项各缺一项都拦相位 2、不影响相位 1;六项齐全才放行(正向对照)', () => {
     const all = new Set<string>([...RSI_PRODUCTION_WIRED_CAPS, ...V1B]);
     expect(missingPhaseCaps(V1B_PHASE, all)).toEqual([]);
     expect(assembleWorkerStage({ phase: V1B_PHASE, wired: all }).eligible()).toBe(true);
@@ -72,6 +81,22 @@ describe('w10b_v1b_caps_registered:三项登记为 V1b 必备,登记时为假', 
       expect(assembleWorkerStage({ phase: V1B_PHASE, wired: w }).eligible(), k).toBe(false);
       expect(missingPhaseCaps(1, w), k).toEqual([]);
     }
+  });
+
+  it('w10b_m1_m3_alone_do_not_open_phase2:M1–M3 的三项置真后,授予来源与两项授予路径证据仍拦住相位 2', () => {
+    const w = new Set<string>([
+      ...RSI_PRODUCTION_WIRED_CAPS,
+      'admission_wired',
+      'agent_version_source',
+      'pi_canary_variant',
+    ]);
+    expect(missingPhaseCaps(2, w)).toEqual(['grant_input_source', 'growth_guard', 'judge_source']);
+    expect(assembleWorkerStage({ phase: 2, wired: w }).eligible()).toBe(false);
+    // 授予输入与正文的来源单独成键:其余全齐、只缺它,仍不放行
+    w.add('growth_guard');
+    w.add('judge_source');
+    expect(missingPhaseCaps(2, w)).toEqual(['grant_input_source']);
+    expect(assembleWorkerStage({ phase: 2, wired: w }).eligible()).toBe(false);
   });
 
   it('当前相位常量下生产集合没有缺口(提相位的 PR 若不带齐能力,这里与 b1b-gate 同时变红)', () => {
@@ -89,7 +114,7 @@ describe('w10b_phase_gap_properties(fast-check)', () => {
     );
   });
 
-  it('任意合法相位与任意已接线子集:V1b 三项出现在缺口里 ⇔ 相位 ≥ 2 且该项未接线', () => {
+  it('任意合法相位与任意已接线子集:V1b 六项出现在缺口里 ⇔ 相位 ≥ 2 且该项未接线', () => {
     fc.assert(
       fc.property(phaseArb, wiredArb, (phase, wired) => {
         const missing = new Set<string>(missingPhaseCaps(phase, wired));

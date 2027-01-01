@@ -8576,20 +8576,27 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 5. **保护标记接续**:审计压缩可能删掉 90 个 UTC 日内的标记行,所以写入方把由权威记录派生的保护标记行、审计行与上一版合法视图里的标记三者合并后再按第 7 条过期与截断(权威记录能派生的标记不依赖后两者是否还在);上一版已截断且其保留项无一过期时,`protection_marks_truncated` 保持为真。
 6. **现状限制**:本期没有任何写入方累加 `stats.bytes_injected` 与审计 `counts.s2_count`,两项成本在此之前恒为 0。
 
-#### W0-53 W10b M0:V1b 三项能力与 M1 / M2 / M3 的实现契约(2027-01-01;编号是占位,以合并顺序定号,合并前 `git grep "W0-5[3-9]" origin/*` 再核;承 W0-3、W0-18、W0-22 第 11 条、W0-43 第 5 / 11 / 12 / 18 / 23 条、W0-44;主代理裁定:rearm 不删、`shape_version` 共用、首发只做 pi)
+#### W0-53 W10b M0:V1b 能力登记与 M1 / M2 / M3 / M4 的实现契约(2027-01-01;编号是占位,以合并顺序定号,合并前 `git grep "W0-5[3-9]" origin/*` 再核;承 W0-3、W0-18、W0-22 第 11 条、W0-43 第 5 / 11 / 12 / 18 / 23 条、W0-44;主代理裁定:rearm 不删、`shape_version` 共用、首发只做 pi)
 
-**状态与边界**:本条的实现只有第 1 条(三项能力登记,生产为假);第 2–4 条是 M1(版本来源)、M2(pi canary 变体)、M3(准入接线)的契约,由后续各块实现。`RSI_AUTO_PHASE` 保持 1。已发布条款原文不改,在原处加「订正见 W0-53」。凡写「假设」的,未经实测,实现按保守方向处理。
+**状态与边界**:本条的实现只有第 1 条(六项能力登记,生产为假);第 2–5 条是 M1(版本来源)、M2(pi canary 变体)、M3(准入接线)、M4(授予来源与授予路径证据)的契约,由后续各块实现。`RSI_AUTO_PHASE` 保持 1。已发布条款原文不改,在原处加「订正见 W0-53」。凡写「假设」的,未经实测,实现按保守方向处理。
 
 **1. 能力登记(M0,已落地)**
 
-- `RSI_ASSEMBLY_CAPS` 追加 `admission_wired`、`agent_version_source`、`pi_canary_variant`(全集 21 项);`RSI_PHASE_REQUIRES.V1b` = 这三项(常量 `RSI_V1B_CAPS`);`RSI_V1A_CAPS` 不变(18 项)。生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含。
-- **效果**:相位 1 的缺口仍为空,行为不变。相位 ≥ 2 在生产集合下缺口 = 这三项,`assembleWorkerStage().eligible()` 为假(此前为真,因为 V1b 没有必备能力)。不 eligible 时整个个人步都不跑,**包括 S0 静音、回滚等减影响动作与 `safetyFallback`**(`worker.ts` 两个注入点共用 `eligible()`);所以相位误翻不是一个可以长期停留的状态,要改回相位或补齐能力。
+- `RSI_ASSEMBLY_CAPS` 追加 `admission_wired`、`agent_version_source`、`pi_canary_variant`、`grant_input_source`、`growth_guard`、`judge_source`(全集 24 项);`RSI_PHASE_REQUIRES.V1b` = 这六项(常量 `RSI_V1B_CAPS`);`RSI_V1A_CAPS` 不变(18 项)。生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含。
+- **效果**:相位 1 的缺口仍为空,行为不变。相位 ≥ 2 在生产集合下缺口 = 这六项,`assembleWorkerStage().eligible()` 为假(此前为真,因为 V1b 没有必备能力)。不 eligible 时整个个人步都不跑,**包括 S0 静音、回滚等减影响动作与 `safetyFallback`**(`worker.ts` 两个注入点共用 `eligible()`);所以相位误翻不是一个可以长期停留的状态,要改回相位或补齐能力。「不 eligible 时减影响动作也停」是既有设计,本块不改;要改另立一块。
 - **拦截点如实登记**:`assertPhaseCaps` 在 `src/` 内没有生产调用方,只在测试里调用。有人把相位常量误改成 2 时,运行期的拦截是 worker 个人步不 eligible 与读口 G1 拒绝,合并前的拦截是 `b1b-gate`、`c1b-assemble`、`w10b-phase-caps` 变红。**hint 不看能力表**,所以相位 2 的 hint 会进入 canary 判定;它只有在准入文件已存在时才会消费票或注入,而准入文件只由 M3 接线后的 worker 写。
 - **置真规则**:置真 = 同一个提交里同时改能力表、`RSI_PRODUCTION_WIRED_CAPS` 与钉住它们的测试。证据是接线测试(从生产装配入口跑到效果),不是常量自报。
   - `admission_wired`:不需要真机,由 M3 在接线完成、端到端测试为绿的提交里置真。
   - `agent_version_source`、`pi_canary_variant`:M1 / M2 只交付代码与接线测试,**两键保持为假**。取得第 2、3 条要求的真机记录之后,由另一个只含「置真 + 在本条下方追加记录」的提交翻真;真机记录由操作者在场取得,执行 M1 / M2 的人不自行运行真实 agent。
-  - 三项合并与置真的先后不限;任何一项置真都不改变相位 1 的行为。
-- **取代** W0-43 第 11 条预告的键名:`admission_writer` → `admission_wired`;`growth_guard`(`GROWTH_SINKS` 架构门)与 `judge_source`(W9b 的判官接线)不设能力键,由各自的测试门保证。若日后要设,另走契约订正。
+  - `grant_input_source`、`growth_guard`、`judge_source`:不需要真机,由 M4 按第 5 条置真。
+  - 各项合并与置真的先后不限;任何一项置真都不改变相位 1 的行为。
+- **取代** W0-43 第 11 条预告的键名:`admission_writer` → `admission_wired`;`growth_guard` 与 `judge_source` 沿用原键名,同样登记为 V1b 必备、生产为假。
+- **`growth_guard` 的依据**(原条文没有给出定义,按 W0-43 第 6 / 11 条「缺则拒」解读为增影响汇点的守卫,分两半):
+  - 汇点自身的检查(pass / 端口 / 授权)写在汇点代码里,已有与相位无关的用例钉住:`test/rsi/d1b2/growth-sinks-arch.test.ts`「每个登记汇点的实现合规」「`src/rsi/**` 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单」、`test/rsi/d2b/sink-recheck-arch.test.ts` 逐汇点的「第四条语句核对复核端口」。
+  - 生产装配注入的提交前复核端口(`assemble-growth.ts` 的 `recheck`)**没有**对应用例:删掉注入后跑 `test/rsi`,没有用例因此变红(授予路径在生产里不可达)。缺注入时汇点拒绝(`recheck_unwired`),类型检查也会报错,但这两样都不是生产装配用例。所以登记为假,归 M4。
+- **`judge_source` 的依据**:相位 2 要求判官。G8 在 `OP_CHECK_PROFILE` 里对 `shadow_to_canary` / `grant` / `deploy_inject` 开启,W0-43 第 6 条的授予前复核也含 `checkJudgeGrowth`。R21-7.9 关的是「判变好」(`canary → adopted` 的 `RSI_DECIDE_BETTER_ENABLED`),与本判官无关。接线分两半:
+  - 个人步的判官钩子(`judge.run`)有用例:`test/rsi/d3d/ed1-e2e.test.ts`「E1-a」把装配处的判官评估换成 `null` 即红(该夹具用相位 1,这段接线与相位常量无关)。
+  - G8 读端(`judgeGrowth` 槽)**没有**对应用例:单把槽的评估换成 `null` 后跑 `test/rsi`,没有用例因此变红(`g8_reader_uses_checkJudgeGrowth` 只核对槽取自 `ra.judgeGrowth`,不核对槽里装的是什么)。所以登记为假,归 M4。
 
 **2. M1:agent 版本来源**
 
@@ -8610,21 +8617,22 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 
 - **解析共用**:`parseAgentVersionOutput` 与 `AgentVersionRunner` 移到该模块,`src/rsi/hooks/agent-version.ts` 改为从它引入并再导出,写闸的行为与 3 秒超时不变。放在 `src/rsi/hooks/**` 之外的原因:hint / worker / poke 的导入闭包不得含该目录(`a5-gate`),这一条继续成立。
 - **lint 授权**:`allowAgentProbe` 的授权清单追加恰好一个文件 `src/rsi/agent-version-source.ts`(及其测试);hint / worker / poke / doctor / update 直接 import `src/io/agent-probe.ts` 仍报错。要改的既有测试:`test/lint/violations.test.ts` 的「N1 订正 #3」用例(加新文件的放行与同目录近似文件名的拒绝);`a5-gate` 的闭包断言不改;`a5-pi-version` 的「环境只有 PATH」真实子进程用例改为「恰为三项、无 HOME」;`w5-decide`、`w5-fixture`、`c2-hint-state`、`w5-hint-e2e`、`w10a-v1a-gaps` 中 hint 判定输入的 `agentVersion` 换成函数形状,断言不动;`v1-w5-mutation-table.ts` 里锚点 `i.agentVersion !== null &&` 随新写法等价迁移(同一条款、同一批应红用例,不删条目);`phase-seams` 钉着 `RunHintDeps` 的键集合,键名不变则不用改。
-- **形态 A(先做)**:受限子进程。沿用 `runAgentVersionCommand`:具名表(现恰为 `{pi}`)、PATH 查找、固定 `--version`、无 shell、cwd 固定 `/`、输出 ≤ 4 KiB、整段输出恰为一个 `X.Y.Z`。超时常量 `RSI_AGENT_VERSION_TIMEOUT_MS = 200`,**hint 与 worker 用同一个值**:worker 若更宽松,会 arm 出 hint 永远取不到版本、因而永远消费不掉的票。表外的 agent 不起进程,返回 `null`。
+- **两种形态都在 M1 实现**:形态 A 与形态 B 放在同一个 `AgentVersionSource` 端口后面,由组装处一个常量 `RSI_AGENT_VERSION_MODE`(`'spawn'` = A,`'cache'` = B)选择,缺省 A。目的:实测之后只改常量,不重做实现。
+- **形态 A(缺省)**:受限子进程。沿用 `runAgentVersionCommand`:具名表(现恰为 `{pi}`)、PATH 查找、固定 `--version`、无 shell、cwd 固定 `/`、输出 ≤ 4 KiB、整段输出恰为一个 `X.Y.Z`。超时常量 `RSI_AGENT_VERSION_TIMEOUT_MS = 200`,**hint 与 worker 用同一个值**:worker 若更宽松,会 arm 出 hint 永远取不到版本、因而永远消费不掉的票。表外的 agent 不起进程,返回 `null`。
 - **子进程环境**:在 PATH 之外加两个固定常量 `KIT_AUTO_RSI=0`、`KIT_RSI_CHILD=1`,防止 agent 启动时加载 kit 扩展而回调 hint / poke 形成递归。其余变量(HOME、代理、agent 配置、密钥类)仍不传。这是对 §20.15-12「环境只有 PATH」的订正,前台写闸同样适用。
 - **hint 的取值时机**:惰性、每次调用至多一次,条件只写一份。`DecideInput.agentVersion` 由 `string | null` 改为 `() => Promise<string | null>`(由 hint 记忆化),只在 `canary-decide.ts` 的 `versionsMatch` 里调用,且排在 `shape_version` 比较之后;`hint.ts` 不再提前求值,也不另抄判定条件。由此,只有两处会起进程:第 2a 行遇到未过期的 `probing` 条目;第 4 行走到「准入未过」且条目为 `admitted`。普通 hint 与被第 1–3 行挡住的调用零子进程。取到之后、第一次写之前必须再查一次 `RSI_HINT_BUDGET_MS`,超时则不写票、不写账、不输出 canary 部分。
 - **worker 的取值时机**:每轮对每个 agent 至多一次,只在相位 ≥ V1b、自动循环有效且该 agent 装了 canary 变体时取。
-- **切换判据与形态 B**:在真机上对具名表里的每个 agent 各测冷、热启动(次数与环境写进实测记录),任一次耗时 > 200 ms 即改用形态 B;实测没有做之前按形态 A 合并,但**不得置真** `agent_version_source`。node 写的 CLI 冷启动超过 200 ms 很常见,实现时应预期会切换。
+- **切换判据与形态 B**:在真机上对具名表里的每个 agent 各测冷、热启动(次数与环境写进实测记录),任一次耗时 > 200 ms 即把选择常量改为 B;实测没有做之前常量保持缺省 A,且**不得置真** `agent_version_source`。node 写的 CLI 冷启动超过 200 ms 很常见,实现时应预期会切换。
   - 形态 B:worker 采样并写 `.state/rsi/agent-versions.json`(0600,经 `writeRsiFileAtomic`,持 rsi 与 personal 锁),hint 只读它、不起进程。采样的子进程超时放宽到 3 秒。
   - 每个 agent 一项,`strictObject`:`{version, bin_sha256, size, mtime_ms, ctime_ms, ino, sampled_at}`。`bin_sha256` 是二进制 `realpath` 的 sha256(不存路径原文)。
   - hint 按 PATH 找到二进制并 `realpath` + `stat`,上述字段逐项相等且 `sampled_at` 在 `RSI_AGENT_VERSION_CACHE_HOURS = 48` 小时内、不晚于现在,才返回缓存的版本;其它一律 `null`。文件不合规、读不出、超过 64 KiB = `null`。
-  - **只换一处**:切换只改 `makeAgentVersionSource` 的组装(hint 侧换成读缓存、worker 侧换成采样并写缓存),端口、`null` 语义和调用方都不动。
+  - **只换一处**:切换只改 `RSI_AGENT_VERSION_MODE`(组装函数据此在 hint 侧读缓存、worker 侧采样并写缓存),端口、`null` 语义和调用方都不动。
 - **登记例外**:R20-1.1 允许的自动路径子进程增加一种——经 `src/io/agent-probe.ts` 起的 `<agent> --version`。它不是 LLM 调用,闭包仍不含 `llm-exec.ts`、reflect 后端与 `net.ts`;agent 自己在 `--version` 时是否联网、是否写状态目录**未核实**(§20.15-12 已登记),实测耗时时一并观察。
 - **残余(登记,不在 M1 解决)**:①正在运行的会话可能是升级前的版本,与 PATH 上的不同;②hint 与 worker 的 PATH 可能不同(例如 GUI 启动),两侧版本不一致时 hint 不消费票,方向安全;③形态 B 下,版本管理器的转发脚本在切换版本时自身 stat 不变,最长 48 小时才发现。以会话文件里记录的版本核对取回证据可以缩小①③,要先观察 pi 会话文件是否稳定带版本号,首发不做。
 
-M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都返回 `null`;超时、退出非 0、被信号杀死、找不到命令、出口抛错都返回 `null` 且不抛;表外 agent 零子进程;普通 hint、相位 1 的 `--canary`、codex、自动循环关闭、`AUTO_PAUSE` 存在、无准入条目、条目 `failed`、探针已过期、形状版本不符,各自零子进程;一次调用里两处都需要版本时只起一个进程;取版本耗尽预算 → 零写入;worker 与 hint 的超时取自同一常量;子进程环境的键恰为三项;hint / worker 闭包不含 `src/rsi/hooks/**`;除授权文件外 import `agent-probe` 报 lint 错。形态 B 另加:缓存的每个字段各改一处 → `null`;`sampled_at` 过期或在未来 → `null`;hint 零子进程、零写入。
+M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都返回 `null`;超时、退出非 0、被信号杀死、找不到命令、出口抛错都返回 `null` 且不抛;表外 agent 零子进程;普通 hint、相位 1 的 `--canary`、codex、自动循环关闭、`AUTO_PAUSE` 存在、无准入条目、条目 `failed`、探针已过期、形状版本不符,各自零子进程;一次调用里两处都需要版本时只起一个进程;取版本耗尽预算 → 零写入;worker 与 hint 的超时取自同一常量;子进程环境的键恰为三项;hint / worker 闭包不含 `src/rsi/hooks/**`;除授权文件外 import `agent-probe` 报 lint 错。组装处缺省选 A。形态 B 的用例不随选择常量跳过,两种形态都在 M1 测:缓存的每个字段各改一处 → `null`;`sampled_at` 过期或在未来 → `null`;hint 零子进程、零写入。
 
-M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;worker 超时改 3000;`versionsMatch` 里把取版本移到形状比较之前;去掉记忆化;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`。
+M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;worker 超时改 3000;`versionsMatch` 里把取版本移到形状比较之前;去掉记忆化;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`;组装处忽略选择常量;形态 B 的 hint 侧改为起子进程。
 
 **3. M2:pi 的 canary 变体**
 
@@ -8640,13 +8648,15 @@ M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次�
   - **依据等级:假设**。来自静态阅读 pi 1.10.0 随包文档,没有运行过;形状表的下限 1.5.0 是否有同样的接口未核。所以判不出时一律走 plain,并在真机核对后回填版本下限。
 - **置真前提**:`pi_canary_variant` 置真要有真机记录:新会话恰得到一个标记且会话文件里取得回;reload、resume、fork、继续、不落盘五种情形都没有新标记。没有记录只能合并代码,不能置真。核对时由操作者在场手工放置 canary 源码文件,不经 `rsi hooks`。
 - **取证用替身,不用真 kit**:真 kit 的 `--canary` 要相位 2 且准入条目已存在才会输出标记,而相位 2 又要本键先为真,用它取证会互相等待。做法同 §20.15-12 的日志 shim:PATH 最前面放一个名为 `agent-kit` 的替身脚本,记录每次调用的参数,对 `--canary` 每次返回一个不同的、形状合规的标记行,对其它调用返回空。证据 = 替身的调用记录加 pi 的会话文件。它证明的是 pi 的行为与扩展源码;kit 自己的输出由自动化测试证明,真标记走通整条链留待相位 2 的准入实测。
-- **证据等级**:形状表的 `evidence` 是整个形状一个值。`pi-2` 的 plain 与 `pi-1` 只差头部版本注释,沿用「实测运行」;canary 源码在真机核对前是假设。这段空档里它装不出去:`variantOf` 在相位 < V1b 恒为 `plain`(第 4.5 条),而相位 2 以真机记录为前置。
+- **证据等级**:形状表的 `evidence` 是整个形状一个值。`pi-2` 的 plain 与 `pi-1` 只差头部版本注释,沿用「实测运行」,这以第 3 条的必过用例「去掉头部版本那一行后,`pi-2` 的 plain 与 `pi-1` 的 plain 逐字节相同」为前提;该用例不成立就不得沿用。canary 源码在真机核对前是假设。这段空档里它装不出去:`variantOf` 在相位 < V1b 恒为 `plain`(第 4.5 条),而相位 2 以真机记录为前置。
 - **其它 agent**:claude 的形状仍是「假设」、`agent_versions` 为 null,本块不改它的表、不写它;codex 的 `canary` 仍为 null。
 - **`PI_CODING_AGENT_DIR` 已设置**时 pi 从别处加载扩展,`rsi hooks` 照旧拒绝安装,M3 视为未安装。
 
+M2 必过用例:去掉头部版本那一行后,`pi-2` 的 plain 与 `pi-1` 的 plain 逐字节相同(`pi-1` 的 plain 全文作为夹具登记在测试里,不从现行拼装代码反推)。
+
 M2 负向用例:`--agent claude --canary` 与 `--agent codex --canary` 空串、零写入;`--agent pi --format claude-json --canary` 空串;pi 的 `--canary` 在第 1–8 行各情形下与 claude 的判定、写入相同,只有输出外壳不同;合计超限 → 空串;源码在假宿主里跑:第二次 `before_agent_start` 不再调用、无会话文件 / 已有消息 / 接口缺失 / 接口抛错都改走 plain、调用抛错不外泄且不重试;文本改一个字而版本不变 → 钉死测试红;plain 安装不含 `--canary`,canary 安装不含普通 hint 与它并存的第二次注入。
 
-M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先调用后置标记;去掉持久文件判据;去掉已有消息判据;接口抛错时当作新会话;`shape_version` 保持 `pi-1`。
+M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先调用后置标记;去掉持久文件判据;去掉已有消息判据;接口抛错时当作新会话;`shape_version` 保持 `pi-1`;`pi-2` 的 plain 在版本行之外改一个字节。
 
 **4. M3:准入接线**
 
@@ -8660,7 +8670,7 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
   | 缺失                                     | 拒绝点                      | 结果                                   |
   | ---------------------------------------- | --------------------------- | -------------------------------------- |
   | `stage` 未给或不含 `admission`           | 铸造口第一步                | `growth_unwired`,零读                  |
-  | 相位 < V1b,或三项能力任一为假            | G1                          | 拒,零写入                              |
+  | 相位 < V1b,或任一 V1b 能力为假           | G1                          | 拒,零写入                              |
   | 自动循环未开启 / 未确认 / 状态文件不合规 | G2 / G3                     | 拒,零写入                              |
   | 暂停、熔断、所有者变更、恢复未完成       | G3 / G5 / 外部否决          | 拒,零写入                              |
   | 复核端口未给                             | `stepAdmission`             | `growth_denied:recheck_unwired`,零读写 |
@@ -8710,6 +8720,7 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
   2. `added` 含 `variant === 'canary'` 且 `shape_version` 等于当前形状版本的条目;
   3. `decided_at < at ≤ now`(严格大于决定时间;时钟回拨或未来时间 = 不算)。
 - **一次性**:重新 arm 之后再失败,新的 `decided_at` 晚于该事务的 `at`,同一次安装不会再触发。不需要另存「已消费」标记。账本压缩(`compactTxns`)总保留每个 agent 最后一条未中止的记录,所以证据不会被压掉。
+- **为什么「卸载再安装」算前台显式重开**:W0-18 原文是「前台显式重开(归 W8)不受此限」(此限 = 失败满 7 天才自动重探),W0-22 第 11 条把它改归 W10b,并要求接上「`rearm` 入口」;两处要求的是用户在前台主动发起、不受 7 天限制,没有指定命令形式。`rsi hooks --uninstall --write` 与 `--install --write` 只在前台执行、要 TTY 与确认,是用户的显式动作。代价:用户因其它原因重装时(例如升级形状、修配置),处于 `failed` 的条目也会触发一次重探,消耗一代探针票;其它状态的条目不受影响。
 - 已装且内容相同时,`--install` 的结果是 `unchanged`,不产生事务,所以不触发重探,必须先卸载。账本读不出或不合规 = 不 rearm,7 天自动重探不受影响。
 - 授予仍走增影响闸:rearm 只让 `failed → probing`,相位、自动循环、暂停、版本、安装这些条件一项不少。准入文件仍只由 worker 写。
 - **没有选的方案**:`rsi auto resume` 兼做重探——它的语义是解除暂停,而且 worker 需要新的持久化标记才能知道「哪次 resume 已经用过」;新增 `rsi auto reprobe`——要加命令面、帮助、退出码与请求文件,首发不值得。
@@ -8724,11 +8735,21 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
 - `c1b-closure.test.ts` 现在禁止装配闭包含 `admission-write.ts`,并断言 `stepAdmission` 零引用。M3 按 W0-43 第 22 条的先例改成白名单:`stepAdmission` 的引用恰为一处调用(文件与函数名都钉住),`revokeAdmission` 同样。**不是**删掉断言。
 - 新增:`GROWTH_SINKS` 里每个汇点在 `src/` 内至少有一处生产调用方;`makeAdmissionPassMint` 恰有一处调用。
 
-M3 负向用例:4.1 表的每一行一条;三项能力各剥离一项 → 拒、准入文件逐字节不变;相位 1 且全能力 → 拒(证明 `OP_PHASE` 已改);铸 pass 后到 rename 前出现暂停 → 不落盘;`unchanged` 后同一 pass 再用被拒;暂停时 admitted 出现多标记 → 仍撤销为 `failed`;`revokeAdmission` 遇到会产生 `probing` / `admitted` 的输入 → 零写入;4.3 每一行的读失败各一条;票已用目录读不出时不当作 0;会话在上次扫描之后又被写过 → 不判 `admitted`;无仓库且无提案的世界里探针仍推进;rearm 的三个条件各破坏一项 → 不重探,同一次安装只触发一次,`unchanged` 安装不触发;claude 装了 canary 形状 → 仍不 arm;`shadow_to_canary` 仍被 G11 拒。端到端:假 HOME、假版本来源下,3 个会话取回 → `admitted`,取回不足 → `failed`,再经 4.4 → `probing` 且 `generation + 1`。
+M3 负向用例:4.1 表的每一行一条;V1b 能力各剥离一项 → 拒、准入文件逐字节不变;相位 1 且全能力 → 拒(证明 `OP_PHASE` 已改);铸 pass 后到 rename 前出现暂停 → 不落盘;`unchanged` 后同一 pass 再用被拒;暂停时 admitted 出现多标记 → 仍撤销为 `failed`;`revokeAdmission` 遇到会产生 `probing` / `admitted` 的输入 → 零写入;4.3 每一行的读失败各一条;票已用目录读不出时不当作 0;会话在上次扫描之后又被写过 → 不判 `admitted`;无仓库且无提案的世界里探针仍推进;rearm 的三个条件各破坏一项 → 不重探,同一次安装只触发一次,`unchanged` 安装不触发;claude 装了 canary 形状 → 仍不 arm;`shadow_to_canary` 仍被 G11 拒。端到端:假 HOME、假版本来源下,3 个会话取回 → `admitted`,取回不足 → `failed`,再经 4.4 → `probing` 且 `generation + 1`。
 
 M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admission`;`readers.admission()` 返回 `wired: true`;调用点移到 bootstrap 提前返回之后;`unchanged` 分支去掉 `discard`;拒绝后不再调用 `revokeAdmission`;`revokeAdmission` 去掉 `to === 'failed'` 断言;`maxUsedGeneration` 读失败改为 0;rearm 的 `<` 改 `<=`;静止时长改用游标里的 `mtime_ms`;rearm 去掉 `variant` 判据;`hookCanaryInstalled` 改为只看账本。
 
-**5. 三项之外仍缺的前置(不由本条放行 1→2)**
+**5. M4:授予来源与授予路径证据(`grant_input_source`、`growth_guard`、`judge_source`)**
 
-- `GrantInput` 的各字段与 `bodyOf` 没有生产来源(W0-43 第 23 条写明归 W10b),三项能力没有覆盖它。三项都为真时,准入会完成,但候选仍停在 `shadow_to_canary` 的 G11,**不会**有任何注入。提相位到 2 之前,要另立一块给出这两个来源,把 `readers.admission()` 改为真实映射,并按第 1 条的规则登记第四项 V1b 能力。归属与键名待定,未定之前不得提相位。
+M1–M3 三项都为真时,准入会完成,但候选仍停在 `shadow_to_canary` 的 G11:`readers.admission()` 恒 `wired: false`,`GrantInput` 与 `bodyOf` 在 `assemble-growth.ts` 恒 `null`(W0-43 第 23 条写明归 W10b)。若只有 M1–M3 的三个键,能力闸会在这种状态下放行相位 2;`grant_input_source` 把这条禁令落成闸。
+
+- **范围**:给出 `GrantInput` 各字段与 `bodyOf` 的生产来源(读失败或缺失 = 拒,不换默认值),并把 `readers.admission()` 改为真实映射(现读准入文件与版本;读不出 = 不放行)。依赖 M3(授予要先有准入)。不需要真机。
+- **置真**:给出两个来源、改 `readers.admission()`、`grant_input_source` 置真在**同一个提交**里;同一提交改掉钉住现状的用例(`test/rsi/d2c/ed2-ed7.test.ts`「生产装配的授予输入 / 正文来源恒空」),换成来源存在时的正向与逐项缺失的负向用例。
+- **`growth_guard` 置真**:从生产装配入口(`assembleWorkerStage`,相位 2、能力齐全)跑到一次真实授予,并有「铸 pass 之后、rename 之前出现否决 → `canary.json` 不落盘」的用例(否决用测试侧的模块替身制造,不给生产装配加注入缝);删掉 `recheck` 的注入必须使用例变红。
+- **`judge_source` 置真**:同一入口下,来源被判官接受的候选能走到授予、被拒或读不出的候选走不到;把 `judgeGrowth` 槽的评估换成 `null` 必须使用例变红。
+- M4 负向用例:两个来源逐字段缺失 / 读失败各一条,零写入;准入文件不合规、版本不符 → G11 拒;上两项置真条件里的用例。
+- M4 变异锚点:`plan` 或 `bodyOf` 改回恒 `null`;任一来源读失败改用默认值;`readers.admission()` 返回常量 `wired: true`;删掉 `recheck` 注入;`judgeGrowth` 槽评估改 `null`。
+
+**6. 能力键之外的前置**
+
 - 真机记录(第 2 条耗时、第 3 条会话行为)同样是 1→2 的前置。
