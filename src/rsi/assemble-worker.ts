@@ -96,7 +96,9 @@ import type {
  *  - `growth_storage_guard` / `seal_stamp_all_producers`(CAP-GS,W0-48 占位):G5 barrier 在可读性之后真读余量(账 / 审计任一达软线 = `store_full`);条目事件日只经封存区域取时,`rsi auto clear` 的无封存取时是唯一白名单例外,证据见 `test/rsi/capgs/`;
  *  - `near_fp_producer`(D3-nf,W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径 / 碰撞预算入契约),两处装配点的 `makeNearSourceFor` 与 FactsProvider 的 `near` 用同一份冻结常量;
  *    至此 V1a 的必备能力(`RSI_V1A_CAPS`)全部为真,相位 1 的缺口为空;
- *  - `admission_wired` / `agent_version_source` / `pi_canary_variant` / `grant_input_source` / `growth_guard` / `judge_source`(W10b,W0-53 占位):V1b 的必备能力,登记时为假(M3 起 `admission_wired` 为真);置真条件见 W0-53(M1 / M2 / M3 各一项,M4 三项),相位 ≥ 2 在六项齐全前不 eligible。
+ *  - `admission_wired` / `agent_version_source` / `pi_canary_variant` / `grant_input_source` / `growth_guard` / `judge_source`(W10b,W0-53 占位):V1b 的必备能力,登记时为假(M3 起 `admission_wired` 为真,M4 起 `grant_input_source` / `growth_guard` / `judge_source` 为真);置真条件见 W0-53(M1 / M2 / M3 各一项,M4 三项);
+ *  - `canary_grant_durable` / `shadow_counts_source` / `deployed_residents`(M4 补登):三个已知缺口(授予活不过下一轮、观测与命中计数无生产来源、已有部署时驻留占用算不出),保持为假,由 M4b 置真;
+ *    相位 ≥ 2 在 V1b 九项齐全前不 eligible。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
@@ -128,12 +130,17 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     creation_ready_real: true,
     // W10b M3(W0-53 占位):`assemble-growth.ts` 的准入子步真调用 `stepAdmission`,pass 由 `growth/admission-mint.ts` 铸出;端到端证据 `w10b-m3/admission-e2e.test.ts`
     admission_wired: true,
-    // W10b M0(W0-53 占位):V1b 的其余五项;缺生产来源或缺生产装配证据,不影响相位 1
+    // W10b M0(W0-53 占位):其余两项等真机实测,不影响相位 1
     agent_version_source: false,
     pi_canary_variant: false,
-    grant_input_source: false,
-    growth_guard: false,
-    judge_source: false,
+    // W10b M4(W0-53 占位):三项的证据都在 `w10b-m4/grant-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2,跑到一次真实授予)
+    grant_input_source: true,
+    growth_guard: true,
+    judge_source: true,
+    // W10b M4 补登(W0-53 占位):已知缺口未修,保持为假以拦住相位 2;由 M4b 各自置真
+    canary_grant_durable: false,
+    shadow_counts_source: false,
+    deployed_residents: false,
   },
 );
 

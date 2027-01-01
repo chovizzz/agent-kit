@@ -220,9 +220,9 @@ describe('生产装配里的拒绝', () => {
       ...RSI_PRODUCTION_WIRED_CAPS,
       'agent_version_source',
       'pi_canary_variant',
-      'grant_input_source',
-      'growth_guard',
-      'judge_source',
+      'canary_grant_durable',
+      'shadow_counts_source',
+      'deployed_residents',
     ]);
     await round(w, T + 7 * HOUR, { wired });
     expect(await piState(w)).toMatchObject({ state: 'probing', generation: 1 });

@@ -10,17 +10,19 @@
  * 终态效果(黑名单 / 墓碑 / 冷却)不经 `StepDeps.effects`(恒空操作):`runPersonalStep` 之后用 S1 同一个 `recoverTerminalEffects`(带键、幂等,`effects` 包装)按记录落地。
  */
 import * as path from 'node:path';
+import { PRODUCTION_SHAPES } from '../contracts/rsi-hooks.js';
 import type { PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
 import { loadPayload, resolvePayloadRoot } from '../sync/payload-load.js';
+import { readLedger as readSyncLedger } from '../sync/snapshot.js';
 import { resolveAutoConfig } from './auto-config.js';
 import { readIndex, readRsiFixed } from './services/attribution.js';
-import { buildRsiPolicy } from './config.js';
+import { buildRsiPolicy, policyFingerprint } from './config.js';
 import { rsiRedactor } from './redactor.js';
 import { readPurgeJournal } from './services/purge-journal.js';
 import { parseRsiStateDoc, loadRepoIdentity, rsiStateOf } from './state.js';
 import { rsiDirReadonly } from './lock-read.js';
 import { CANARY_FILES } from './canary/files.js';
-import { readCanaryDoc } from './canary/permit-read.js';
+import { readAdmissionDoc, readCanaryDoc } from './canary/permit-read.js';
 import { grantCanary, type CanaryWriterDeps, type GrantInput } from './canary/canary-writer.js';
 import { makeGrowthRecheck } from './canary/growth-recheck.js';
 import {
@@ -29,7 +31,7 @@ import {
   type AdmissionInputs,
   type AdmissionWriterDeps,
 } from './canary/admission-write.js';
-import { collectAdmissionInputs } from './canary/admission-inputs.js';
+import { collectAdmissionInputs, type AdmissionReadPorts } from './canary/admission-inputs.js';
 import { runAdmissionStep, type AdmissionStepPorts } from './canary/admission-step.js';
 import { makeAdmissionReadPorts } from './assemble-admission.js';
 import { piDirIsSet } from './services/open.js';
@@ -70,6 +72,12 @@ import { makeGrowthClaim, D2B_GROWTH_STAGE, D3D_GROWTH_STAGE } from './personal/
 import { makeCandidateExtra } from './personal/growth/candidate-extra.js';
 import { makeCandidateTaint } from './personal/growth/candidate-taint.js';
 import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
+import {
+  admissionFactOf,
+  makeBodySource,
+  makeGrantPlan,
+  type AdmittedSources,
+} from './personal/growth/grant-source.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { makeGrantPassMint } from './personal/growth/grant-mint.js';
 import { deployViaApply, runGrantStep } from './personal/growth/grant-step.js';
@@ -453,6 +461,13 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       if (r.kind === 'missing') return null;
       throw new RsiFailClosedError('internal');
     };
+    // 本轮的 agent 版本取值口:由准入子步建一次,G11 与授予输入沿用(每轮每个 agent 至多取一次)。准入子步没取到那一步 = 没有版本 = 不授予
+    let roundVersions: ReturnType<AdmissionReadPorts['agentVersions']> | undefined;
+    const admittedSources: AdmittedSources = {
+      doc: () => readAdmissionDoc(rsiDir),
+      shapeVersion: (agent) => PRODUCTION_SHAPES[agent].shape_version,
+      agentVersion: async (agent) => (await roundVersions?.current(agent)) ?? null,
+    };
     const readers = makeGrowthReaders({
       phase: d.phase,
       wired: d.wired,
@@ -502,7 +517,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         purgeJournal: async () => (await readPurgeJournal(io)).state,
         fpKey,
       }),
-      // D2 S1-b:候选类 op(shadow_to_canary / grant / deploy_inject)的读口;全部只读。相位恒 0、`admission` 读口恒未接线,生产对这些 op 仍恒拒
+      // D2 S1-b:候选类 op(shadow_to_canary / grant / deploy_inject)的读口;全部只读。生产相位低于 V1b,这些 op 在 G1 就被拒
       candidateExtra: makeCandidateExtra({
         nearFpReady: async () =>
           nearFpReady(await makeNearFpCapabilitySource({ producer, fpKey }).snapshot()),
@@ -528,6 +543,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         },
         scan: (cand) => createTaintScanner(makeTaintFacts(io)).scan(round, [cand]),
       }),
+      admission: () => admissionFactOf(admittedSources),
       externalVeto: externalVetoOf(ctx),
       locks: async () => {
         await ctx.lock.assertHeld();
@@ -540,24 +556,26 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       const p = await readPauseDetail(ctx);
       return !p.valid || p.marker || p.autoPause || p.flags;
     };
+    const admissionReads = makeAdmissionReadPorts({
+      phase: d.phase,
+      io,
+      cfg,
+      home,
+      rsiDir,
+      locks: { rsi: ctx.lock, personal: held },
+      now: ctx.now,
+      // 与 L0 同一判据;个人轮的 ctx 不带 env,取 worker 自己的进程环境
+      piDirSet: piDirIsSet(undefined),
+      confirmed: confirmedNow,
+      paused: pauseNow,
+      stats: (since) => reads.analysis.stats(since),
+    });
     const admissionDenied = await runAdmissionStep<GrowthPass>({
       collect: () =>
-        collectAdmissionInputs(
-          makeAdmissionReadPorts({
-            phase: d.phase,
-            io,
-            cfg,
-            home,
-            rsiDir,
-            locks: { rsi: ctx.lock, personal: held },
-            now: ctx.now,
-            // 与 L0 同一判据;个人轮的 ctx 不带 env,取 worker 自己的进程环境
-            piDirSet: piDirIsSet(undefined),
-            confirmed: confirmedNow,
-            paused: pauseNow,
-            stats: (since) => reads.analysis.stats(since),
-          }),
-        ),
+        collectAdmissionInputs({
+          ...admissionReads,
+          agentVersions: (active) => (roundVersions = admissionReads.agentVersions(active)),
+        }),
       mint: makeAdmissionPassMint({ round, readers, stage: ADMISSION_GROWTH_STAGE }),
       ...makeAdmissionSinkPort({
         round,
@@ -694,8 +712,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         locks: stepDeps.locks,
         revocations: stepDeps.revocations,
         store,
-        // 生产的授予输入 / 正文来源随 W10b(准入写者)接线(W0-43 第 23 条);此前 fail-closed(G11 恒拒 admission,二者不可达)
-        bodyOf: async () => null,
+        bodyOf: makeBodySource((rec) => headAtoms.read(rec)),
         recheck: makeGrowthRecheck({
           round,
           readers,
@@ -722,7 +739,15 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
             : { kind: 'none' };
         },
         mintGrant: (c) => mint.mintGrant(c),
-        plan: async () => null,
+        plan: makeGrantPlan({
+          admitted: admittedSources,
+          payload: async () => {
+            const l = await readSyncLedger(home);
+            if (l.state === 'ok') return { kind: 'ok', sha256: l.ledger.payload_sha256 };
+            return { kind: l.state === 'absent' ? 'absent' : 'unreadable' };
+          },
+          policyFp: async () => policyFingerprint(await buildRsiPolicy(cfg)),
+        }),
         grant: makeGrantSinkPort({ round, canary: canaryDeps }),
         deploy: deployViaApply(stepDeps),
       });

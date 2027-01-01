@@ -359,7 +359,11 @@ describe('D3c 架构门', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      // W10b M4(W0-53 占位):`grant_input_source` / `growth_guard` / `judge_source`(`w10b-m4/grant-e2e.test.ts`)
+      'grant_input_source',
+      'growth_guard',
       'growth_storage_guard',
+      'judge_source',
       'ledger_consume_g4',
       'ledger_consume_ingest',
       // D3-nf(W0-50 占位):近似指纹算法冻结,两处装配点注入产生方(`d3nf/near-freeze-e2e.test.ts`)

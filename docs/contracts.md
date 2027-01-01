@@ -8781,6 +8781,26 @@ M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admissio
 - M4 负向用例:两个来源逐字段缺失 / 读失败各一条,零写入;准入文件不合规、版本不符 → G11 拒;上两项置真条件里的用例。
 - M4 变异锚点:`plan` 或 `bodyOf` 改回恒 `null`;任一来源读失败改用默认值;`readers.admission()` 返回常量 `wired: true`;删掉 `recheck` 注入;`judgeGrowth` 槽评估改 `null`。
 
+**M4 实现登记(2027-01-01;只追加,上文不改)**:
+
+- 三个来源在 `src/rsi/personal/growth/grant-source.ts`,由 `assemble-growth.ts` 注入真实读口。「哪些 agent 可以注入」只有一个判定(`admittedOf`),G11 与授予输入共用。
+- **G11 事实**:`wired` = 准入文件读得出且合规;`effective` = 至少一个条目是 `admitted`;`versionsMatch` = 每个 `admitted` 条目的形状版本与 agent 版本都和现在相符(版本取不到 = 不符)。`AdmissionFact` 不带 agent,所以一个 agent 不符会挡住全部授予与注入。`shadow_to_canary` 的检查表只看 `wired`,没有已准入的 agent 时候选仍可进 canary,停在授予子步。
+- **`GrantInput`**:`agents_inject` / `p_by_agent` = 已准入的 agent 与 `RSI_CANARY_P`;`background_fp` = 托管登记表 `payload_sha256` 前 16 位;`background_fp_ex` 与它相等(V1 候选不写托管块);`policy_fp` 与 hint 现算的是同一个函数。登记表**不存在**也拒:W0-7 给这种情形定义了全零指纹,但本条要求来源缺失 = 拒。
+- **agent 版本**:G11 与授予输入沿用准入子步本轮取到的版本,不另起版本命令;准入子步没有走到取版本(例如输入不可判定)时,版本按取不到处理,本轮不授予。
+- **注入正文**:私有仓库 HEAD 里该候选原子文件的正文段原文,须同时满足内容哈希等于记录、字节数等于 G5 计数的那一段。
+- **置真**:`grant_input_source` / `growth_guard` / `judge_source` 为真,证据 `test/rsi/w10b-m4/grant-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2)。其余两键仍为假,`RSI_AUTO_PHASE` 仍为 1。证据用例里观测会话数与命中数由测试替身给出:生产装配没有接 `withShadowCounts`,这两项恒为 0,所以**该用例不证明生产里候选能从 shadow 进 canary**。
+- **提交形状**:上文要求来源、读口、置真与改钉在同一个提交;分支上接线在前、置真与改钉在最后一个提交,中间的提交里 `ed2-ed7` 的旧钉是红的。两者经同一个 PR 压缩合并后进主线时是一个提交。
+- **相位 1 的实际变化**:装配多构造几个闭包;三个来源一次都不读,不多读文件、不取版本、不写文件,个人轮报告的条目不变(`denied` 里仍只有 M3 起的 `{op:'admission', code:'phase'}`)。
+- **已知、未在本块改动**:S1 每轮对健康仓库调用一次标志重算,标志没有变化也会静音 `canary.json`(`assemble-personal.ts` 的 `setFlags`),而已静音的文件仍与候选对应,授予子步不会重发。结果是授予后的下一轮 worker 就停掉注入,且不会恢复。提相位之前须先定夺。
+
+**M4 补登:三个能力键(2027-01-01;只追加,上文不改)**:
+
+M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三者各登记为一个 V1b 必备能力键,生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含,由能力闸拦住。能力全集因此为 27 项,`RSI_V1B_CAPS` 为九项,生产中为假的有五项(本段三键与 `agent_version_source`、`pi_canary_variant`);上文写的「24 项」「六项」「其余两键」是登记当时的数。`RSI_AUTO_PHASE` 仍为 1。三键由 M4b 修好后置真,置真规则同第 1 条;下列条件都要从生产装配入口(`assembleWorkerStage` + 真 `runWorker`)跑到效果。
+
+- `canary_grant_durable`:现状,S1 在标志没有变化时也静音 `canary.json`,已静音后授予子步不重发,授予只活到下一轮。置真条件,授予后连续多轮健康的 worker,注入仍在;一次真实暂停再恢复之后,能重新注入。
+- `shadow_counts_source`:现状,生产装配没有接 `withShadowCounts`,观测会话数与命中数恒为 0,候选进不了 canary。置真条件,不靠计数替身,候选从 shadow 走到 canary。
+- `deployed_residents`:现状,`gate-globals.ts` 的 `residents()` 遇到任一 `deploy` 不为 `none` 的记录就抛 `internal`,之后的新候选过闸都会失败。置真条件,已有一条已部署记录时,新候选正常过闸,或得到明确的预算拒绝,而不是 `internal`。
+
 **6. 能力键之外的前置**
 
 - 真机记录(第 2 条耗时、第 3 条会话行为)同样是 1→2 的前置。

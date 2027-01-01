@@ -54,7 +54,11 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      // W10b M4(W0-53 占位):授予来源、提交前复核、判官读端
+      'grant_input_source',
+      'growth_guard',
       'growth_storage_guard',
+      'judge_source',
       'ledger_consume_g4',
       'ledger_consume_ingest',
       'near_fp_producer',
