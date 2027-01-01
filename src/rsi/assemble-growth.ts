@@ -538,14 +538,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         nearFpReady: async () =>
           nearFpReady(await makeNearFpCapabilitySource({ producer, fpKey }).snapshot()),
         purgeJournal: async () => (await readPurgeJournal(io)).state,
-        canaryMatches: async (c) => {
-          const doc = await readCanaryDoc(rsiDir);
-          return (
-            doc.kind === 'ok' &&
-            doc.value.candidate_id === c.id &&
-            doc.value.content_sha256 === c.content_sha256
-          );
-        },
+        canaryMatches: async (c) => canaryReadOf(await readCanaryDoc(rsiDir), c).kind === 'match',
       }),
       candidateTaint: makeCandidateTaint({
         readRecord,

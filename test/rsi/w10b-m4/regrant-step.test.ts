@@ -15,6 +15,7 @@ import { muteCanary, removeCanary } from '../../../src/rsi/canary/canary-mute.js
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
 import { makeBreakerMarkerPort, makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
 import { NO_PAUSE, enforceMute, type AutoPauseState } from '../../../src/rsi/personal/breaker.js';
+import { canaryReadOf } from '../../../src/rsi/personal/growth/grant-step.js';
 import { runEnforceLadder } from '../../../src/rsi/personal/stage/ladder.js';
 import { markRoundUnsettled } from '../../../src/rsi/personal/stage/round.js';
 import { updateFlags } from '../../../src/rsi/personal/steps/flag-update.js';
@@ -294,6 +295,48 @@ describe('每个静音原因都否决授予', () => {
       expect(sansGeneration(back.text)).toEqual(sansGeneration(g.text));
     });
   }
+});
+
+describe('单个读口', () => {
+  it('canary_read_of:只有 id、sha 都对应且 agents 非空才是已授予;读不出不当成待授予', () => {
+    const cand = { id: 'c1', content_sha256: 'a'.repeat(64) };
+    const value = { candidate_id: cand.id, content_sha256: cand.content_sha256 };
+    const agents: CanaryDoc['agents_inject'] = ['pi'];
+    const ok = (over: Partial<typeof value>, agents_inject = agents) =>
+      canaryReadOf({ kind: 'ok', value: { ...value, ...over, agents_inject } }, cand);
+    expect(ok({})).toEqual({ kind: 'match', agents });
+    expect(ok({ candidate_id: 'c2' }), 'id 不对应').toEqual({ kind: 'none' });
+    expect(ok({ content_sha256: 'b'.repeat(64) }), 'sha 不对应').toEqual({ kind: 'none' });
+    expect(ok({}, []), '已静音').toEqual({ kind: 'none' });
+    expect(canaryReadOf({ kind: 'absent' }, cand)).toEqual({ kind: 'none' });
+    expect(canaryReadOf({ kind: 'unreadable' }, cand)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('canary_unreadable_not_regranted:canary.json 读不出 → 拒 canary_unreadable,文件逐字节不变', async () => {
+    const g = await granted();
+    await writeFile(g.on.cw.io, path.join(g.on.cw.rsi, CANARY_FILES.canary), '{', { mode: 0o600 });
+    const rig = await makeGrantRig({ on: g.on, sources: pauseSources(g.on.cw) });
+    const r = await rig.run();
+    expect(r.denied).toEqual([{ op: 'grant', code: 'canary_unreadable' }]);
+    expect(r.granted).toEqual([]);
+    expect(await rig.text()).toBe('{');
+  });
+
+  // 静音阶梯会顺手补上熔断标记,盖住「只有熔断码」这一种;这里不跑阶梯,逐个事实单独看读口
+  it.each<readonly [string, Partial<Facts>, object]>([
+    ['什么都没有', {}, {}],
+    ['只有用户标记', { U: true }, { marker: true }],
+    ['只有熔断标记', { B: true }, { marker: true }],
+    ['只有熔断码', { reasons: ['user_vetoes'] }, { autoPause: true }],
+    ['只有分叉', { diverged: true }, { flags: true }],
+    ['只有属主变化', { owner_changed: true }, { flags: true }],
+  ])('pause_detail:%s', async (_, over, want) => {
+    const g = await granted();
+    await putFacts(g.on.cw, { ...CLEAR, ...over });
+    const ctx = { sctx: { io: g.on.cw.io } } as never;
+    const none = { valid: true, marker: false, autoPause: false, flags: false };
+    expect(await readPauseDetail(ctx)).toEqual({ ...none, ...want });
+  });
 });
 
 describe('任意序列', () => {

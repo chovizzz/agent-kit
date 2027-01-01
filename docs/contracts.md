@@ -8841,11 +8841,11 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 
 - **暂停期间失去资格**:撤销凭据写入、判官改判拒绝、满 90 日到期、准入转为 `failed`,解除后都不重授。前三种由既有转移离开 `canary`,最后一种拒 `admission`。
 - **窗口不延长(已知边界,既有口径 R21-4.1 / R21-7.4)**:canary 的 90 日从进入 `canary` 起算,不因暂停或尚未授予而延长。分析的时间窗也从进入 `canary` 起算;授予之前 hint 不写分组账,暂停期间与静音之后的行是 `excluded`,都不计入对照组与实验组(`analysis-window.test.ts`)。
-- **指纹只在授予时写(已知边界)**:`background_fp` 与 `policy_fp` 取自授予那一刻,健康轮不重写。期间重新同步过,重授后的 `background_fp` 会变,按 R21-7.7 另起一段;`policy_fp` 变化而没有经过静音时,hint 判 `policy_mismatch`,不会因此重授。
+- **指纹只在授予时写(已知边界)**:`background_fp` 与 `policy_fp` 取自授予那一刻,健康轮不重写。期间重新同步过,重授后的 `background_fp` 会变,按 R21-7.7 另起一段;`policy_fp` 变化而没有经过静音时,hint 判 `policy_mismatch`,不会因此重授。这会让已授予的候选停止注入却仍占评估名额,直到到期:**相位 2 打开之前必须修**(未修,列为前置项)。
 - **状态视图(订正 W0-52 第 4 条的 `budget.used_pct`)**:此前只要有一条记录的 `deploy` 不为 `none`,就不写视图,`rsi auto status` 一直显示旧值。现在写实际占用:
   - 三个渲染目标各自用「常驻自动原子的占用 ÷ G5 配额」算一遍,取最高的,保留一位小数,超过 100 记 100。没有占用时记 0,不读私有仓库。
   - 记录处于 `rolling_back`、有 agent 为 `removal_pending`、且原子文件已不在 HEAD,记 0。
-  - 其余读不出、哈希不符、档位不可用的情形仍不写视图(`budget_unavailable`),旧视图原样保留,由 `generated_at` 判 `stale`。
+  - 其余读不出、哈希不符、档位不可用的情形仍不写视图(`budget_unavailable`),旧视图原样保留,由 `as_of` 判 `stale`。
 - **推迟过闸可见(add-only)**:`AutoView` 加可选键 `gate_deferred: {rollback_pending: <正整数>}`,值是因回滚未完成而推迟过闸的 `proposed` 条数,没有推迟时不写这个键。`rsi auto status --json` 的 `auto` 下加 `gate_deferred: {rollback_pending: <n>}`,没有推迟时 `n` 为 0,视图 `missing` / `corrupt` 时整个键为 `null`;文本输出在 `n` 大于 0 时多一行 `gate_deferred: rollback_pending=<n>`。旧版程序读到带这个键的视图会判 `corrupt`。
 - **置真**:`canary_grant_durable` 为真,证据 `test/rsi/w10b-m4/grant-e2e.test.ts` 的 `e2e_pause_regrant`、`regrant-step.test.ts` 与 `regrant-e2e.test.ts`。生产中为假的剩两项:`agent_version_source`、`pi_canary_variant`。`RSI_AUTO_PHASE` 仍为 1。
 - **相位 1 的实际变化**:没有。相位 1 没有 `canary.json`,`deploy` 全为 `none`,视图内容与之前相同。
