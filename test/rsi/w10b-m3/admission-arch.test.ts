@@ -101,7 +101,7 @@ describe('准入接线的架构门', () => {
 
   it('admission_ops_disjoint:准入的 op 集合恰 {admission};候选 / 创建两组都不含它', () => {
     expect([...ADMISSION_GROWTH_OPS]).toEqual(['admission']);
-    expect(D2B_GROWTH_OPS.has('admission')).toBe(false);
-    expect(D3D_GROWTH_OPS.has('admission')).toBe(false);
+    expect([...D2B_GROWTH_OPS] as string[]).not.toContain('admission');
+    expect([...D3D_GROWTH_OPS] as string[]).not.toContain('admission');
   });
 });

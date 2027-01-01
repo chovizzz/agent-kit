@@ -144,10 +144,13 @@ export async function collectAdmissionInputs(p: AdmissionReadPorts): Promise<Adm
     const shape = p.shape(agent);
     const maxUsedGeneration = await readOr(() => p.maxUsedGeneration(agent), null);
     if (maxUsedGeneration !== null) {
+      const installed = (await readOr(() => p.canaryInstalled(agent), false)) === true;
+      // 没有可证明的安装就没有版本:判定只在 arm 时看安装状态,版本为 `null` 才同时挡住 probing → admitted
+      const version = async () => (installed ? ((await versions?.current(agent)) ?? null) : null);
       agents[agent] = {
-        hookCanaryInstalled: (await readOr(() => p.canaryInstalled(agent), false)) === true,
+        hookCanaryInstalled: installed,
         shapeVersion: shape.shape_version,
-        agentVersion: await readOr(async () => (await versions?.current(agent)) ?? null, null),
+        agentVersion: await readOr(version, null),
         maxUsedGeneration,
       };
     }

@@ -212,8 +212,8 @@ const ON: RsiAutoConfig = {
   enabled: true,
   profile: 'lite',
   profile_effective: 'lite',
-  exec: 'native',
-} as RsiAutoConfig;
+  exec: 'off',
+};
 
 /** 全绿:3 张探针票各被一个静止 120 分钟的会话取回;`calls` 记录调用顺序 */
 export function greenReads(

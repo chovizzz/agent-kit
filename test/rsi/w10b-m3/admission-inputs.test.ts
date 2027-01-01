@@ -70,7 +70,7 @@ describe('4.3 表:逐行', () => {
     });
   });
 
-  it('input_phase_and_loop:配置 / 确认读失败、未确认、未开启、相位 1 → 不有效,且不取版本', async () => {
+  it('input_phase_and_loop:配置 / 确认读失败、未确认、未开启 → 不有效;这些情形与相位 1 都不取版本', async () => {
     const rows: Partial<AdmissionReadPorts>[] = [
       { auto: () => ({ status: 'invalid' }) },
       { auto: () => ({ status: 'absent' }) },
@@ -82,7 +82,6 @@ describe('4.3 表:逐行', () => {
       { confirmed: boom },
       { confirmed: async () => false },
       { confirmed: async () => 'yes' as never },
-      { phase: 1 },
     ];
     for (const over of rows) {
       const active: boolean[] = [];
@@ -91,6 +90,21 @@ describe('4.3 表:逐行', () => {
         agentVersions: (a) => (active.push(a), { current: async () => null }),
       });
       expect(i.autoLoopEffective).toBe(false);
+      expect(active).toEqual([false]);
+    }
+    // 相位 1:自动循环本身可以有效(V1a 起),但不取版本,也不 arm / 不 admitted
+    for (const entry of [null, piProbing()]) {
+      const active: boolean[] = [];
+      const r = await makeRig({
+        entry,
+        reads: {
+          phase: 1,
+          agentVersions: (a) => (active.push(a), { current: async () => PI_VERSION }),
+        },
+      });
+      const before = await r.text();
+      expect(await r.run()).toEqual([]);
+      expect(await r.text()).toBe(before);
       expect(active).toEqual([false]);
     }
   });
@@ -179,12 +193,18 @@ describe('4.3 表:逐行', () => {
     }
   });
 
-  it('input_hook_state_unreadable:安装状态读失败 / 非布尔 → 假,不 arm', async () => {
+  it('input_hook_state_unreadable:安装状态读失败 / 非布尔 → 假且版本按 null;不 arm,证据凑齐也不 admitted', async () => {
     for (const canaryInstalled of [boom, async () => 'yes' as never]) {
-      expect((await ok({ canaryInstalled })).agents.pi?.hookCanaryInstalled).toBe(false);
-      const r = await makeRig({ reads: { canaryInstalled } });
-      expect(await r.run()).toEqual([]);
-      expect(await r.text()).toBeNull();
+      expect((await ok({ canaryInstalled })).agents.pi).toMatchObject({
+        hookCanaryInstalled: false,
+        agentVersion: null,
+      });
+      for (const entry of [null, piProbing()]) {
+        const r = await makeRig({ entry, reads: { canaryInstalled } });
+        const before = await r.text();
+        expect(await r.run()).toEqual([]);
+        expect(await r.text()).toBe(before);
+      }
     }
   });
 
