@@ -203,6 +203,8 @@ type Case = {
   pad: number;
   calls: number;
   fail: boolean;
+  /** wiki 臂:缺省发对照臂的 read(它不认,走错误文案);`true` = 发 read_page 真读到页面。 */
+  wikiRead?: boolean;
 };
 /** 跑一题两臂,核三层:逐臂计划总额 >= 预留之和;逐臂单笔最大预留被计划的单笔判定覆盖;每笔预留 >= 该次请求体字节。返回发送次数。 */
 async function checkCase(v: Variant, c: Case): Promise<number> {
@@ -211,7 +213,7 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
   // 每轮一份整文(块头 + 正文);另留 10 个字符,最短内容下 wiki 臂的错误文案也读得下
   const chars = c.calls * (c.content.length + path.length + 17);
   let sends = 0;
-  // 两臂的读动作不同:对照臂 read(path),wiki 臂 read_page(id);先跑对照臂,再切换
+  // 两臂的读动作不同:对照臂 read(path),wiki 臂 read_page(id);先跑对照臂,`wikiRead` 时再切换
   let action = toolCall('read', { path });
   const pages: WikiView = {
     ...view,
@@ -232,14 +234,16 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
   const meter = () => new ReadMeter({ max_tool_calls: c.calls, max_read_chars: chars });
   const q = { id: 'q-1', question: c.question } as never;
   await settled(e.w.controlArm(c.calls, chars).run(q, meter()));
-  action = toolCall('read_page', { id: 'pages/case.md' });
+  if (c.wikiRead === true) action = toolCall('read_page', { id: 'pages/case.md' });
   const controlSends = e.bodies.length;
   await settled(e.w.wikiArm(pages, c.calls, chars).run(q, meter()));
-  // wiki 臂真读到了页面:读过一次之后的请求体里带着页面内容(控制字符以转义形式出现)
-  if (c.calls > 0 && c.content.startsWith('\u0001'))
-    expect((e.bodies.slice(controlSends).at(-1) as string).includes('\\u0001')).toBe(true);
+  // wiki 臂真读到了页面:它最后一次请求的用户载荷里带着页面内容(转义一次的形式)
+  if (c.wikiRead === true && c.calls > 0) {
+    const last = v.vendor.readReq(JSON.parse(e.bodies.slice(controlSends).at(-1) as string));
+    expect(last.user).toContain(JSON.stringify(c.content).slice(1, -1));
+  }
   const rows = (await rowsOf(e.w)).map((r) => r.reserve);
-  // 不是空转:两臂都真的跑满轮数(control 每轮读文件,wiki 每轮是无效动作),每笔预留恰一次发送
+  // 不是空转:两臂都真的跑满轮数(control 每轮读文件;wiki 每轮是无效动作或读页),每笔预留恰一次发送
   expect(rows).toHaveLength(2 * (c.calls + 1) * retry);
   expect(e.bodies).toHaveLength(rows.length);
   for (const [i, r] of rows.entries())
@@ -297,6 +301,7 @@ describe.each(VARIANTS)('估算 >= 预留 >= 请求体字节:%s', (_n, v) => {
           pad: fc.integer({ min: 0, max: 3000 }),
           calls: fc.integer({ min: 0, max: 3 }),
           fail: fc.boolean(),
+          wikiRead: fc.boolean(),
         }),
         async (c) => {
           sent += await checkCase(v, c);
@@ -325,6 +330,8 @@ describe.each(VARIANTS)('估算 >= 预留 >= 请求体字节:%s', (_n, v) => {
     await checkCase(v, { ...base, question: '\ud800'.repeat(3000), calls: 2 });
   });
   it('读入内容整份都是控制字符(原文进载荷,只转义一次,每码元 6 字节)', async () => {
-    await checkCase(v, { ...base, content: '\u0001'.repeat(3000), calls: 2 });
+    const long = { ...base, content: '\u0001'.repeat(3000), calls: 2 };
+    await checkCase(v, long);
+    await checkCase(v, { ...long, wikiRead: true });
   });
 });

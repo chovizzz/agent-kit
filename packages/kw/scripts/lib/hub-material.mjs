@@ -282,7 +282,7 @@ export function tagCommitFromLsRemote(text, version) {
  * }} input
  */
 export function checkMaterial({ files, tgz, version, registry, rules, firstRegistration }) {
-  const want = hubFiles(firstRegistration);
+  const expected = hubFiles(firstRegistration);
   /** @type {string[]} */
   const problems = [];
   try {
@@ -302,8 +302,9 @@ export function checkMaterial({ files, tgz, version, registry, rules, firstRegis
   }
 
   // MUTATION-ANCHOR: M-DIST-HUB-FILE-SET(不核文件集合 -> 内部文档或配置实例混进投稿目录)
-  for (const name of files.keys()) if (!want.includes(name)) problems.push(`files:extra:${name}`);
-  for (const name of want) if (!files.has(name)) problems.push(`files:missing:${name}`);
+  for (const name of files.keys())
+    if (!expected.includes(name)) problems.push(`files:extra:${name}`);
+  for (const name of expected) if (!files.has(name)) problems.push(`files:missing:${name}`);
 
   // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(未核实的 tgz 也解包 -> 不可信字节进了解包器)
   if (verified) {
@@ -322,7 +323,7 @@ export function checkMaterial({ files, tgz, version, registry, rules, firstRegis
   const promotion = parsed(files.get('PROMOTION.json'));
   problems.push(
     ...keyProblems('skill_json', parsed(files.get('skill.json')), SKILL_JSON_KEYS),
-    ...(want.includes('PROMOTION.json')
+    ...(expected.includes('PROMOTION.json')
       ? [
           ...keyProblems('promotion', promotion, PROMOTION_KEYS),
           ...keyProblems(
@@ -337,9 +338,9 @@ export function checkMaterial({ files, tgz, version, registry, rules, firstRegis
   // 其余文件逐字节等于由同一份 tgz 重新生成的结果
   if (verified && commit !== null) {
     try {
-      for (const [name, bytes] of buildMaterial({ tgz, version, commit, firstRegistration })) {
+      for (const [name, want] of buildMaterial({ tgz, version, commit, firstRegistration })) {
         const got = files.get(name);
-        if (got !== undefined && !bytes.equals(got)) problems.push(`content:${name}`);
+        if (got !== undefined && !want.equals(got)) problems.push(`content:${name}`);
       }
     } catch (e) {
       problems.push(e instanceof PackGateError ? e.reason : 'build:error');
