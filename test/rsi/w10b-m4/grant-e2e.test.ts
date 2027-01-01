@@ -8,21 +8,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
-import type { Ed1World } from '../d3d/ed1-fixture.js';
+import { RUN_ID, T2, type Ed1World } from '../d3d/ed1-fixture.js';
 import { PI_VERSION, caught } from '../w10b-m3/fixture.js';
 import { HOUR, hintText, putAdmission, round } from '../w10b-m3/world.js';
 import {
   T3,
   T4,
   T5,
+  T6,
+  SECOND_RUN,
   admitPi,
+  breakerReason,
   canaryText,
   dropSyncLedger,
   headBody,
   judgeSource,
+  observe,
+  pause,
   pauseInRound,
   putSyncLedger,
+  recordFrom,
+  shadowOf,
   shadowWorld,
+  stageSecond,
   theRecord,
   unpause,
 } from './world.js';
@@ -118,6 +126,7 @@ afterEach(() => vi.unstubAllEnvs());
 async function ready(prefix: string, o: { phase?: number } = {}): Promise<Ed1World> {
   const e = await shadowWorld(prefix, o);
   seen.promotable = true;
+  await observe(e, { first: 200, fromMs: T2, sessions: 20, hits: { Bash: 2, Grep: 3 } });
   return e;
 }
 const lastDenied = () => seen.denied.at(-1);
@@ -155,17 +164,66 @@ describe('真实授予', () => {
     const out = await hintText(e.w, T3 + HOUR, 5);
     expect(out).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
 
-    // 下一轮不再授予,内容仍是同一候选,部署状态不动
+    // 之后连跑三轮健康 worker:不再授予,`canary.json` 整份不变,部署状态不动,hint 仍给出正文
     seen.sources.length = 0;
-    await round(e.w, T4);
-    expect(lastDenied()).toEqual([]);
+    for (const at of [T4, T5, T6]) {
+      const h = await round(e.w, at);
+      expect(h.rounds.flatMap((x) => x.faults)).toEqual([]);
+      expect(lastDenied()).toEqual([]);
+      expect(await canaryText(e)).toBe(text);
+    }
     expect(seen.sources).not.toContain('plan');
-    const next = JSON.parse((await canaryText(e)) as string) as CanaryDoc;
-    const same = (d: CanaryDoc) => [d.candidate_id, d.content_sha256, d.body, d.policy_fp];
-    expect(same(next)).toEqual(same(doc));
-    // **现状,不是期望**:S1 的 `setFlags` 在标志没有变化时也静音(M4 之前就有,见 W0-53 M4 实现登记「已知」一条);改掉它时这里会变红,届时换成「整份文件不变」
-    expect(next).toMatchObject({ agents_inject: [], p_by_agent: {}, generation: 2 });
     expect(theRecord(e)).toMatchObject({ lifecycle: 'canary', deploy: { pi: 'injected' } });
+    expect(await hintText(e.w, T6 + HOUR, 6)).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
+  });
+
+  it('e2e_pause_mutes:授予后出现暂停标记 → 下一轮静音;撤掉标记后静音不自动恢复(**现状,不是期望**:恢复规则待定,见 W0-53 M4b 实现登记)', async () => {
+    const e = await ready('m4-pause-');
+    await round(e.w, T3);
+    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject({ agents_inject: ['pi'] });
+    await pause(e);
+    await round(e.w, T4);
+    const muted = { agents_inject: [], p_by_agent: {}, generation: 2 };
+    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject(muted);
+    await unpause(e);
+    await round(e.w, T5);
+    expect(JSON.parse((await canaryText(e)) as string)).toMatchObject(muted);
+  });
+});
+
+describe('已有已部署记录时的新候选', () => {
+  it('e2e_second_candidate:第一条已注入 → 第二条照常过闸进 shadow,循环不熔断、第一条的注入不动;第二条达标后因评估名额被占而排队', async () => {
+    const e = await ready('m4-second-');
+    await round(e.w, T3);
+    const text = await canaryText(e);
+    expect(text).not.toBeNull();
+    await stageSecond(e);
+    const now = async () => ({
+      breaker: await breakerReason(e),
+      first: recordFrom(e, RUN_ID)?.lifecycle,
+      second: recordFrom(e, SECOND_RUN)?.lifecycle,
+      denied: lastDenied(),
+      injectionKept: (await canaryText(e)) === text,
+    });
+    const healthy = {
+      breaker: null,
+      first: 'canary',
+      second: 'shadow',
+      denied: [],
+      injectionKept: true,
+    };
+    await round(e.w, T4);
+    expect(await now()).toEqual(healthy);
+
+    const id = recordFrom(e, SECOND_RUN)?.id as string;
+    expect(await shadowOf(e, id)).toMatchObject({ queued_since: null });
+    await observe(e, { first: 300, fromMs: T4, sessions: 20, hits: { Grep: 2 } });
+    await round(e.w, T5);
+    expect(await now()).toEqual(healthy);
+    expect(await shadowOf(e, id)).toMatchObject({
+      canary_ready_since: '2026-11-11',
+      queued_since: '2026-11-11',
+    });
   });
 });
 
