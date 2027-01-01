@@ -89,4 +89,11 @@ describe('release.yml 测试分片', () => {
       expect(o['continue-on-error'], String(o['name'])).toBeUndefined();
     }
   });
+
+  it('整个工作流只有一处取 secret:publish 的发布步(工作流级、job 级与其他 job 都没有)', () => {
+    const publish = release['publish'] as Job;
+    const count = (v: unknown): number => JSON.stringify(v).split('secrets').length - 1;
+    expect(count(releaseYml)).toBe(1);
+    expect(count(publish.steps.find((s) => s.name === 'Publish to npm'))).toBe(1);
+  });
 });
