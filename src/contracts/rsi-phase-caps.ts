@@ -3,7 +3,7 @@
  * 提相位(`RSI_AUTO_PHASE` ≥ V1a)的 PR 必须在**真生产装配**里带齐这些能力。缺能力时的实际拦截点:worker 个人步不 eligible(`assemble-worker.ts` 的 `eligible()`)、读口 G1 拒绝、
  * 合并前 `b1b-gate` / `c1b-assemble` / `w10b-phase-caps` 三个测试文件变红;{@link assertPhaseCaps} 在 `src/` 内没有生产调用方,只在测试里调用。
  * 能力不是字符串常量自报:`RSI_PRODUCTION_WIRED_CAPS` 只许由「生产装配里确实注入了该端口实例」的块(B2 / C / D)各自追加,假件与未注入都不算。
- * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**(M3 起 `admission_wired` 为真,M4 起另有三项为真;`agent_version_source` / `pi_canary_variant` 与 M4 补登的 `canary_grant_durable` / `shadow_counts_source` / `deployed_residents` 仍为假):相位 1 的行为不变,相位 2 及以上缺口非空。
+ * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**(M3 起 `admission_wired` 为真,M4 起另有三项为真;M4b 起 `shadow_counts_source` / `deployed_residents` 为真;`agent_version_source` / `pi_canary_variant` / `canary_grant_durable` 仍为假):相位 1 的行为不变,相位 2 及以上缺口非空。
  * 纯常量与纯函数,无 I/O。
  * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升曾由 `near_fp_producer` 阻断(D3-nf、W0-50 占位起该键为真,产生方 + 冻结算法 + 消费者验收已齐)。
  */
@@ -42,7 +42,7 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'grant_input_source',
   'growth_guard',
   'judge_source',
-  // W10b M4 补登(W0-53 占位):相位 2 之前须修好的三个已知缺口,均为假,由 M4b 各自置真
+  // W10b M4 补登(W0-53 占位):相位 2 之前须修好的三个缺口,登记时均为假;M4b 起后两项为真
   'canary_grant_durable',
   'shadow_counts_source',
   'deployed_residents',
@@ -82,9 +82,9 @@ export const RSI_V1A_CAPS = Object.freeze([
  *  - `grant_input_source`(M4):候选授予的输入 `GrantInput` 与注入正文 `bodyOf` 有生产来源(`personal/growth/grant-source.ts`,由 `assemble-growth.ts` 注入);
  *  - `growth_guard`(M4):授予汇点的提交前复核端口在生产装配里注入,且有从生产装配入口跑到效果的用例;
  *  - `judge_source`(M4):G8 读端(`judgeGrowth` 槽)用真判官来源,同样要有生产装配用例;
- *  - `canary_grant_durable`(M4 补登):授予能持续。现状:S1 在标志没有变化时也静音 `canary.json`,授予子步不重发,授予只活到下一轮;
- *  - `shadow_counts_source`(M4 补登):观测会话数与命中数有生产来源。现状:生产装配没接 `withShadowCounts`,两项恒为 0,候选进不了 canary;
- *  - `deployed_residents`(M4 补登):已有部署记录时,新候选过闸能算出驻留占用。现状:`gate-globals.ts` 的 `residents()` 遇到任一 `deploy` 不为 `none` 的记录就抛 `internal`。
+ *  - `canary_grant_durable`(M4 补登):授予能持续:健康轮不静音(M4b 已修),且真实暂停再恢复之后能重新注入(**未满足**,所以仍为假:静音后的文件仍算「已授予」,不重发);
+ *  - `shadow_counts_source`(M4 补登):观测会话数与命中数有生产来源(`assemble-growth.ts` 接 `withShadowCounts`;读不到 = 不推进);
+ *  - `deployed_residents`(M4 补登):已有部署记录时,新候选过闸能算出驻留占用(`gate-globals.ts` 的 `residents()` 取自权威记录与 HEAD 原子文件;拿不准照旧抛)。
  * 缺任一项,{@link missingPhaseCaps} 在相位 ≥ V1b 返回非空(worker 个人步不 eligible、G1 拒)。
  */
 export const RSI_V1B_CAPS = Object.freeze([
@@ -118,7 +118,7 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
  * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`,
  * CAP-B(W0-46 占位)起加 `effects_ledger_write`、`audit_appender`、`audit_compaction`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);CAP-AS(W0-47 占位)起加 `audit_sweep`、`recovery_scan`;D3-nf(W0-50 占位)起加 `near_fp_producer`,
- * 至此 V1a 的必备能力({@link RSI_V1A_CAPS})全部为真,相位 1 的缺口为空;V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)里 `admission_wired`(M3)与 `grant_input_source` / `growth_guard` / `judge_source`(M4)在本集合里;其余五项不在(两项等真机实测,`canary_grant_durable` / `shadow_counts_source` / `deployed_residents` 等 M4b),**相位 ≥ 2 仍被能力闸拦住**。
+ * 至此 V1a 的必备能力({@link RSI_V1A_CAPS})全部为真,相位 1 的缺口为空;V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)里 `admission_wired`(M3)、`grant_input_source` / `growth_guard` / `judge_source`(M4)与 `shadow_counts_source` / `deployed_residents`(M4b)在本集合里;其余三项不在(两项等真机实测,`canary_grant_durable` 等暂停恢复规则定下),**相位 ≥ 2 仍被能力闸拦住**。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
@@ -147,10 +147,13 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   'recovery_scan',
   // W10b M3(W0-53 占位):准入子步在 worker 生产装配里真调用 `stepAdmission`(授权由专用铸造口铸出)
   'admission_wired',
-  // W10b M4(W0-53 占位):授予输入 / 注入正文 / G11 读口有生产来源,提交前复核与判官读端有从生产装配入口跑到授予的用例;V1b 仍缺五项
+  // W10b M4(W0-53 占位):授予输入 / 注入正文 / G11 读口有生产来源,提交前复核与判官读端有从生产装配入口跑到授予的用例
   'grant_input_source',
   'growth_guard',
   'judge_source',
+  // W10b M4b(W0-53 占位):shadow 计数取自会话库 / 信号库,常驻占用取自权威记录与原子文件;V1b 仍缺三项
+  'shadow_counts_source',
+  'deployed_residents',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */

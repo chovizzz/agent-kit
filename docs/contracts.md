@@ -8801,6 +8801,16 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 - `shadow_counts_source`:现状,生产装配没有接 `withShadowCounts`,观测会话数与命中数恒为 0,候选进不了 canary。置真条件,不靠计数替身,候选从 shadow 走到 canary。
 - `deployed_residents`:现状,`gate-globals.ts` 的 `residents()` 遇到任一 `deploy` 不为 `none` 的记录就抛 `internal`,之后的新候选过闸都会失败。置真条件,已有一条已部署记录时,新候选正常过闸,或得到明确的预算拒绝,而不是 `internal`。
 
+**M4b 实现登记(2027-01-01;只追加,上文不改)**:
+
+- **S1 静音**(`src/rsi/personal/steps/flag-update.ts`,由 `assemble-personal.ts` 注入端口):只有 `state.json` 在场且读得出、两个标志都没有变化、且都为假时不静音。标志有变化(含由真变假)、任一标志仍为真、读或写失败、文件缺失,一律照旧静音。
+- **shadow 计数**:`assemble-growth.ts` 用 `withShadowCounts` 包住事实提供者;工作副本丢失后的达标日(W0-13)与计数(R21-3.8)也接上。观测读口抛错 = 事实不可得,候选不推进、不到期。worker 一轮里个人步先于 L0,所以新会话从下一轮起才计入。`syncShadowCounts` 未接:没有条款规定同步时点,`src/` 内也没有代码读工作副本里的这两个数。
+- **常驻占用**:`residents()` 对每条 `deploy` 不全为 `none` 的记录,取私有仓库 HEAD 的原子文件,核对哈希后按 W0-40 第 9 条的口径给出分类、标题与三段正文。文件不在、读不出、解析不了、哈希不符仍抛 `internal`。`rsi auto resume` 的重查探针用同一份读口。这一条替代 W0-40 第 15 条⑦里「任一候选 `deploy.*` 非 none → 收集器抛(V1 无此类候选)」:相位 2 会产生这类候选,原口径会让下一个过闸的候选触发 `gate_internal` 熔断、停掉整个循环。
+- **评估名额**:已有 canary 时,新候选照常过闸进 shadow;达标后按 `slot_occupied` 排队(`queued_since`),不进 canary。
+- **置真**:`shadow_counts_source` / `deployed_residents` 为真,证据 `test/rsi/w10b-m4/shadow-e2e.test.ts` 与 `grant-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,计数没有替身)。
+- **`canary_grant_durable` 仍为假**:健康轮之后注入仍在,这一半已满足;「真实暂停再恢复之后能重新注入」没有满足。R21-10.1 要求解除后恢复注入,而 W0-43 第 7、20 条把 `(id, sha)` 对应的 `canary.json` 定义为已授予、不重发,静音后的文件仍对应。两条如何合并须先定夺;`grant-e2e.test.ts` 的 `e2e_pause_mutes` 钉住现状。生产中为假的因此是三项。
+- **相位 1 的实际变化**:健康轮不再调用静音(相位 1 没有 `canary.json`,原来的静音也不写字节);shadow 候选开始按真实计数判定,观测满 20 个会话而命中不足 2 个的会到期(此前计数恒 0,不会发生);每轮对每条 shadow 候选多读会话库与信号库;工作副本重建时写入真实计数与达标日。没有新的增影响动作。
+
 **6. 能力键之外的前置**
 
 - 真机记录(第 2 条耗时、第 3 条会话行为)同样是 1→2 的前置。
