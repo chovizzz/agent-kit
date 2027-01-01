@@ -48,10 +48,11 @@ function world(existing: PersonalLifecycleRecord[], atoms: Record<string, string
   w.stagedList = [staged()];
   for (const r of existing) w.store.put(r);
   let reads = 0;
-  const { residents } = makeGateGlobalInputs({
+  const sources: Pick<GateGlobalDeps, 'records' | 'atomText'> = {
     records: async () => [...w.store.records.values()],
     atomText: async (r) => atoms[r.id] ?? null,
-  } as GateGlobalDeps);
+  };
+  const { residents } = makeGateGlobalInputs(sources as GateGlobalDeps);
   w.gateFacts.fn = async () => {
     reads += 1;
     await residents();
@@ -138,7 +139,8 @@ describe('不变量', () => {
     },
   };
   const hex = (n: number): string => `ra_${n.toString(16).padStart(12, '0')}`;
-  const state = fc.constantFrom('none', 'injected', 'removal_pending');
+  // 权威记录的 schema 只许 rolling_back 的 deploy 取这两个值
+  const state = fc.constantFrom('none', 'removal_pending');
 
   it('property:存在 removal_pending 的回滚记录时,任何 proposed 候选都不被推进、拒绝,也不触发熔断', async () => {
     await fc.assert(
