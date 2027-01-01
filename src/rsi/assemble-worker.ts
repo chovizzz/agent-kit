@@ -97,7 +97,7 @@ import type {
  *  - `near_fp_producer`(D3-nf,W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径 / 碰撞预算入契约),两处装配点的 `makeNearSourceFor` 与 FactsProvider 的 `near` 用同一份冻结常量;
  *    至此 V1a 的必备能力(`RSI_V1A_CAPS`)全部为真,相位 1 的缺口为空;
  *  - `admission_wired` / `agent_version_source` / `pi_canary_variant` / `grant_input_source` / `growth_guard` / `judge_source`(W10b,W0-53 占位):V1b 的必备能力,登记时为假(M3 起 `admission_wired` 为真,M4 起 `grant_input_source` / `growth_guard` / `judge_source` 为真);置真条件见 W0-53(M1 / M2 / M3 各一项,M4 三项);
- *  - `canary_grant_durable` / `shadow_counts_source` / `deployed_residents`(M4 补登):授予能持续、观测与命中计数有生产来源、已有部署时驻留占用算得出;登记时为假,M4b 起后两项为真,`canary_grant_durable` 仍为假(暂停再恢复之后不会重新注入);
+ *  - `canary_grant_durable` / `shadow_counts_source` / `deployed_residents`(M4 补登):授予能持续、观测与命中计数有生产来源、已有部署时驻留占用算得出;登记时为假,M4b 起后两项为真,M4c 起 `canary_grant_durable` 为真(暂停解除后重授);
  *    相位 ≥ 2 在 V1b 九项齐全前不 eligible。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
@@ -137,8 +137,8 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     grant_input_source: true,
     growth_guard: true,
     judge_source: true,
-    // W10b M4 补登(W0-53 占位):健康轮已不静音,但暂停再恢复之后不会重新注入(恢复规则未定),保持为假以拦住相位 2
-    canary_grant_durable: false,
+    // W10b M4c(W0-53 占位):健康轮不静音,暂停解除后重授;证据 `w10b-m4/grant-e2e.test.ts` 的 e2e_pause_regrant 与 `regrant-step` / `regrant-e2e` 两个文件
+    canary_grant_durable: true,
     // W10b M4b(W0-53 占位):证据在 `w10b-m4/shadow-e2e.test.ts` 与 `grant-e2e.test.ts` 的 e2e_second_candidate(同一生产装配入口)
     shadow_counts_source: true,
     deployed_residents: true,
