@@ -40,18 +40,26 @@ export async function replaceChanged(ctx: IoContext, from: string, to: string): 
   return moved.sort();
 }
 
-/** 让 {@link TSC_OUT} 与当前源码一致;编译失败就抛 */
-export async function ensureTscOut(sb: Sandbox): Promise<void> {
+/** 把源码编译到 `outDir`;tsc 非零退出就抛。`extra` 供用例造失败 */
+export function compileInto(outDir: string, home: string, extra: readonly string[] = []): void {
+  const t = spawnTool(
+    process.execPath,
+    [TSC_BIN, '-p', 'tsconfig.build.json', '--outDir', outDir, ...extra],
+    REPO_ROOT,
+    { HOME: home },
+  );
+  if (t.status !== 0) throw new Error(`tsc 退 ${t.status}:${t.stdout}${t.stderr}`);
+}
+
+/** 让 {@link TSC_OUT} 与当前源码一致;编译失败就抛,共享目录不动。暂存目录总会清掉 */
+export async function ensureTscOut(
+  sb: Sandbox,
+  compile: (outDir: string, home: string) => void = compileInto,
+): Promise<void> {
   const ctx = wideCtx(CACHE);
   const stage = await safe.mkdtemp(ctx, CACHE, 'agent-kit-tsc-stage-');
   try {
-    const t = spawnTool(
-      process.execPath,
-      [TSC_BIN, '-p', 'tsconfig.build.json', '--outDir', stage],
-      REPO_ROOT,
-      { HOME: sb.home },
-    );
-    if (t.status !== 0) throw new Error(`tsc 退 ${t.status}:${t.stdout}${t.stderr}`);
+    compile(stage, sb.home);
     await replaceChanged(ctx, stage, TSC_OUT);
   } finally {
     await safe.remove(ctx, stage);
