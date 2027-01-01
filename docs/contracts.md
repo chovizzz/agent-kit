@@ -8634,6 +8634,17 @@ M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都�
 
 M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;形态 A 的 worker 超时改 3000;`versionsMatch` 里把取版本移到形状比较之前;去掉记忆化;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`;组装处忽略选择常量;形态 B 的 hint 侧改为起子进程。
 
+**M1 实现登记(2027-01-01;只追加,上文不改)**:
+
+- 常量与缓存 schema 在 `src/contracts/rsi-agent-version.ts`;端口、解析、失败判定、形态选择、记忆化与 worker 每轮取值口在 `src/rsi/agent-version-source.ts`;形态 B 的读写在 `src/rsi/agent-version-cache.ts`(不引用探测出口,子进程由来源模块注入)。
+- 组装函数在 `{pathEnv, run?}` 之外追加可选的 `cache`:hint 给 `{role: 'hint', rsiDir, now}`,worker 给 `{role: 'worker', io, rsiDir, locks, now}`。形态 B 要用状态目录、时钟与两把锁,原签名给不出。形态 A 不使用它;形态 B 下漏给 = 恒 `null`,不退回子进程。
+- 共用的不只是解析函数:具名表检查与失败判定也只留一份(`probeAgentVersion`),写闸以 3 秒调用它。该函数只许来源模块与 `src/rsi/hooks/agent-version.ts` 引用,由架构测试钉住。
+- 解析函数沿用返回 `undefined` 的写法(既有用例钉着),端口层折成 `null`。
+- 缓存文件外层为 `{schema_version: 1, agents: {claude?, codex?, pi?}}`。采样前后各取一次二进制身份,不等则不写并返回 `null`;写失败或丢锁也返回 `null`(hint 看不到的版本,worker 不据此 arm)。取不到版本时不改已有缓存。已有文件不合规时按没有处理并重写。
+- worker 的取值口是 `makeRoundAgentVersions({source, active, canaryInstalled})`,每轮现建一个。`active` = 相位 ≥ V1b 且自动循环有效,由 M3 用与 `eligible()` 同一份相位算出。M1 不接 `stepAdmission`。
+- 取值后的预算复查就是 `canary-hint.ts` 里三个分支(探针 / 排除 / 随机)第一次写之前的既有检查:取版本发生在判定阶段,先于它们,所以没有另加一道。
+- 一次判定里条目状态唯一,第 2a 行要 `probing`、第 4 行要 `admitted`,按现有判定顺序不会两处都取;记忆化是对判定顺序日后变化的保护,仍由用例钉住。
+
 **3. M2:pi 的 canary 变体**
 
 - **argv**:`hint --agent <a> --canary`(3 个参数)仅在 `PRODUCTION_SHAPES[a].hint_format === null` 时合法,输出纯文本(计数行 + canary 部分,合计 ≤ `RSI_HINT_CANARY_TOTAL_MAX_BYTES`)。`hint_format` 非 null 的 agent 不带 `--format` 仍按参数错误处理;`pi` 带 `--format` 仍是参数错误。判据只看形状表,不写 agent 名。R21-6.2 / R21-6.11 的「纯文本模式(无 `--format`)不走本表」因此收窄为「普通调用不走本表」。这改变了 `--canary` 的协议,`CANARY_HINT_VERSION` 加一(1 → 2)。

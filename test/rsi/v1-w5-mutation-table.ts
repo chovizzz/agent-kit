@@ -263,7 +263,7 @@ export const V1_W5_MUTATIONS: readonly V1W5Mutation[] = [
   {
     id: 'decide-null-version-passes',
     clause: 'W0-3:agent_version 现算不出按不一致处理(不因 null == null 放行)',
-    edits: [drop(DECIDE, 'i.agentVersion !== null &&')],
+    edits: [drop(DECIDE, 'v !== null &&')],
     tests: [T_DECIDE, T_E2E],
     expectRed: ['不因 null == null 通过', 'agent 版本现算不出'],
     mustKill: ['不因 null == null 通过'],

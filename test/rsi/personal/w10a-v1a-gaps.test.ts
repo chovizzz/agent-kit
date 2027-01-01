@@ -512,7 +512,7 @@ describe('R21-13.2 周报行', () => {
         clockMs: () => clock,
         phase: 2,
         home: f.home,
-        agentVersion: () => '2.1.0',
+        agentVersion: async () => '2.1.0',
         random: () => 0.9,
         randomBytes: (k) => new Uint8Array(k).fill(7),
       });

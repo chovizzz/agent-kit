@@ -19,8 +19,8 @@ import tseslint from 'typescript-eslint';
  *  - A5(contracts §20.15 R20-15.6):kit 钩子写出口 `src/io/hooks-fs.ts`(第四个写出口)只许 `src/rsi/hooks/**` 及其测试引用;
  *    sync / autosync / update / `src/rsi/{poke,hint,worker,kit-schedule}.ts` / §21 的 `src/rsi/{auto,capability,contrib,exec}/**` / doctor(`src/doctor/**`、`src/commands/doctor.ts`)引用即红;
  *    A6(R20-17.20)新增只读出口 `src/io/hooks-read.ts`(doctor D17 经它读钩子区),它自己可用 fs。
- *  - N1 订正 #3(contracts §20.15-12):agent 版本探测出口 `src/io/agent-probe.ts`(第三个可 import child_process 的文件,只跑 `pi --version`,环境只有 PATH)
- *    只许 `src/rsi/hooks/**` 及其测试 import(静态 / re-export / 动态 import 都拦);它不 import `exec.ts`、不经 `launcher.ts` / `net.ts`,`EXEC_ALLOWLIST` 仍恒为 git。
+ *  - N1 订正 #3(contracts §20.15-12):agent 版本探测出口 `src/io/agent-probe.ts`(第三个可 import child_process 的文件,只跑 `pi --version`,环境恰为 PATH + 两个固定常量)
+ *    只许 `src/rsi/hooks/**`、`src/rsi/agent-version-source.ts`(W0-53 第 2 条:hint / worker 取版本的唯一来源)及其测试 import(静态 / re-export / 动态 import 都拦);它不 import `exec.ts`、不经 `launcher.ts` / `net.ts`,`EXEC_ALLOWLIST` 仍恒为 git。
  *  - N4(contracts §20.18 R20-18.5 / R20-18.25):唯一控制终端出口 `src/io/tty.ts`(第五个出口)。`/dev/tty` 字面量与 `node:tty` 只许它自己;
  *    引用它的只有 `src/commands/judge-ingest.ts`、`src/judge/ingest/**` 及其测试;自动入口(poke / hint / worker / 顺带调度 / sync / update / §21)引用即红
  *    (`test/rsi/import-closure.test.ts` 另有 import 闭包断言)。
@@ -62,7 +62,7 @@ const MESSAGES = {
   launcher:
     '启动器 src/update/launcher.ts 只许 cli.ts / src/cli.ts / src/update/** / src/commands/update.ts(及其测试)引用。',
   agentProbe:
-    'agent 版本探测出口 src/io/agent-probe.ts(只跑 `pi --version`)只许 src/rsi/hooks/**(及其测试)引用(contracts §20.15-12 N1 订正 #3)。',
+    'agent 版本探测出口 src/io/agent-probe.ts(只跑 `pi --version`)只许 src/rsi/hooks/** 与 src/rsi/agent-version-source.ts(及其测试)引用(contracts §20.15-12 N1 订正 #3、§21.24 W0-53)。',
   runSync:
     '`src/rsi/**` 内 runSync(git 出口)只许 src/rsi/personal/{commit,commit-journal,repo-check}.ts(私有仓库唯一 git 出口,contracts §21.24 W0-11;src/rsi/hooks/** 除外);runGitClosed(受限只读 git 适配器的 spawn 出口,W0-24)在 src/rsi/** 内只许 src/rsi/auto/deps.ts。',
   runSelf:
@@ -470,7 +470,7 @@ export default tseslint.config(
   { files: ['src/io/safe-fs.ts', 'src/io/read-fs.ts'], rules: restrictions({ allowFs: true }) },
   { files: ['src/io/paths.ts'], rules: restrictions({ allowEnv: true }) },
   { files: ['src/io/exec.ts'], rules: restrictions({ allowCp: true }) },
-  // N1 订正 #3(contracts §20.15-12):agent 版本探测出口。自己可用 child_process;能 import 它的只有 src/rsi/hooks/** 与其测试(见下)。
+  // N1 订正 #3(contracts §20.15-12):agent 版本探测出口。自己可用 child_process;能 import 它的只有 src/rsi/hooks/**、src/rsi/agent-version-source.ts 与其测试(见下)。
   { files: ['src/io/agent-probe.ts'], rules: restrictions({ allowCp: true }) },
   // R0:受控 LLM 出口。llm-exec.ts 自己可用 child_process;能引用它的只有 reflect 后端目录与它们的测试。
   // 注意:flat config 里后面的同名规则会**整条替换**前面的,所以放行必须走 restrictions({...}) 生成,不能另写一块只含局部规则的 override。
@@ -518,6 +518,15 @@ export default tseslint.config(
   {
     files: [`test/rsi/hooks/**/*.${EXT}`, 'test/io/hooks-fs*.test.ts'],
     rules: restrictions({ allowHooksFs: true, allowAgentProbe: true }),
+  },
+  // W0-53 第 2 条:hint / worker 取 agent 版本的唯一来源模块。恰好这一个文件(及其一个测试文件)多放行探测出口;`src/rsi/**` 的 git 限域照旧。
+  {
+    files: ['src/rsi/agent-version-source.ts'],
+    rules: restrictions({ allowAgentProbe: true, denyRunSync: true, denyRunGitClosed: true }),
+  },
+  {
+    files: ['test/rsi/agent-version/agent-version-source.test.ts'],
+    rules: restrictions({ allowAgentProbe: true }),
   },
   // 授权闸的红绿对测试要同时演练通用 home-fs 对 kit-hooks 条目的拒绝(这一个文件才多放行 home-fs)
   {

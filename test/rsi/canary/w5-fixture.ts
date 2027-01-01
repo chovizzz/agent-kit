@@ -162,7 +162,7 @@ export function runEnv(
     phase: 2,
     policyFp: POLICY,
     shapeVersion: 'claude-1',
-    agentVersion: '2.1.0',
+    agentVersion: async () => '2.1.0',
     nowMs: T0,
     port,
     io: w.io,

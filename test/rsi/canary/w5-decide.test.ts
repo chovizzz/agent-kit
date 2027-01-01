@@ -37,7 +37,7 @@ function input(
     phase: 2,
     policyFp: POLICY,
     shapeVersion: 'claude-1',
-    agentVersion: '2.1.0',
+    agentVersion: async () => '2.1.0',
     nowMs: T0,
     ...over,
     port,
@@ -93,8 +93,8 @@ describe('第 2a 行:探针先于候选存在性检查', () => {
     ['AUTO_PAUSE 读取失败', { ...PROBING, pause: 'unreadable' }, {}],
     ['已过期(now = probe_expires_at)', PROBING, { nowMs: Date.parse('2026-11-16T00:00:00Z') }],
     ['shape_version 不一致', PROBING, { shapeVersion: 'claude-2' }],
-    ['agent_version 不一致', PROBING, { agentVersion: '2.2.0' }],
-    ['agent_version 现算不出(null)', PROBING, { agentVersion: null }],
+    ['agent_version 不一致', PROBING, { agentVersion: async () => '2.2.0' }],
+    ['agent_version 现算不出(null)', PROBING, { agentVersion: async () => null }],
     ['状态是 admitted 而非 probing', { admission: ok(adm(admitted())) }, {}],
     ['状态是 failed', { admission: ok(adm(failed)) }, {}],
     ['该 agent 没有条目', { admission: ok({ schema_version: 1, agents: {} }) }, {}],
@@ -107,7 +107,9 @@ describe('第 2a 行:探针先于候选存在性检查', () => {
   });
   it('条目的 agent_version 为 null、现算也是 null:不放行(不因 null == null 通过)', async () => {
     const e = probing({ agent_version: null });
-    const d = await decideCanary(input({ admission: ok(adm(e)) }, { agentVersion: null }));
+    const d = await decideCanary(
+      input({ admission: ok(adm(e)) }, { agentVersion: async () => null }),
+    );
     expect(d.kind).not.toBe('probe');
   });
   it('第 2 行优先于探针:相位 1 时即使 probing 也不探', async () => {
@@ -170,8 +172,8 @@ describe('第 4 行:已知候选的排除原因(固定顺序)', () => {
       }),
     ).toBe('4:not_admitted');
     expect(await reasonOf(GOOD, { shapeVersion: 'claude-9' })).toBe('4:not_admitted');
-    expect(await reasonOf(GOOD, { agentVersion: '9.9.9' })).toBe('4:not_admitted');
-    expect(await reasonOf(GOOD, { agentVersion: null })).toBe('4:not_admitted');
+    expect(await reasonOf(GOOD, { agentVersion: async () => '9.9.9' })).toBe('4:not_admitted');
+    expect(await reasonOf(GOOD, { agentVersion: async () => null })).toBe('4:not_admitted');
   });
   it('policy_fp 与现算不等 → policy_mismatch(排除写下后下一次 hint 即停)', async () => {
     expect(await reasonOf(GOOD, { policyFp: 'c'.repeat(64) })).toBe('4:policy_mismatch');

@@ -650,7 +650,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
       '版本探测失败(退出非 0 / 超时 / 找不到命令 / 被信号杀死)必须是「版本未知」,写闸照旧拒(N1 订正 #3,fail-closed)',
     edits: [
       {
-        file: 'src/rsi/hooks/agent-version.ts',
+        file: 'src/rsi/agent-version-source.ts',
         anchor:
           'if (r.timedOut || r.spawnError !== undefined || r.signal !== null || r.status !== 0) {',
         replacement: 'if (false) {',
@@ -669,7 +669,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     clause: '版本输出解析不了(垃圾 / 前后缀 / 预发布)必须是「版本未知」(N1 订正 #3,fail-closed)',
     edits: [
       {
-        file: 'src/rsi/hooks/agent-version.ts',
+        file: 'src/rsi/agent-version-source.ts',
         anchor: 'return m === null ? undefined : `${m[1]}.${m[2]}.${m[3]}`;',
         replacement: "return m === null ? '1.5.0' : `${m[1]}.${m[2]}.${m[3]}`;",
       },
@@ -748,7 +748,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     clause: 'claude / codex 的版本命令未核实:探测不得对它们 spawn(N1 订正 #3)',
     edits: [
       {
-        file: 'src/rsi/hooks/agent-version.ts',
+        file: 'src/rsi/agent-version-source.ts',
         anchor: 'if (!Object.hasOwn(AGENT_VERSION_BINARIES, agent)) return undefined;',
         replacement: 'void 0;',
       },

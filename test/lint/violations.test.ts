@@ -480,7 +480,7 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
       }
     });
 
-    it('N1 订正 #3:agent 版本探测出口 src/io/agent-probe.ts 只许 src/rsi/hooks/** 与其测试 import(命名导入 / import * / re-export / 动态 import);它自己可用 child_process 但不得碰 fs / 网络 / 环境', async () => {
+    it('N1 订正 #3:agent 版本探测出口 src/io/agent-probe.ts 只许 src/rsi/hooks/**、src/rsi/agent-version-source.ts(W0-53)与其测试 import(命名导入 / import * / re-export / 动态 import);它自己可用 child_process 但不得碰 fs / 网络 / 环境', async () => {
       const AP_IMP =
         "import { runAgentVersionCommand } from '../io/agent-probe.js';\nexport const r = runAgentVersionCommand;\n";
       const AP_NS = "import * as probe from '../io/agent-probe.js';\nexport const r = probe;\n";
@@ -493,6 +493,9 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
             'src/rsi/hooks/agent-version.ts',
             'src/rsi/hooks/command.ts',
             'test/rsi/hooks/a5-pi-version.test.ts',
+            // W0-53 第 2 条:hint / worker 取版本的唯一来源模块(恰好一个文件)及其测试
+            'src/rsi/agent-version-source.ts',
+            'test/rsi/agent-version/agent-version-source.test.ts',
           ]) {
             expect(await lintAs(code, ok), `${ok}: ${code.trim()}`).toEqual([]);
           }
@@ -509,6 +512,14 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
           'src/update/self-spawn.ts',
           // 放行的是目录,不是同名前缀:`hooks-x` 不在其内
           'src/rsi/hooks-extra.ts',
+          // W0-53 的放行是一个精确文件:同目录近似名、同名但在别的目录、同目录的其它测试都不在其内
+          'src/rsi/agent-version-source-x.ts',
+          'src/rsi/agent-version-sources.ts',
+          'src/rsi/agent-version-cache.ts',
+          'src/rsi/agent-version.ts',
+          'src/rsi/canary/agent-version-source.ts',
+          'src/agent-version-source.ts',
+          'test/rsi/agent-version/hint-version.test.ts',
           'test/rsi/a4-digest.test.ts',
         ]) {
           expect((await lintAs(code, bad)).length, `${bad}: ${code.trim()}`).toBeGreaterThan(0);
@@ -518,6 +529,15 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
       expect(await lintAs(RUN_SYNC, 'src/rsi/hooks/agent-version.ts')).toEqual([]);
       expect((await lintAs(RS_IMP, 'src/rsi/hooks/agent-version.ts')).length).toBeGreaterThan(0);
       expect((await lintAs(CP, 'src/rsi/hooks/agent-version.ts')).length).toBeGreaterThan(0);
+      // 来源模块只多放行探测出口:git 出口 / runSelf / 子进程模块照旧拒
+      const RUN_GIT_CLOSED =
+        "import { runGitClosed } from '../io/exec.js';\nexport const r = runGitClosed;\n";
+      for (const code of [RUN_SYNC, RUN_GIT_CLOSED, RS_IMP, CP]) {
+        expect(
+          (await lintAs(code, 'src/rsi/agent-version-source.ts')).length,
+          code.trim(),
+        ).toBeGreaterThan(0);
+      }
       // agent-probe.ts 自己可用 child_process(第三个出口),但不得碰 fs / 网络;
       expect(await lintAs(CP, 'src/io/agent-probe.ts')).toEqual([]);
       expect((await lintAs(FS, 'src/io/agent-probe.ts')).length).toBeGreaterThan(0);

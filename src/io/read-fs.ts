@@ -322,6 +322,16 @@ export async function realpath(path: string): Promise<string> {
   return fsp.realpath(path);
 }
 
+/** 当前用户能否执行(`access(X_OK)`,跟随链接);目录也可能为真,调用方另查 `isFile()` */
+export async function isExecutable(path: string): Promise<boolean> {
+  try {
+    await fsp.access(path, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function exists(path: string): Promise<boolean> {
   try {
     await fsp.access(path);

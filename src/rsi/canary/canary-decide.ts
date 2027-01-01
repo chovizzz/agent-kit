@@ -54,21 +54,22 @@ export interface DecideInput {
   policyFp: string;
   /** 当前钩子形状版本(形状表现算) */
   shapeVersion: string;
-  /** 当前 agent 版本;`null` = 现算不出 */
-  agentVersion: string | null;
+  /** 当前 agent 版本(惰性;可能起子进程,由 hint 记忆化);`null` = 取不到。只在 {@link versionsMatch} 里调用 */
+  agentVersion: () => Promise<string | null>;
   nowMs: number;
   port: PermitPort;
 }
 
 type Tri = 'yes' | 'no' | 'unknown';
 
-/** 准入文件里该 agent 的条目与「现算」是否一致:`shape_version` 相等且 `agent_version` 非空相等 */
-function versionsMatch(e: AdmissionEntry, i: DecideInput): boolean {
-  return (
-    i.agentVersion !== null &&
-    e.shape_version === i.shapeVersion &&
-    e.agent_version === i.agentVersion
-  );
+/**
+ * 准入文件里该 agent 的条目与「现算」是否一致:`shape_version` 相等且 `agent_version` 非空相等。
+ * 取版本的**唯一**调用点,排在形状比较之后(W0-53 第 2 条:形状已不符就不为版本起进程)。
+ */
+async function versionsMatch(e: AdmissionEntry, i: DecideInput): Promise<boolean> {
+  if (e.shape_version !== i.shapeVersion) return false;
+  const v = await i.agentVersion();
+  return v !== null && e.agent_version === v;
 }
 
 export async function decideCanary(i: DecideInput): Promise<CanaryDecision> {
@@ -94,7 +95,7 @@ export async function decideCanary(i: DecideInput): Promise<CanaryDecision> {
         e !== undefined &&
         e.state === 'probing' &&
         i.nowMs < Date.parse(e.probe_expires_at) &&
-        versionsMatch(e, i)
+        (await versionsMatch(e, i))
       ) {
         return { kind: 'probe', entry: e };
       }
@@ -116,7 +117,9 @@ export async function decideCanary(i: DecideInput): Promise<CanaryDecision> {
         if (a.kind === 'unreadable') return 'unknown';
         if (a.kind === 'absent') return 'yes';
         const e = a.value.agents[agent];
-        return e !== undefined && e.state === 'admitted' && versionsMatch(e, i) ? 'no' : 'yes';
+        return e !== undefined && e.state === 'admitted' && (await versionsMatch(e, i))
+          ? 'no'
+          : 'yes';
       }
       case 'policy_mismatch':
         return doc.policy_fp === i.policyFp ? 'no' : 'yes';
