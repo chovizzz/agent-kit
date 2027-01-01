@@ -8768,7 +8768,7 @@ M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admissio
 - `admission` 的 G9 为 on(冻结的 `OP_CHECK_PROFILE`),所以准入只在 L0 到期的轮次推进;撤销不受它限制。
 - 信息行 `RSI_AUTO_HOOKS_ACTION` 走 stderr(§20.3「顶层(0)」行的口径),只在目标文件存在时出现(没装 = 不提示)。
 - 4.6 未列出的第二处闸:`test/rsi/d2b/sink-recheck-arch.test.ts` 禁止受检函数之外直接调用 `writeRsiFileAtomic`,`revokeAdmission` 因此在那里按名登记,并由新增的 AST 检查要求它恰一处写、写前强制 `autoLoopEffective: false` 且断言全部变更为 `failed`。
-- `admission_wired` 置真;证据 `test/rsi/w10b-m3/admission-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2)。其余五键仍为假,`RSI_AUTO_PHASE` 仍为 1,所以生产行为不变。用例里会话文件放的是真 hint 的输出,标记由真 L0 写进计数库;agent 版本来自替身的版本命令出口,pi 会话行的形状取自 canary 扩展源码,**未经真机核对**。
+- `admission_wired` 置真;证据 `test/rsi/w10b-m3/admission-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2)。其余五键仍为假,`RSI_AUTO_PHASE` 仍为 1,所以生产里不取版本、不写准入文件、不授予任何影响,退出码与命令输出不变。相位 1 的个人轮仍会执行准入子步:只读收集一次输入(含会话计数全量读),铸造以 `phase` 拒绝,再做一次无变化的撤销判定,报告的 `denied` 多一条 `{op:'admission', code:'phase'}`(除 `halted` 外,报告没有下游消费方)。用例里会话文件放的是真 hint 的输出,标记由真 L0 写进计数库;agent 版本来自替身的版本命令出口,pi 会话行的形状取自 canary 扩展源码,**未经真机核对**。
 
 **5. M4:授予来源与授予路径证据(`grant_input_source`、`growth_guard`、`judge_source`)**
 

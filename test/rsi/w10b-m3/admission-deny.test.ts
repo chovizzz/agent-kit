@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { RSI_ASSEMBLY_CAPS, RSI_V1B_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { makeGrowthReaders } from '../../../src/rsi/personal/growth/readers.js';
-import { makeAdmissionPassMint } from '../../../src/rsi/personal/growth/admission-mint.js';
+import {
+  ADMISSION_GROWTH_STAGE,
+  makeAdmissionPassMint,
+} from '../../../src/rsi/personal/growth/admission-mint.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
 import {
   evaluateGrowth,
@@ -189,6 +192,18 @@ describe('4.1 表:缺什么就拒', () => {
       expect(await caught(c.run()), name).toBeInstanceOf(RsiLockError);
       expect(await c.text()).toBe(before);
     }
+  });
+
+  it('admission_mint_personal_lock_lost:铸造口自己就上抛个人锁丢失,不折成普通拒绝码', async () => {
+    const w = await openBoth();
+    const mint = makeAdmissionPassMint({
+      round: w.round,
+      readers: makeGrowthReaders(greenSources({ locks: () => w.personal.assertHeld() })),
+      stage: ADMISSION_GROWTH_STAGE,
+    });
+    expect(await caught(mint())).toBeNull();
+    w.personalRaw.held = false;
+    expect(await caught(mint())).toBeInstanceOf(PersonalLockLost);
   });
 });
 

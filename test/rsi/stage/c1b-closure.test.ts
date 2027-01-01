@@ -295,6 +295,16 @@ describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
  */
 const GRANT_DEF_FILE = 'src/rsi/canary/canary-writer.ts';
 const GRANT_SINK_FN = 'makeGrantSinkPort';
+/** 同一份源码只解析一次:全闭包要按 3 个汇点 × 2 种口径各扫一遍,AST 只读,可以共用 */
+const parsed = new Map<string, { source: string; sf: ts.SourceFile }>();
+function parsedOnce(file: string, source: string): ts.SourceFile {
+  const hit = parsed.get(file);
+  if (hit?.source === source) return hit.sf;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  parsed.set(file, { source, sf });
+  return sf;
+}
+
 interface SinkSpec {
   readonly symbol: string;
   readonly defFile: string;
@@ -320,7 +330,7 @@ export function grantSinkViolations(
   const out: string[] = [];
   const refs: string[] = [];
   for (const [file, source] of Object.entries(sources)) {
-    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const sf = parsedOnce(file, source);
     const specOf = (n: ts.Node & { moduleSpecifier?: ts.Expression }): string =>
       n.moduleSpecifier !== undefined && ts.isStringLiteralLike(n.moduleSpecifier)
         ? n.moduleSpecifier.text

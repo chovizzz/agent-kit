@@ -45,7 +45,22 @@ vi.mock('../../../src/io/agent-probe.js', async (orig) => ({
     return { status: 0, signal: null, stdout: exit.stdout, stderr: '', timedOut: false };
   },
 }));
+/** 增长步报告在 `personal-stage.ts` 里只有 `halted` 被用到,`denied` 没有别的出口:包一层生产工厂把它记下来,行为不变 */
+const growth = vi.hoisted(() => ({ denied: [] as { op: string; code: string }[][] }));
+vi.mock('../../../src/rsi/assemble-growth.js', async (orig) => {
+  const real = await orig<typeof import('../../../src/rsi/assemble-growth.js')>();
+  const makeGrowthStep: typeof real.makeGrowthStep = (d) => {
+    const step = real.makeGrowthStep(d);
+    return async (input) => {
+      const rep = await step(input);
+      growth.denied.push([...rep.denied]);
+      return rep;
+    };
+  };
+  return { ...real, makeGrowthStep };
+});
 beforeEach(() => {
+  growth.denied.length = 0;
   exit.calls.length = 0;
   exit.stdout = `${PI_VERSION}\n`;
 });
@@ -165,14 +180,16 @@ describe('生产装配里的拒绝', () => {
     return w;
   };
 
-  it('e2e_phase1_zero_subprocess:相位 1 且全能力 → 零子进程、不建准入文件;对照相位 2 会取版本并 arm', async () => {
+  it('e2e_phase1_zero_subprocess:相位 1 且全能力 → 零子进程、不建准入文件,报告恰多一条 admission / phase;对照相位 2 会取版本并 arm', async () => {
     const w = await ready('m3-e2e-p1-');
     const r = await round(w, T, { phase: 1 });
     expect(r.rounds).toHaveLength(1);
     expect(exit.calls).toEqual([]);
     expect(await admissionText(w)).toBeNull();
+    expect(growth.denied).toEqual([[{ op: 'admission', code: 'phase' }]]);
     await round(w, T + 7 * HOUR);
     expect(exit.calls).toEqual(['pi']);
+    expect(growth.denied[1]).toEqual([]);
     expect(await piState(w)).toMatchObject({ state: 'probing' });
   });
 
