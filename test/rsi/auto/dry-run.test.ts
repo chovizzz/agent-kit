@@ -67,6 +67,29 @@ describe('select-rollback(纯函数):严格大于 / 日期不可知 / 矛盾记�
     expect(selectRollbackTo(same, '2026-10-01').candidates.map((c) => c.id)).toEqual([A, B]);
   });
 
+  it('R21-12.7 选取范围是 canary 及更后状态(adopted / stable / retiring / rolling_back),不含 canary 之前与终态', () => {
+    const at = '2026-11-05T00:00:00.000Z';
+    const states = [
+      'shadow',
+      'canary',
+      'adopted',
+      'stable',
+      'retiring',
+      'rolling_back',
+      'rolled_back',
+    ] as const;
+    const all = states.map((s, i) =>
+      rec(s, { id: `ra_${String(i).repeat(12)}`, transitions: [entry(1), entry(2, 'canary', at)] }),
+    );
+    expect(selectRollbackTo(all, '2026-11-01').candidates.map((c) => c.lifecycle)).toEqual([
+      'canary',
+      'adopted',
+      'stable',
+      'retiring',
+      'rolling_back',
+    ]);
+  });
+
   it('带时区偏移的时间先换算成 UTC 日再比较', () => {
     const r = canaryOn(A, '2026-11-02T01:00:00+08:00'); // UTC 11-01 17:00
     expect(selectRollbackTo([r], '2026-11-01').candidates).toEqual([]);
