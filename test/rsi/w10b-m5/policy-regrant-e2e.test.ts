@@ -23,6 +23,7 @@ import {
   canaryText,
   collectShadow,
   confirmPolicy,
+  confirmedAsIs,
   setPolicy,
   shadowWorld,
   theRecord,
@@ -86,6 +87,7 @@ async function policyNow(e: Ed1World): Promise<string> {
 }
 async function granted(prefix: string): Promise<{ e: Ed1World; text: string; doc: CanaryDoc }> {
   const e = await shadowWorld(prefix);
+  await confirmedAsIs(e);
   await collectShadow(e, { sessions: 20, hits: { Bash: 2, Grep: 3 } });
   await round(e.w, T3);
   const text = (await canaryText(e)) as string;

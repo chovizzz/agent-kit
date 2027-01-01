@@ -19,7 +19,7 @@ import type { AutoStatusDoc } from '../../../src/rsi/auto/read/status.js';
 import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
 import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
 import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
-import { loadRsiConfig } from '../../../src/rsi/config.js';
+import { buildRsiPolicy, loadRsiConfig, policyFingerprint } from '../../../src/rsi/config.js';
 import { runConfirm } from '../../../src/rsi/confirm.js';
 import { rsiDir } from '../../../src/rsi/rsi-dir.js';
 import { ctxOf, recommit, rewriteCfg, type A4World } from '../a4-fixture.js';
@@ -342,6 +342,23 @@ export const setPolicy = (
       '[rsi.auto]\nenabled = true\nprofile = "lite"\n',
     ].join('\n'),
   });
+/**
+ * 把确认记录补成「用户确认的就是现在这份配置」:世界的确认记录是在写排除项之前造的(`exclude_hashes` 为空),不补的话放宽排除项不会使它失效。
+ * 只改确认记录里的策略字段,`state.json` 其余部分不动。
+ */
+export async function confirmedAsIs(e: Ed1World): Promise<void> {
+  const cfg = await loadRsiConfig({ home: e.home });
+  if (cfg.status !== 'on') throw new Error(`rsi config off (${cfg.reason})`);
+  const policy = await buildRsiPolicy(cfg);
+  const file = path.join(e.w.s.rsi, 'state.json');
+  const doc = JSON.parse(await readText(file)) as { confirm: object };
+  const confirm = {
+    ...doc.confirm,
+    exclude_hashes: policy.exclude_hashes,
+    policy_fp: policyFingerprint(policy),
+  };
+  await put(e.w.s, file, JSON.stringify({ ...doc, confirm }), 0o600);
+}
 /** 真 `rsi confirm`,在终端里回答 yes;返回标准输出的最后一行 */
 export async function confirmPolicy(e: Ed1World, nowMs: number): Promise<string> {
   const out = { o: '', e: '' };

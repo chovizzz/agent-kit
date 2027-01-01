@@ -3,6 +3,7 @@
  * 每轮记一行事实(故障、熔断、授予文件、两个候选的状态、状态视图、拒绝码、hint 给出了谁的正文),整条故事线一次比对。
  * 模块替身只记录,不改任何结论:增长步的拒绝码、shadow 计数、分析的请求与结论。
  */
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { BUILT_PHASE } from '../../../src/contracts/rsi.js';
@@ -25,6 +26,7 @@ import {
   canaryText,
   collectShadow,
   confirmPolicy,
+  confirmedAsIs,
   judgeSource,
   observe,
   pause,
@@ -98,9 +100,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 const DAY = 24 * HOUR;
+/** 正常的一轮:跑了一次个人轮,没有故障、没有熔断标记与停用码,视图是这一轮写的,没有推迟过闸 */
+const healthyAt = (at: number) => ({
+  rounds: 1,
+  faults: [] as string[],
+  unsettled: [] as string[],
+  breaker: null as string | null,
+  reasons: [] as string[],
+  view: 'fresh',
+  as_of: new Date(at).toISOString(),
+  deferred: 0,
+});
 /** 一轮之后能观察到的事实 */
 interface Row {
-  /** 没有故障、没有熔断标记与停用码、视图是这一轮写的、没有推迟过闸;否则列出实际值 */
+  /** 与 {@link healthyAt} 一致记 `ok`,否则列出实际值 */
   health: 'ok' | object;
   /** `<谁>#<generation>`,静音的带 `muted`;没有文件 = `null` */
   canary: string | null;
@@ -137,21 +150,11 @@ function story(e: Ed1World) {
       as_of: s.auto.as_of,
       deferred: s.auto.gate_deferred?.rollback_pending,
     };
-    const good = {
-      rounds: 1,
-      faults: [],
-      unsettled: [],
-      breaker: null,
-      reasons: [],
-      view: 'fresh',
-      as_of: new Date(at).toISOString(),
-      deferred: 0,
-    };
     n += 1;
     const text = await hintText(e.w, at + HOUR, 20 + n);
     await piSession(e.w, 20 + n, at + HOUR + 60_000, text === '' ? null : text);
     return {
-      health: JSON.stringify(facts) === JSON.stringify(good) ? 'ok' : facts,
+      health: isDeepStrictEqual(facts, healthyAt(at)) ? 'ok' : facts,
       canary:
         doc === null
           ? null
@@ -177,8 +180,17 @@ const INJECTING: Row = {
   denied: [],
   hint: 'first',
 };
+/**
+ * 已有候选注入着、又创建第二条的那一轮:S2 扫尾过之后 S3 里还有会置脏的写,不再扫第二次,本轮记 `safety_not_settled`(W0-40 第 12 条残余③,只影响当轮)。
+ */
+const createdAt = (at: number): Row => ({
+  ...INJECTING,
+  health: { ...healthyAt(at), unsettled: ['safety_not_settled'] },
+  second: 'shadow/none',
+});
 async function readyWorld(prefix: string): Promise<Ed1World> {
   const e = await shadowWorld(prefix);
+  await confirmedAsIs(e);
   await collectShadow(e, { sessions: 20, hits: { Bash: 2, Grep: 3 } });
   return e;
 }
@@ -256,7 +268,17 @@ describe('两个候选先后', () => {
       second: 'canary/injected',
       hint: 'second',
     };
-    expect(rows).toEqual([INJECTING, waiting, waiting, waiting, next, next, next, next, next]);
+    expect(rows).toEqual([
+      INJECTING,
+      createdAt(T4),
+      waiting,
+      waiting,
+      next,
+      next,
+      next,
+      next,
+      next,
+    ]);
 
     const mine = analysesOf(e, SECOND_RUN).at(-1);
     expect(mine?.out).toMatchObject({
@@ -270,24 +292,28 @@ describe('两个候选先后', () => {
     });
   });
 
-  it('e2e_story_expire_then_next:候选一满 90 日到期 → 排队的候选二接上', async () => {
+  it('e2e_story_expire_then_next:机器闲置 72 天(no_observation 静音,有了新会话就解除并重授)→ 候选二排队 → 候选一满 90 日到期,候选二接上', async () => {
     const e = await readyWorld('m5-expire-');
     const turn = story(e);
-    const rows: Row[] = [];
-    const STEP = 6 * DAY;
-    // 每轮之前放几个会话:7 天没有新会话会触发 no_observation
-    const at = async (k: number, sessions = 4, hits: Record<string, number> = { Grep: 1 }) => {
-      const now = T3 + k * STEP;
-      if (k > 0)
-        await observe(e, { first: 1000 + k * 100, fromMs: now - 3 * HOUR, sessions, hits });
-      rows.push(await turn(now));
+    const rows: Row[] = [await turn(T3), await turn(T4)];
+    let first = 1000;
+    /** 先放一批会话再跑一轮:之后每轮都有 7 天内的观测 */
+    const busy = async (at: number, sessions = 2): Promise<void> => {
+      await observe(e, { first, fromMs: at - 3 * HOUR, sessions, hits: { Grep: 2 } });
+      first += 100;
+      rows.push(await turn(at));
     };
-    for (let k = 0; k <= 11; k++) await at(k);
+    const back = T3 + 72 * DAY;
+    await busy(back);
+    await busy(back + 7 * HOUR);
     await stageSecond(e);
-    await at(12);
-    await at(13, 30, { Grep: 3 });
-    for (let k = 14; k <= 17; k++) await at(k);
-    const waiting: Row = { ...INJECTING, second: 'shadow/none' };
+    await busy(back + 14 * HOUR);
+    await busy(back + 21 * HOUR, 20);
+    await busy(back + 28 * HOUR);
+    for (const d of [79, 85, 90]) await busy(T3 + d * DAY);
+    await busy(T3 + 90 * DAY + 7 * HOUR);
+    const again: Row = { ...INJECTING, canary: 'first#3' };
+    const waiting: Row = { ...again, second: 'shadow/none' };
     const next: Row = {
       ...INJECTING,
       canary: 'second#1',
@@ -296,11 +322,21 @@ describe('两个候选先后', () => {
       hint: 'second',
     };
     expect(rows).toEqual([
-      ...Array.from({ length: 12 }, () => INJECTING),
+      INJECTING,
+      INJECTING,
+      {
+        ...INJECTING,
+        health: { ...healthyAt(back), breaker: 'no_observation', reasons: ['no_observation'] },
+        canary: 'first#2 muted',
+        denied: ['admission:paused', 'grant:paused'],
+        hint: null,
+      },
+      again,
+      { ...createdAt(back + 14 * HOUR), canary: 'first#3' },
       waiting,
       waiting,
       waiting,
-      next,
+      waiting,
       next,
       next,
     ]);
