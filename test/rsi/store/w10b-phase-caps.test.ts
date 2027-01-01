@@ -1,6 +1,6 @@
 /**
  * W10b M0(W0-53 占位):V1b 的必备能力登记进能力闸(M0 六项,M4 补登三项)。
- *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为尚未置真的三项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
+ *  - 生产集合下:相位 1 缺口为空,相位 2 缺口恰为尚未置真的三项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
  *  - 九项不在 V1a;M3 起 `admission_wired`、M4 起 `grant_input_source` / `growth_guard` / `judge_source`、M4b 起 `shadow_counts_source` / `deployed_residents` 在契约生产集合与装配能力表两侧都为真,其余三项两侧都为假;
  *  - 属性:缺口随相位单调不减;九项只在相位 ≥ 2 出现;越界 / 非整数相位的缺口是任一合法相位缺口的超集(默认拒绝)。
  * 键、数量与相位下标都用**字面量**写,不从被测表反推(否则表写错时期望值跟着错)。

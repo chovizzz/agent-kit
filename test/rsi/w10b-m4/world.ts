@@ -40,6 +40,7 @@ export const T3 = T_COLLECT + 7 * HOUR;
 export const T4 = T3 + 7 * HOUR;
 export const T5 = T4 + 7 * HOUR;
 export const T6 = T5 + 7 * HOUR;
+export const T7 = T6 + 7 * HOUR;
 
 const stateFile = (w: A4World, name: string): string => path.join(w.s.rsi, name);
 export async function canaryText(e: Ed1World): Promise<string | null> {
@@ -48,16 +49,20 @@ export async function canaryText(e: Ed1World): Promise<string | null> {
 }
 export const pause = (e: Ed1World): Promise<void> =>
   put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
-/** 在一轮之内写暂停标记:`round` 期间真实 HOME 被指到假 HOME,夹具的写出口会拒绝写它;只在这一次写的前后换回去 */
-export async function pauseInRound(e: Ed1World): Promise<void> {
+/** 在一轮之内用夹具的写出口:`round` 期间真实 HOME 被指到假 HOME,写出口会拒绝写它;只在这一次写的前后换回去 */
+export async function writeInRound(e: Ed1World, write: () => Promise<void>): Promise<void> {
   const key = 'KIT_REAL_HOME_OVERRIDE';
   vi.stubEnv(key, undefined);
   try {
-    await pause(e);
+    await write();
   } finally {
     vi.stubEnv(key, e.home);
   }
 }
+export const pauseInRound = (e: Ed1World): Promise<void> => writeInRound(e, () => pause(e));
+export const stateText = (e: Ed1World): Promise<string> => readText(stateFile(e.w, 'state.json'));
+export const putState = (e: Ed1World, text: string): Promise<void> =>
+  put(e.w.s, stateFile(e.w, 'state.json'), text, 0o600);
 export const unpause = (e: Ed1World): Promise<void> => rm(e.w.s, stateFile(e.w, 'AUTO_PAUSE'));
 
 const syncLedger = (e: Ed1World): string =>
@@ -132,6 +137,7 @@ export async function collectShadow(
 }
 
 export const SECOND_RUN = 'run-20261106T000000Z-def';
+const SECOND_ATOM = 'quote-search-patterns';
 /** 再放一个暂存提案:另一种工具的失败,正文、标题与第一条不同 */
 export async function stageSecond(e: Ed1World): Promise<void> {
   const s = e.w.s;
@@ -151,7 +157,7 @@ export async function stageSecond(e: Ed1World): Promise<void> {
   const sigFile = path.join(s.state, 'signals', 'claude', '202611.jsonl');
   const lines = evidence.map((x) => `${JSON.stringify(x)}\n`).join('');
   await put(s, sigFile, `${await readText(sigFile)}${lines}`, 0o600);
-  const atomId = 'quote-search-patterns';
+  const atomId = SECOND_ATOM;
   const sp = staged({
     atomId,
     runId: SECOND_RUN,
@@ -192,12 +198,17 @@ export async function stageSecond(e: Ed1World): Promise<void> {
 }
 
 const RATIONALE = '同一类失败在多个会话里重复出现。';
-/** 重写暂存提案:带一条有效的判官记录,或撑过判官读端口的大小上限(读不出) */
-export async function judgeSource(e: Ed1World, how: 'accept' | 'reject' | 'oversized') {
-  const dir = runDirOf(e.w.s, RUN_ID);
+/** 重写暂存提案(缺省是第一条):带一条有效的判官记录,或撑过判官读端口的大小上限(读不出) */
+export async function judgeSource(
+  e: Ed1World,
+  how: 'accept' | 'reject' | 'oversized',
+  which: 'first' | 'second' = 'first',
+) {
+  const [runId, atomId] = which === 'first' ? [RUN_ID, ATOM_ID] : [SECOND_RUN, SECOND_ATOM];
+  const dir = runDirOf(e.w.s, runId);
   const file = path.join(dir, 'proposals', '2026-11-05-001.yaml');
   const now = ProposalSchema.parse(parse(await readText(file)));
-  const rule = await readText(path.join(dir, 'rules', 'personal', `${ATOM_ID}.md`));
+  const rule = await readText(path.join(dir, 'rules', 'personal', `${atomId}.md`));
   const next =
     how === 'oversized'
       ? { ...now, rationale: `${RATIONALE} ${'pad '.repeat(17_000)}` }
@@ -214,6 +225,7 @@ export interface CandidateRow {
   content_sha256: string;
   lifecycle: string;
   deploy: Record<string, string>;
+  rollback: { phase: string } | null;
   target_paths: string[];
   source_proposal: { run_id: string } | null;
 }
@@ -241,6 +253,11 @@ export function theRecord(e: Ed1World): CandidateRow {
   if (files.length !== 1) throw new Error(`应恰有一条候选记录:${files.length}`);
   return recordOf(e, files[0] as string) as unknown as CandidateRow;
 }
+/** HEAD 的树里有没有这条记录的原子文件 */
+export const atomInHead = (e: Ed1World, r: CandidateRow): boolean =>
+  gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
+    .split('\n')
+    .includes(r.target_paths[0] as string);
 /** HEAD 里候选文件的正文段(从第一个段标记到结尾,去掉末尾空白) */
 export function headBody(e: Ed1World): string {
   const t = gitIn(e, ['show', `HEAD:${theRecord(e).target_paths[0]}`]);

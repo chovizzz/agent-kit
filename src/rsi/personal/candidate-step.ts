@@ -6,6 +6,7 @@
  *  ③ 缺工作副本者按权威记录重建(R21-3.8);
  *  ④ 创建新候选 `(无) → proposed`(W0-6);
  *  ⑤ 对每个 proposed 跑 G0–G7:全过 → shadow,红 → rejected,G7 → 留在 proposed,闸内部错误 → `gate_internal` 熔断(不记 rejected);
+ *     有回滚停在「部署还没清完」时({@link rollbackPending}),本轮不读闸事实、不过闸,候选留在 proposed,下一轮再看;
  *  ⑥ shadow 步:先到期(M13-6)、再资格(M13-1)、再名额(M13-4,锁内按权威记录现算)、多个具备资格按 `(canary_ready_since, id)` 取队首(M13-7 只排序),
  *     推进前**重读**权威记录 / 撤销凭据 / 环境再判一次(M13-2),不使用锁外的检查结果。
  * 中止(`halted`)= 之后的子步骤都不做,已提交的转移保留。创建与转移都是「先提交权威副本、后写工作副本」,崩溃后下一次调用按权威副本续做。
@@ -96,7 +97,7 @@ export interface StepResult {
   created: string[];
   skipped: { run_id: string; proposal_id: string; reason: string }[];
   reconciled: string[];
-  /** 每个 proposed 的闸结果(`green` / `red:<码>` / `queued` / `internal:<闸>`) */
+  /** 每个 proposed 的闸结果(`green` / `red:<码>` / `queued` / `internal:<闸>`;`queued:rollback_pending` = 有回滚未完成,本轮没有过闸) */
   gated: { id: string; outcome: string }[];
   /** 本次提交的生命周期转移 `id: from -> to` */
   transitions: string[];
@@ -155,6 +156,14 @@ function judgeBlockedIds(rep: unknown): string[] | null {
   }
   return ids;
 }
+
+/**
+ * 该记录的回滚还没清完部署(W0-53 M4b 登记):原子文件可能已从私有仓库删掉,而 `deploy` 仍占配额,此时常驻占用算不出来。
+ * 这是回滚的正常中间状态,不是闸故障。两个条件须同时成立:已注入(`injected`)记录的文件缺失 / 哈希不符仍走 `gate_internal`。
+ */
+const rollbackPending = (r: PersonalLifecycleRecord): boolean =>
+  r.lifecycle === 'rolling_back' &&
+  [r.deploy.claude, r.deploy.pi, r.deploy.codex].includes('removal_pending');
 
 const byId = (a: { id: string }, b: { id: string }): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -451,10 +460,15 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
     records = re;
   }
 
-  // ⑤ 闸
+  // ⑤ 闸(有回滚未清完部署 → 全部推迟到下一轮:不读闸事实、不转移、不熔断)
+  const deferGates = records.some(rollbackPending);
   for (const rec of records.filter((r) => r.lifecycle === 'proposed').sort(byId)) {
     const wc = working.get(rec.id);
     if (wc === undefined) continue;
+    if (deferGates) {
+      out.gated.push({ id: rec.id, outcome: 'queued:rollback_pending' });
+      continue;
+    }
     let outcome;
     try {
       const f = await d.facts.gateFacts(rec, wc);

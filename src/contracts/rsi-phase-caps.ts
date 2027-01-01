@@ -3,7 +3,12 @@
  * 提相位(`RSI_AUTO_PHASE` ≥ V1a)的 PR 必须在**真生产装配**里带齐这些能力。缺能力时的实际拦截点:worker 个人步不 eligible(`assemble-worker.ts` 的 `eligible()`)、读口 G1 拒绝、
  * 合并前 `b1b-gate` / `c1b-assemble` / `w10b-phase-caps` 三个测试文件变红;{@link assertPhaseCaps} 在 `src/` 内没有生产调用方,只在测试里调用。
  * 能力不是字符串常量自报:`RSI_PRODUCTION_WIRED_CAPS` 只许由「生产装配里确实注入了该端口实例」的块(B2 / C / D)各自追加,假件与未注入都不算。
- * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**(M3 起 `admission_wired` 为真,M4 起另有三项为真;M4b 起 `shadow_counts_source` / `deployed_residents` 为真;`agent_version_source` / `pi_canary_variant` / `canary_grant_durable` 仍为假):相位 1 的行为不变,相位 2 及以上缺口非空。
+ * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的九项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**(M3 起 `admission_wired` 为真,M4 起另有三项为真;M4b 起 `shadow_counts_source` / `deployed_residents` 为真;`agent_version_source` / `pi_canary_variant` / `canary_grant_durable` 仍为假):相位 1 的缺口为空,相位 2 及以上缺口非空。
+ * 九项的键本身只影响相位 2 及以上;各块的**接线**改变了相位 1 的个人轮,逐条如下(同 W0-53 的 M4b 登记):
+ *  - M3:每轮多跑准入子步,只读收集一次输入,随后以 `phase` 拒绝;
+ *  - M4b:健康轮(两个标志都没变且都为假)不再调用静音;
+ *  - M4b:shadow 候选按真实计数判定,观测满 20 个会话而命中不足 2 个的转为 `expired`(此前计数恒为 0,不会发生);
+ *  - M4b:每轮对每条 shadow 候选多读会话库与信号库;工作副本重建时写入真实计数与达标日。
  * 纯常量与纯函数,无 I/O。
  * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升曾由 `near_fp_producer` 阻断(D3-nf、W0-50 占位起该键为真,产生方 + 冻结算法 + 消费者验收已齐)。
  */
