@@ -735,8 +735,8 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
       {
         file: 'src/rsi/hooks/command.ts',
         anchor:
-          'run: (ctx) => runHooksCommand(ctx, { agentVersion: makeAgentVersionProbe(getExecPath(ctx.env)) }),',
-        replacement: 'run: (ctx) => runHooksCommand(ctx),',
+          'runHooksCommand(ctx, { agentVersion, variantOf: makeVariantOf(ctx, agentVersion) })',
+        replacement: 'runHooksCommand(ctx, { variantOf: makeVariantOf(ctx, agentVersion) })',
       },
     ],
     tests: [PIVER],
