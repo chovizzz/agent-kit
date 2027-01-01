@@ -33,8 +33,10 @@ import { piAdmitted } from '../w10b-m3/fixture.js';
 import { HOUR, piSource, putAdmission, putPi, round } from '../w10b-m3/world.js';
 import { PAYLOAD_SHA } from './fixture.js';
 
-/** 准备轮(T1、T2)之后的各轮;L0 每轮都到期 */
-export const T3 = T2 + 7 * HOUR;
+/** 采集轮:worker 一轮里个人步先于 L0,新会话要先被这一轮的 L0 采进库,下一轮的个人步才数得到 */
+export const T_COLLECT = T2 + 7 * HOUR;
+/** 准备轮(T1、T2)与采集轮之后的各轮;L0 每轮都到期 */
+export const T3 = T_COLLECT + 7 * HOUR;
 export const T4 = T3 + 7 * HOUR;
 export const T5 = T4 + 7 * HOUR;
 export const T6 = T5 + 7 * HOUR;
@@ -117,6 +119,16 @@ export async function observe(
   for (let i = 0; i < o.sessions; i++) {
     await putObserved(e, o.first + i, o.fromMs + (i + 1) * 5 * 60_000, tools[i] ?? null);
   }
+}
+
+/** 进入 shadow 之后放一批会话,并跑一轮把它们采进库(这一轮的个人步还数不到,候选不动) */
+export async function collectShadow(
+  e: Ed1World,
+  seen: { sessions: number; hits: Record<string, number> },
+  o: { phase?: number } = {},
+): Promise<void> {
+  await observe(e, { first: 200, fromMs: T2, ...seen });
+  await round(e.w, T_COLLECT, o);
 }
 
 export const SECOND_RUN = 'run-20261106T000000Z-def';

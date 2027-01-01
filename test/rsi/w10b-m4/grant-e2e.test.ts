@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
-import { RUN_ID, T2, type Ed1World } from '../d3d/ed1-fixture.js';
+import { RUN_ID, type Ed1World } from '../d3d/ed1-fixture.js';
 import { PI_VERSION, caught } from '../w10b-m3/fixture.js';
 import { HOUR, hintText, putAdmission, round } from '../w10b-m3/world.js';
 import {
@@ -19,6 +19,7 @@ import {
   admitPi,
   breakerReason,
   canaryText,
+  collectShadow,
   dropSyncLedger,
   headBody,
   judgeSource,
@@ -107,7 +108,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 async function ready(prefix: string, o: { phase?: number } = {}): Promise<Ed1World> {
   const e = await shadowWorld(prefix, o);
-  await observe(e, { first: 200, fromMs: T2, sessions: 20, hits: { Bash: 2, Grep: 3 } });
+  await collectShadow(e, { sessions: 20, hits: { Bash: 2, Grep: 3 } }, o);
   return e;
 }
 const lastDenied = () => seen.denied.at(-1);
@@ -199,11 +200,13 @@ describe('已有已部署记录时的新候选', () => {
     const id = recordFrom(e, SECOND_RUN)?.id as string;
     expect(await shadowOf(e, id)).toMatchObject({ queued_since: null });
     await observe(e, { first: 300, fromMs: T4, sessions: 20, hits: { Grep: 2 } });
-    await round(e.w, T5);
-    expect(await now()).toEqual(healthy);
+    for (const at of [T5, T6]) {
+      await round(e.w, at);
+      expect(await now()).toEqual(healthy);
+    }
     expect(await shadowOf(e, id)).toMatchObject({
-      canary_ready_since: '2026-11-11',
-      queued_since: '2026-11-11',
+      canary_ready_since: '2026-11-12',
+      queued_since: '2026-11-12',
     });
   });
 });
