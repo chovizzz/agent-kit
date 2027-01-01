@@ -17,10 +17,10 @@ export const CANARY_FILES = Object.freeze({
 } as const);
 
 /**
- * 分组账行的 `hint_version`:本块实现的 hint `--canary` 协议版本。契约只要求非负整数、没有给出取值表,故由实现自定;
- * 改变 `--canary` 的行为(输出形状、判定顺序)时必须加一(列入汇报「问题」,请契约确认取值规则)。
+ * 分组账行的 `hint_version`:hint `--canary` 协议版本,非负整数;改变 `--canary` 的输出形状或判定顺序时加一,与 `shape_version` 互不推导(W0-53 第 3 条)。
+ * 2:形状表 `hint_format` 为 null 的 agent 可以不带 `--format` 调 `--canary`,输出纯文本。
  */
-export const CANARY_HINT_VERSION = 1;
+export const CANARY_HINT_VERSION = 2;
 
 /** 探针行没有候选,也读不到登记表(R21-6.10 的读集合不含它):`background_fp` / `background_fp_ex` 取 W0-7 的「无记录」全零常量 */
 export const NO_BACKGROUND_FP = '0'.repeat(16);

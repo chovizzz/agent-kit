@@ -12,7 +12,8 @@
  * **不读**盐、信号库、会话计数、会话根、`cursor.json`、STOP 内容;不拿锁。计数由 `counts.json` + 当前配置 + 当前索引现算(R20-4.6),
  * 盐指纹只用 `projects.json` 与 `counts.json` 各自的 `salt_fp` 互相核对(`attribution.ts`)。
  *
- * `--canary`(R21-6.2 / R21-6.10 / R21-6.11,V1b):`--agent <id> --format <f> --canary`(必须带 `--format`;纯文本模式不走矩阵)。读集合再追加 `.state/rsi/{canary.json,
+ * `--canary`(R21-6.2 / R21-6.10 / R21-6.11、W0-53 第 3 条,V1b):`--agent <id> --format <f> --canary`;形状表 `hint_format` 为 null 的 agent 改为
+ * `--agent <id> --canary`,输出纯文本。读集合再追加 `.state/rsi/{canary.json,
  * canary-admission.json,AUTO_PAUSE,AUTO_PAUSE_BREAKER}` 与 HOME 侧 `rsi-personal/revocations.jsonl`(只读,见 `canary/permit-read.ts`);唯一多出的写入是分组账一行(`O_APPEND` + `fsync`)与探针票占用文件。
  * 周报行(R21-13.2):自动循环有效时,每个 UTC 周(周一起)第一次要输出计数行时改出周报行(替换,仍 ≤ 200 字节);
  * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 / 陈旧 / 读超预算 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
@@ -196,20 +197,27 @@ function parseJson(b: Buffer): unknown {
 }
 
 /**
- * 参数:`--agent <id>`,或 `--agent <id> --format <claude-json|codex-json>`(R20-3.3.5,A5)。其余一律视为参数错误(空串)。
+ * 参数:`--agent <id>`,或 `--agent <id> --format <claude-json|codex-json>`(R20-3.3.5,A5);`--canary` 的写法见文件头。其余一律视为参数错误(空串)。
  * `--format` 只改输出的包装(见 `formatHintOutput`),文本内容与 200 字节上限不变。
  */
 function parseHintArgs(
   argv: readonly string[],
 ): { agent: RsiAgentId; format: HintFormat | undefined; canary: boolean } | undefined {
-  if (argv.length !== 2 && argv.length !== 4 && argv.length !== 5) return undefined;
+  if (argv.length < 2 || argv.length > 5) return undefined;
   if (argv[0] !== '--agent') return undefined;
   const id = argv[1];
   if (!(RSI_AGENT_IDS as readonly string[]).includes(id as string)) return undefined;
   if (argv.length === 2) return { agent: id as RsiAgentId, format: undefined, canary: false };
+  // W0-53 第 3 条:`--canary` 带不带 `--format` 只看形状表
+  const plainTextCanary = PRODUCTION_SHAPES[id as RsiAgentId].hint_format === null;
+  if (argv.length === 3) {
+    if (argv[2] !== '--canary' || !plainTextCanary) return undefined;
+    return { agent: id as RsiAgentId, format: undefined, canary: true };
+  }
   const f = argv[3];
   if (argv[2] !== '--format' || f === undefined || !isHintFormat(f)) return undefined;
-  // `--canary` 只接在 `--format <f>` 之后(R21-6.11:纯文本模式不走矩阵 → 没有 `--format` 的 `--canary` 是参数错误)
+  if (argv.length === 5 && plainTextCanary) return undefined;
+  // 带 `--format` 时 `--canary` 只接在 `--format <f>` 之后
   if (argv.length === 5 && argv[4] !== '--canary') return undefined;
   return { agent: id as RsiAgentId, format: f, canary: argv.length === 5 };
 }
