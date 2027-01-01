@@ -67,9 +67,9 @@ describe('4.1 表:缺什么就拒', () => {
     }
   });
 
-  it('admission_phase_or_cap_missing:相位 1 且全能力 → phase;V1b 六项各缺一项 → phase;都零写入', async () => {
+  it('admission_phase_or_cap_missing:相位 1 且全能力 → phase;V1b 九项各缺一项 → phase;都零写入', async () => {
     await denies({ sources: { phase: 1 } }, ['phase']);
-    expect(RSI_V1B_CAPS).toHaveLength(6);
+    expect(RSI_V1B_CAPS).toHaveLength(9);
     for (const k of RSI_V1B_CAPS) {
       const wired = new Set<string>(RSI_ASSEMBLY_CAPS);
       wired.delete(k);
