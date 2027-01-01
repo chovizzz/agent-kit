@@ -101,7 +101,8 @@ describe('解析共用', () => {
 
 describe('形态 A:失败一律 null,从不抛错', () => {
   const cases: [string, () => Result][] = [
-    ['超时', () => okResult('1.5.0\n', { timedOut: true, status: null })],
+    // 每条只坏一项:其余字段保持成功的样子,才分得出是哪一项判定在起作用
+    ['超时', () => okResult('1.5.0\n', { timedOut: true })],
     ['退出非 0', () => okResult('1.5.0\n', { status: 1 })],
     ['被信号杀死', () => okResult('1.5.0\n', { signal: 'SIGKILL' })],
     ['找不到命令', () => okResult('1.5.0\n', { spawnError: 'ENOENT' })],
@@ -114,9 +115,7 @@ describe('形态 A:失败一律 null,从不抛错', () => {
   ];
   it.each(cases)('%s(输出本身是合法版本号)→ null', async (_n, result) => {
     const f = fakeRun(result);
-    await expect(
-      makeAgentVersionSource({ pathEnv: '/x', run: f.run }).current('pi'),
-    ).resolves.toBeNull();
+    expect(await makeAgentVersionSource({ pathEnv: '/x', run: f.run }).current('pi')).toBeNull();
     expect(f.calls).toHaveLength(1);
   });
 

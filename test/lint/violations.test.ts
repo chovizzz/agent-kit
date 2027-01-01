@@ -530,7 +530,9 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
       expect((await lintAs(RS_IMP, 'src/rsi/hooks/agent-version.ts')).length).toBeGreaterThan(0);
       expect((await lintAs(CP, 'src/rsi/hooks/agent-version.ts')).length).toBeGreaterThan(0);
       // 来源模块只多放行探测出口:git 出口 / runSelf / 子进程模块照旧拒
-      for (const code of [RUN_SYNC, RS_IMP, CP]) {
+      const RUN_GIT_CLOSED =
+        "import { runGitClosed } from '../io/exec.js';\nexport const r = runGitClosed;\n";
+      for (const code of [RUN_SYNC, RUN_GIT_CLOSED, RS_IMP, CP]) {
         expect(
           (await lintAs(code, 'src/rsi/agent-version-source.ts')).length,
           code.trim(),
