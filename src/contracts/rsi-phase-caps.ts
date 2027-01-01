@@ -3,7 +3,7 @@
  * 提相位(`RSI_AUTO_PHASE` ≥ V1a)的 PR 必须在**真生产装配**里带齐这些能力。缺能力时的实际拦截点:worker 个人步不 eligible(`assemble-worker.ts` 的 `eligible()`)、读口 G1 拒绝、
  * 合并前 `b1b-gate` / `c1b-assemble` / `w10b-phase-caps` 三个测试文件变红;{@link assertPhaseCaps} 在 `src/` 内没有生产调用方,只在测试里调用。
  * 能力不是字符串常量自报:`RSI_PRODUCTION_WIRED_CAPS` 只许由「生产装配里确实注入了该端口实例」的块(B2 / C / D)各自追加,假件与未注入都不算。
- * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的六项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**(M3 起 `admission_wired` 为真):相位 1 的行为不变,相位 2 及以上缺口非空。
+ * B1b 合并时它是空集;V1a 的 18 项此后逐块置真(相位常量随之为 1)。**V1b 的六项({@link RSI_V1B_CAPS},W0-53 占位)登记时全为假**:相位 1 的行为不变,相位 2 及以上缺口非空。
  * 纯常量与纯函数,无 I/O。
  * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升曾由 `near_fp_producer` 阻断(D3-nf、W0-50 占位起该键为真,产生方 + 冻结算法 + 消费者验收已齐)。
  */
@@ -108,7 +108,7 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
  * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`,
  * CAP-B(W0-46 占位)起加 `effects_ledger_write`、`audit_appender`、`audit_compaction`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);CAP-AS(W0-47 占位)起加 `audit_sweep`、`recovery_scan`;D3-nf(W0-50 占位)起加 `near_fp_producer`,
- * 至此 V1a 的必备能力({@link RSI_V1A_CAPS})全部为真,相位 1 的缺口为空;V1b 的六项({@link RSI_V1B_CAPS},W0-53 占位)里只有 `admission_wired` 在本集合里(M3),**相位 ≥ 2 仍被能力闸拦住**。
+ * 至此 V1a 的必备能力({@link RSI_V1A_CAPS})全部为真,相位 1 的缺口为空;V1b 的六项({@link RSI_V1B_CAPS},W0-53 占位)不在本集合里,**相位 ≥ 2 仍被能力闸拦住**。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
@@ -135,8 +135,6 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   // CAP-AS(W0-47 占位):S1 审计派生扫描 + 恢复扫描(= 终态效果恢复 + 审计派生扫描)在 worker 生产装配里真接线
   'audit_sweep',
   'recovery_scan',
-  // W10b M3(W0-53 占位):准入子步在 worker 生产装配里真调用 `stepAdmission`(授权由专用铸造口铸出);V1b 仍缺五项
-  'admission_wired',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */
