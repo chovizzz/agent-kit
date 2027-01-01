@@ -55,7 +55,7 @@ describe('第 6 / 7 行:随机、分组账、输出', () => {
         policy_fp: POLICY,
         case_set_sha256: null,
         overlaps_preset: false,
-        hint_version: 1,
+        hint_version: 2,
         probe_generation: null,
         probe_ticket: null,
       },

@@ -53,7 +53,7 @@ describe('形状表(R20-15.8):生产表冻结;claude / codex 是「假设」,pi 
     expect(() => {
       (PRODUCTION_SHAPES.claude as { evidence: string }).evidence = '公开文档';
     }).toThrow(TypeError);
-    // 只有 claude 有变体 canary 与本地覆盖文件;codex 的信任步骤只在输出里提示
+    // claude 有变体 canary 与本地覆盖文件(pi 的 canary 见 w10b-m2-shape);codex 的信任步骤只在输出里提示
     expect(
       PRODUCTION_SHAPES.claude.kind === 'json-merge' && PRODUCTION_SHAPES.claude.variants.canary,
     ).not.toBeNull();
@@ -151,7 +151,7 @@ describe('rsi hooks --print(R20-15.25:只输出形状表生成的固定内容)',
     expect(jsonOf(r)).toEqual({
       mode: 'print',
       agent: 'pi',
-      shape_version: 'pi-1',
+      shape_version: 'pi-2',
       verified: false,
       plan: { kind: 'print', before_exists: null, ops: [] },
       result: 'printed',
