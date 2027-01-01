@@ -2,8 +2,7 @@
  * W10b M4 端到端(W0-53 第 1、5 条的置真证据):`assembleWorkerStage`(相位 2、能力齐全)+ 真 `runWorker` 跑到一次真实授予。
  * 世界:假 HOME、真私有仓库、真存储核;agent 版本来自替身的版本命令出口(不起任何 agent 进程)。
  * 模块替身:增长步报告、复核端口之前的一个时刻、授予来源的调用计数——都只观察或插入外部事件,不改生产函数的结论。
- * **例外一处**:`promoteFacts` 的观测会话数与命中数由替身给出(20 / 2)。生产装配没有接 `withShadowCounts`,这两项恒为 0,
- * 候选因此走不到 canary;本文件**不证明**生产里 shadow → canary 的计数条件能成立,只证明条件成立之后的判官、G11、授予与注入。
+ * 观测会话数与命中数没有替身:来自假 HOME 里的会话文件经真 L0 写出的计数库与信号库(单独的边界用例见 `shadow-e2e.test.ts`)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
@@ -43,8 +42,6 @@ const seen = vi.hoisted(() => ({
   /** pass 已铸、tmp 已写、rename 之前 */
   beforeRecheck: null as (() => Promise<void>) | null,
   sources: [] as string[],
-  /** 观测会话数与命中数是否达标(见文件头) */
-  promotable: false,
 }));
 vi.mock('../../../src/io/agent-probe.js', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
@@ -67,20 +64,6 @@ vi.mock('../../../src/rsi/assemble-growth.js', async (orig) => {
     };
   };
   return { ...real, makeGrowthStep };
-});
-vi.mock('../../../src/rsi/personal/facts/production-facts.js', async (orig) => {
-  const real = await orig<typeof import('../../../src/rsi/personal/facts/production-facts.js')>();
-  const makeProductionFactsProvider: typeof real.makeProductionFactsProvider = (d) => {
-    const f = real.makeProductionFactsProvider(d);
-    return {
-      ...f,
-      promoteFacts: async (rec, wc) => {
-        const pf = await f.promoteFacts(rec, wc);
-        return pf === null || !seen.promotable ? pf : { ...pf, sessions: 20, hits: 2 };
-      },
-    };
-  };
-  return { ...real, makeProductionFactsProvider };
 });
 vi.mock('../../../src/rsi/canary/growth-recheck.js', async (orig) => {
   const real = await orig<typeof import('../../../src/rsi/canary/growth-recheck.js')>();
@@ -120,12 +103,10 @@ beforeEach(() => {
   seen.denied.length = 0;
   seen.sources.length = 0;
   seen.beforeRecheck = null;
-  seen.promotable = false;
 });
 afterEach(() => vi.unstubAllEnvs());
 async function ready(prefix: string, o: { phase?: number } = {}): Promise<Ed1World> {
   const e = await shadowWorld(prefix, o);
-  seen.promotable = true;
   await observe(e, { first: 200, fromMs: T2, sessions: 20, hits: { Bash: 2, Grep: 3 } });
   return e;
 }

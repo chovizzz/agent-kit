@@ -62,6 +62,7 @@ import { makePolicyReader } from './personal/facts/policy-reader.js';
 import { makeProductionFactsProvider } from './personal/facts/production-facts.js';
 import { makeRenderLevels } from './personal/facts/render-levels.js';
 import { makeTaintInputsReader } from './personal/facts/taint-inputs-reader.js';
+import { makeShadowCountPort, withShadowCounts } from './personal/shadow-facts.js';
 import { makeFingerprint } from './personal/fp/exact-fp.js';
 import { makeFpKeyPort } from './personal/fp/fp-key.js';
 import { makeNearFpProducer, makeNearHasher } from './personal/fp/near-algo.js';
@@ -424,7 +425,9 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     };
 
     const producer = makeNearFpProducer(key);
-    const facts = makeProductionFactsProvider({
+    // 观测会话数与命中数取自会话库 / 信号库(R21-1.7;W0-53 M4b):每次推进判定现算,读不到 = 事实不可得 → 不推进
+    const counts = makeShadowCountPort(reads.observer);
+    const productionFacts = makeProductionFactsProvider({
       readers: {
         staged: reads.staged,
         signals: reads.signals,
@@ -452,6 +455,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         hasher: makeNearHasher(key),
       },
     });
+    const facts = withShadowCounts(productionFacts, counts);
 
     // ---- 增影响读口 ----
     // 权威记录现读(判官读口与候选类 claim 共用;读不出 = 抛错,不当作「无记录」放行)
@@ -680,6 +684,9 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       signals: reads.signals,
       presets: reads.presets,
       facts,
+      // 工作副本丢失后的重算(W0-13 达标日、R21-3.8 计数)
+      readySince: reads.readySince,
+      shadowCounts: counts,
       marks,
       fingerprint: makeFingerprint(key),
       locks: { rsi: ctx.lock, personal: held },
