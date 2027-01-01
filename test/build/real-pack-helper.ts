@@ -19,7 +19,6 @@ import { makeSandbox, type Sandbox } from './helpers.js';
 
 const SAFE_PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`;
 const VITE_BIN = path.join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
-const TSC_BIN = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 export interface Ran {
   status: number | null;
@@ -41,14 +40,6 @@ export function spawnTool(
     env: { PATH: SAFE_PATH, ...env },
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
-}
-
-/** 发布前门禁脚本从 tsc 构建期产物(node_modules/.cache/agent-kit-tsc)取安装器实现;没有就在这里构建一次(与 bundle-artifact 同一条命令) */
-export function ensureTscOut(sb: Sandbox): void {
-  const t = spawnTool(process.execPath, [TSC_BIN, '-p', 'tsconfig.build.json'], REPO_ROOT, {
-    HOME: sb.home,
-  });
-  expect(t.status, t.stdout + t.stderr).toBe(0);
 }
 
 export interface RealPack {

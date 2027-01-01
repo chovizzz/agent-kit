@@ -8,6 +8,7 @@ import * as safe from '../../src/io/safe-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import { makeSandbox } from './helpers.js';
 import type { Sandbox } from './helpers.js';
+import { ensureTscOut, TSC_OUT } from './tsc-out.js';
 
 /**
  * 对「真实打包产物」的验证:在 KIT_TMP 里用 vite 构建两份(A/B),
@@ -19,8 +20,6 @@ import type { Sandbox } from './helpers.js';
 
 const SAFE_PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`;
 const VITE_BIN = path.join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
-const TSC_BIN = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
-const TSC_OUT = path.join(REPO_ROOT, 'node_modules', '.cache', 'agent-kit-tsc');
 const FIXTURES = path.join(REPO_ROOT, 'test', 'update', 'fixtures');
 
 interface Ran {
@@ -106,11 +105,7 @@ beforeAll(async () => {
   buildInto(distA);
   buildInto(distB);
   // tsc 产物(对照基线):输出到仓库的构建期缓存目录,依赖仍从仓库 node_modules 解析
-  const t = node([TSC_BIN, '-p', 'tsconfig.build.json'], {
-    cwd: REPO_ROOT,
-    env: { HOME: sb.home },
-  });
-  expect(t.status, t.stdout + t.stderr).toBe(0);
+  await ensureTscOut(sb);
 }, 240_000);
 
 describe('打包产物:静态闸与结构', () => {
