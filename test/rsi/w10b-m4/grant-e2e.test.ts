@@ -75,6 +75,33 @@ vi.mock('../../../src/rsi/personal/facts/production-facts.js', async (orig) => {
   };
   return { ...real, makeProductionFactsProvider };
 });
+const dbg: unknown[] = [];
+vi.mock('../../../src/rsi/personal/steps/taint-scan.js', async (orig) => {
+  const real = await orig<typeof import('../../../src/rsi/personal/steps/taint-scan.js')>();
+  return {
+    ...real,
+    createTaintScanner: (f: Parameters<typeof real.createTaintScanner>[0]) => {
+      const x = real.createTaintScanner(f);
+      return {
+        scan: async (...a: Parameters<typeof x.scan>) => {
+          const r = await x.scan(...a);
+          dbg.push({ cands: a[1], r });
+          return r;
+        },
+      };
+    },
+  };
+});
+vi.mock('../../../src/rsi/canary/canary-mute.js', async (orig) => {
+  const real = await orig<typeof import('../../../src/rsi/canary/canary-mute.js')>();
+  return {
+    ...real,
+    muteCanary: async (d: Parameters<typeof real.muteCanary>[0]) => {
+      dbg.push(new Error('mute').stack);
+      return real.muteCanary(d);
+    },
+  };
+});
 vi.mock('../../../src/rsi/canary/growth-recheck.js', async (orig) => {
   const real = await orig<typeof import('../../../src/rsi/canary/growth-recheck.js')>();
   const makeGrowthRecheck: typeof real.makeGrowthRecheck = (d) => {
@@ -156,9 +183,10 @@ describe('真实授予', () => {
     const out = await hintText(e.w, T3 + HOUR, 5);
     expect(out).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
 
+    dbg.length = 0;
     const again = await round(e.w, T4);
     expect(lastDenied()).toEqual([]);
-    const why = JSON.stringify({ pause: await autoPause(e), rounds: again.rounds });
+    const why = JSON.stringify({ pause: await autoPause(e), rounds: again.rounds, dbg });
     expect(await canaryText(e), why).toBe(text);
   });
 });

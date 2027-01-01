@@ -44,17 +44,15 @@ export async function autoPause(e: Ed1World): Promise<unknown> {
   const doc = JSON.parse(await readText(stateFile(e.w, 'state.json'))) as { auto_pause?: unknown };
   return doc.auto_pause ?? null;
 }
-const pause = (e: Ed1World): Promise<void> =>
-  put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
+const pause = (e: Ed1World): Promise<void> => put(e.w.s, stateFile(e.w, 'AUTO_PAUSE'), '', 0o600);
 /** 在一轮之内写暂停标记:`round` 期间真实 HOME 被指到假 HOME,夹具的写出口会拒绝写它;只在这一次写的前后换回去 */
 export async function pauseInRound(e: Ed1World): Promise<void> {
   const key = 'KIT_REAL_HOME_OVERRIDE';
-  const during = process.env[key];
   vi.stubEnv(key, undefined);
   try {
     await pause(e);
   } finally {
-    vi.stubEnv(key, during);
+    vi.stubEnv(key, e.home);
   }
 }
 export const unpause = (e: Ed1World): Promise<void> => rm(e.w.s, stateFile(e.w, 'AUTO_PAUSE'));
