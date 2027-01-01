@@ -137,18 +137,12 @@ describe('CAP-GS A:两键在表与契约集合里为真,缺口里不再含它们
     const missing = missingPhaseCaps(1);
     for (const k of TWO) expect(missing, k).not.toContain(k);
     expect(missing).toEqual([]);
-    // W10b M0(W0-53 占位):全集多了六项 V1b 能力,相位 1 的要求是 RSI_V1A_CAPS;「缺口 = 全集里未接线的键」改在相位 2 上核对,且恰为尚未置真的键(W10b M3 起 `admission_wired` 为真,余五项)
+    // W10b M0(W0-53 占位):全集多了六项 V1b 能力,相位 1 的要求是 RSI_V1A_CAPS;「缺口 = 全集里未接线的键」改在相位 2 上核对,且恰为尚未置真的键(W10b M3 起 `admission_wired` 为真、M4 起再加三项,余两项)
     expect(missing).toEqual(RSI_V1A_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
     expect(missingPhaseCaps(2)).toEqual(
       RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)),
     );
-    expect(missingPhaseCaps(2)).toEqual([
-      'agent_version_source',
-      'pi_canary_variant',
-      'grant_input_source',
-      'growth_guard',
-      'judge_source',
-    ]);
+    expect(missingPhaseCaps(2)).toEqual(['agent_version_source', 'pi_canary_variant']);
   });
 });
 

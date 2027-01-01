@@ -155,8 +155,7 @@ describe('真实授予', () => {
     const out = await hintText(e.w, T3 + HOUR, 5);
     expect(out).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
 
-    // 下一轮不再授予。canary.json 的注入名单此后会被 S1 清空(`setFlags` 在标志没有变化时也静音,M4 之前就有、不归 M4),
-    // 所以这里不断言整份文件不变,只断言没有第二次授予、内容仍是同一候选、部署状态不动
+    // 下一轮不再授予,内容仍是同一候选,部署状态不动
     seen.sources.length = 0;
     await round(e.w, T4);
     expect(lastDenied()).toEqual([]);
@@ -164,6 +163,8 @@ describe('真实授予', () => {
     const next = JSON.parse((await canaryText(e)) as string) as CanaryDoc;
     const same = (d: CanaryDoc) => [d.candidate_id, d.content_sha256, d.body, d.policy_fp];
     expect(same(next)).toEqual(same(doc));
+    // **现状,不是期望**:S1 的 `setFlags` 在标志没有变化时也静音(M4 之前就有,见 W0-53 M4 实现登记「已知」一条);改掉它时这里会变红,届时换成「整份文件不变」
+    expect(next).toMatchObject({ agents_inject: [], p_by_agent: {}, generation: 2 });
     expect(theRecord(e)).toMatchObject({ lifecycle: 'canary', deploy: { pi: 'injected' } });
   });
 });

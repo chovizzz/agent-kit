@@ -4,7 +4,7 @@
  *
  * **夹具声明(不证明生产放行)**:
  *  - 读口 = 真 `makeGrowthReaders`(假事实源),仅把 `judge` 换成放行、`admission` 在「有效」档换成 `wired:true / effective / versionsMatch`;
- *    「生产形」档不覆盖 `admission`(`wired:false`),同一世界下授予必被拒。本夹具**不证明**生产里授予会放行——生产的授予输入 `plan` / 正文 `bodyOf` 恒空(W10b 前)。
+ *    「生产形」档不覆盖 `admission`(`wired:false`),同一世界下授予必被拒。本夹具**不证明**生产里授予会放行——生产的授予输入与正文来源见 `growth/grant-source.ts`(W10b M4),从生产装配入口跑到授予的用例见 `w10b-m4/grant-e2e.test.ts`。
  *  - shadow → canary 的 promote 不在此真跑(由 `candidate-step` 既有用例覆盖);夹具直接把记录置为 canary。
  *  - 「hint 读到」断言的是消费侧读口 `readCanaryDoc` 见到 `canary.json`(候选与 `agents_inject`),hint 自身的现读排除另见 `canary/w5-hint-e2e`。
  * ED7:AUTO_PAUSE / diverged(flags)/ purge journal / 暂停标记 / 撤销凭据 各一,四个入口(grant、deploy_inject、shadow_to_canary 的 claim、admission)全拒。
@@ -38,6 +38,13 @@ import { rec } from '../personal/transition-fixture.js';
 import { world3 } from '../personal/w3-fixture.js';
 import { STAGE_ALL, openBoth } from '../stage/c1-fixture.js';
 import { ROOT } from '../closure-util.js';
+import {
+  BODY_TEXT,
+  PAYLOAD_SHA,
+  POLICY_FP,
+  makeGrantRig,
+  type GrantRigOpts,
+} from '../w10b-m4/fixture.js';
 
 const SRC = { run_id: 'run-20261105T000000Z-abc', proposal_id: '2026-11-05-001' } as const;
 const GRANT: GrantInput = {
@@ -290,11 +297,50 @@ describe('多候选与生产装配的 fail-closed 钉', () => {
     expect(w.store.commits).toEqual([]);
   });
 
-  it('生产装配的授予输入 / 正文来源恒空(W0-43 第 23 条):assemble-growth.ts 里 plan 与 bodyOf 各恰一处、恒返回 null', () => {
+  // W10b M4(W0-53 第 5 条):原来这里钉的是「plan 与 bodyOf 恒返回 null」;来源接上之后换成正向与逐项缺失(逐字段的全表见 `w10b-m4/grant-source.test.ts`)
+  it('生产装配的授予输入 / 正文来源:assemble-growth.ts 里 plan 与 bodyOf 各恰一处,都来自 growth/grant-source.ts', () => {
     const src = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
-    expect(src.match(/\bplan:\s*async\s*\(\)\s*=>\s*null\b/g)).toHaveLength(1);
-    expect(src.match(/\bbodyOf:\s*async\s*\(\)\s*=>\s*null\b/g)).toHaveLength(1);
+    expect(src.match(/\bplan: makeGrantPlan\(\{/g)).toHaveLength(1);
+    expect(src.match(/\bbodyOf: makeBodySource\(/g)).toHaveLength(1);
+    expect(src).not.toMatch(/\b(?:plan|bodyOf):\s*async\b/);
   });
+
+  it('来源齐全 → 授予,canary.json 的正文与指纹取自来源', async () => {
+    const w = await makeGrantRig();
+    expect((await w.run()).denied).toEqual([]);
+    expect(JSON.parse((await w.text()) as string)).toMatchObject({
+      candidate_id: w.record.id,
+      body: BODY_TEXT,
+      background_fp: PAYLOAD_SHA.slice(0, 16),
+      policy_fp: POLICY_FP,
+      agents_inject: ['pi'],
+    });
+  });
+
+  const MISSING: readonly (readonly [string, GrantRigOpts, string])[] = [
+    [
+      '准入条目',
+      { planAdmitted: { doc: async () => ({ kind: 'absent' }) } },
+      'grant_plan_unavailable',
+    ],
+    ['agent 版本', { planAdmitted: { agentVersion: async () => null } }, 'grant_plan_unavailable'],
+    [
+      'payload 指纹',
+      { plan: { payload: async () => ({ kind: 'absent' }) } },
+      'grant_plan_unavailable',
+    ],
+    ['策略指纹', { plan: { policyFp: async () => '' } }, 'grant_plan_unavailable'],
+    ['注入正文', { head: async () => null }, 'body_unavailable'],
+  ];
+  for (const [name, o, code] of MISSING) {
+    it(`缺${name} → ${code},canary.json 不存在、零提交`, async () => {
+      const w = await makeGrantRig(o);
+      const r = await w.run();
+      expect(r.denied).toEqual([{ op: 'grant', code }]);
+      expect(await w.text()).toBeNull();
+      expect(w.commits()).toBe(0);
+    });
+  }
 });
 
 describe('makeGrantSinkPort(round.writeAdapter(grant) 包装)', () => {
