@@ -140,7 +140,7 @@ interface Cause {
   clear(e: Ed1World, at: number): Promise<void>;
   /**
    * 那一轮授予子步给出的拒绝码;空 = 跑完而没有拒绝。
-   * 字符串 = 授予子步没有跑:`threw`(增长步抛了)或个人步的中止码。原因本身也否决授予,见 `regrant-step.test.ts`
+   * 字符串 = 授予子步没有跑:个人步的中止码(`threw` = 增长步抛了)。原因本身也否决授予,见 `regrant-step.test.ts`
    */
   codes: string[] | string;
   /** 给了就在原因仍在时再跑一轮:拒绝码是它,文件逐字节不变 */
@@ -150,7 +150,15 @@ interface Cause {
 const headFile = (e: Ed1World): string =>
   path.join(e.home, '.local/state/agent-kit/rsi-personal/head.json');
 const awayDir = (e: Ed1World): string => path.join(e.w.s.state, 'away-run');
-const saved = { head: '', owner: '' };
+const saved = { head: '', owner: '', staged: [] as unknown[] };
+/** 换掉 `counts.json` 里的暂存清单,返回原来的 */
+async function swapStaged(e: Ed1World, staged: unknown[]): Promise<unknown[]> {
+  const file = path.join(e.w.s.rsi, 'counts.json');
+  const doc = JSON.parse(await readText(file)) as { staged: unknown[] };
+  const was = doc.staged;
+  await put(e.w.s, file, `${JSON.stringify({ ...doc, staged })}\n`, 0o600);
+  return was;
+}
 
 const CAUSES: readonly Cause[] = [
   {
@@ -196,14 +204,18 @@ const CAUSES: readonly Cause[] = [
     name: '候选的来源查不实(source_unknown)',
     arm: async (e) => {
       await rename(e.w.s.f.fx, runDirOf(e.w.s, RUN_ID), awayDir(e));
+      // 计数还列着它时暂存提案读不出,增长步在授予子步之前就抛错;去掉这一项,才走得到授予自己的否决
+      saved.staged = await swapStaged(e, []);
       return async () => {
         expect(await breakerReason(e)).toBeNull();
         expect(theRecord(e)).toMatchObject({ lifecycle: 'canary' });
       };
     },
-    clear: (e) => rename(e.w.s.f.fx, awayDir(e), runDirOf(e.w.s, RUN_ID)),
-    // 第一轮:计数文件还列着这个运行,暂存提案读不出,增长步在授予子步之前抛出。随后 L0 重算计数,第二轮走得到授予
-    codes: 'threw',
+    clear: async (e) => {
+      await rename(e.w.s.f.fx, awayDir(e), runDirOf(e.w.s, RUN_ID));
+      await swapStaged(e, saved.staged);
+    },
+    codes: ['taint_pending'],
     again: ['taint_pending'],
   },
   {
@@ -286,6 +298,7 @@ describe('整机:每个静音点', () => {
       if (c.again !== undefined) {
         const before = await canaryText(e);
         at += 7 * HOUR;
+        seen.denied.length = 0;
         await round(e.w, at);
         expect(grantCodes(), `${c.name}:第二轮`).toEqual(c.again);
         expect(await canaryText(e), `${c.name}:第二轮`).toBe(before);
