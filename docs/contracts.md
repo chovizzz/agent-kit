@@ -8658,6 +8658,14 @@ M2 负向用例:`--agent claude --canary` 与 `--agent codex --canary` 空串、
 
 M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先调用后置标记;去掉持久文件判据;去掉已有消息判据;接口抛错时当作新会话;`shape_version` 保持 `pi-1`;`pi-2` 的 plain 在版本行之外改一个字节。
 
+**实现登记(M2;只增不改)**:`shape_version = pi-2`(两份源码的头部由同一常量拼出),`CANARY_HINT_VERSION = 2`,`pi_canary_variant` 仍为假、`variantOf` 生产缺省仍恒 `plain`、相位仍为 1。上文没有写到字段级的三处,实现按保守方向补足,**均未经真机核对**:
+
+- **消息条目**:`getEntries()` 里只有 `type` ∈ {`session`, `session_info`, `model_change`, `thinking_level_change`, `custom`} 的条目可以出现在「新会话」里;其余类型(含认不出的、非对象)一律按「已有消息」处理。
+- **至多一次**:扩展实例按会话文件记住已经调过 `--canary` 的会话(先记后调);没有消息落下就切走再切回、或同一会话再次 `session_start`,都不再调。
+- **提问时核对不上**:`before_agent_start` 的第二个参数取不到会话文件,或与判定时不一致(切换而没有 `session_start`),就改走一次 plain 调用(不带 `--canary`),该会话此后不再调 `--canary`。
+
+不带 `--canary` 的 `--agent pi --format <f>` 行为不变:上文「`pi` 带 `--format` 仍是参数错误」只指 `--canary` 调用(主代理裁定 2027-01-01)。
+
 **4. M3:准入接线**
 
 **4.1 授权怎么装配**
