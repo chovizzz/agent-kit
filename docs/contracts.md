@@ -8805,7 +8805,7 @@ M4 发现三个缺口,相位 2 在它们修好之前不能开启。本段把三�
 
 - **S1 静音**(`src/rsi/personal/steps/flag-update.ts`,由 `assemble-personal.ts` 注入端口):只有 `state.json` 在场且读得出、两个标志都没有变化、且都为假时不静音。标志有变化(含由真变假)、任一标志仍为真、读或写失败、文件缺失,一律照旧静音。
 - **shadow 计数**:`assemble-growth.ts` 用 `withShadowCounts` 包住事实提供者;工作副本丢失后的达标日(W0-13)与计数(R21-3.8)也接上。观测读口抛错 = 事实不可得,候选不推进、不到期。worker 一轮里个人步先于 L0,所以新会话从下一轮起才计入。`syncShadowCounts` 未接:没有条款规定同步时点,`src/` 内也没有代码读工作副本里的这两个数。
-- **常驻占用**:`residents()` 对每条 `deploy` 不全为 `none` 的记录,取私有仓库 HEAD 的原子文件,核对哈希后按 W0-40 第 9 条的口径给出分类、标题与三段正文。文件不在、读不出、解析不了、哈希不符仍抛 `internal`。`rsi auto resume` 的重查探针用同一份读口。这一条替代 W0-40 第 15 条⑦里「任一候选 `deploy.*` 非 none → 收集器抛(V1 无此类候选)」:相位 2 会产生这类候选,原口径会让下一个过闸的候选触发 `gate_internal` 熔断、停掉整个循环。
+- **常驻占用**:`residents()` 对每条 `deploy` 不全为 `none` 的记录,取私有仓库 HEAD 的原子文件,核对哈希后按 W0-40 第 9 条的口径给出分类、标题与三段正文。文件不在、读不出、解析不了、哈希不符仍抛 `internal`。`rsi auto resume` 的重查探针用同一份读口。W0-40 第 15 条⑦ 的字面是「任一候选的 `deploy.*` 非 `none` → 收集器抛(V1 无此类候选)」,与这里的实现不同:相位 2 会产生这类候选,照⑦实现时,下一个过闸的候选会触发 `gate_internal` 熔断、停掉整个循环(M4b 已跑出)。实现依据是第 9 条的口径与第 13 条④;⑦是否订正待定夺。
 - **评估名额**:已有 canary 时,新候选照常过闸进 shadow;达标后按 `slot_occupied` 排队(`queued_since`),不进 canary。
 - **置真**:`shadow_counts_source` / `deployed_residents` 为真,证据 `test/rsi/w10b-m4/shadow-e2e.test.ts` 与 `grant-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,计数没有替身)。
 - **`canary_grant_durable` 仍为假**:健康轮之后注入仍在,这一半已满足;「真实暂停再恢复之后能重新注入」没有满足。R21-10.1 要求解除后恢复注入,而 W0-43 第 7、20 条把 `(id, sha)` 对应的 `canary.json` 定义为已授予、不重发,静音后的文件仍对应。两条如何合并须先定夺;`grant-e2e.test.ts` 的 `e2e_pause_mutes` 钉住现状。生产中为假的因此是三项。
