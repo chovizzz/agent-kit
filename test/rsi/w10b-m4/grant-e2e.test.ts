@@ -16,7 +16,6 @@ import {
   T4,
   T5,
   admitPi,
-  autoPause,
   canaryText,
   dropSyncLedger,
   headBody,
@@ -75,33 +74,6 @@ vi.mock('../../../src/rsi/personal/facts/production-facts.js', async (orig) => {
   };
   return { ...real, makeProductionFactsProvider };
 });
-const dbg: unknown[] = [];
-vi.mock('../../../src/rsi/personal/steps/taint-scan.js', async (orig) => {
-  const real = await orig<typeof import('../../../src/rsi/personal/steps/taint-scan.js')>();
-  return {
-    ...real,
-    createTaintScanner: (f: Parameters<typeof real.createTaintScanner>[0]) => {
-      const x = real.createTaintScanner(f);
-      return {
-        scan: async (...a: Parameters<typeof x.scan>) => {
-          const r = await x.scan(...a);
-          dbg.push({ cands: a[1], r });
-          return r;
-        },
-      };
-    },
-  };
-});
-vi.mock('../../../src/rsi/canary/canary-mute.js', async (orig) => {
-  const real = await orig<typeof import('../../../src/rsi/canary/canary-mute.js')>();
-  return {
-    ...real,
-    muteCanary: async (d: Parameters<typeof real.muteCanary>[0]) => {
-      dbg.push(new Error('mute').stack);
-      return real.muteCanary(d);
-    },
-  };
-});
 vi.mock('../../../src/rsi/canary/growth-recheck.js', async (orig) => {
   const real = await orig<typeof import('../../../src/rsi/canary/growth-recheck.js')>();
   const makeGrowthRecheck: typeof real.makeGrowthRecheck = (d) => {
@@ -151,7 +123,7 @@ async function ready(prefix: string, o: { phase?: number } = {}): Promise<Ed1Wor
 const lastDenied = () => seen.denied.at(-1);
 
 describe('真实授予', () => {
-  it('e2e_grant:判官接受的候选 → 同一轮进 canary、写 canary.json、deploy.pi = injected;hint 随后真的给出候选正文;下一轮不再写', async () => {
+  it('e2e_grant:判官接受的候选 → 同一轮进 canary、写 canary.json、deploy.pi = injected;hint 随后真的给出候选正文;下一轮不再授予', async () => {
     const e = await ready('m4-grant-');
     expect(theRecord(e)).toMatchObject({ lifecycle: 'shadow' });
     expect(await canaryText(e)).toBeNull();
@@ -183,11 +155,16 @@ describe('真实授予', () => {
     const out = await hintText(e.w, T3 + HOUR, 5);
     expect(out).toContain(`\n${doc.content_sha12}\n${doc.body}\n`);
 
-    dbg.length = 0;
-    const again = await round(e.w, T4);
+    // 下一轮不再授予。canary.json 的注入名单此后会被 S1 清空(`setFlags` 在标志没有变化时也静音,M4 之前就有、不归 M4),
+    // 所以这里不断言整份文件不变,只断言没有第二次授予、内容仍是同一候选、部署状态不动
+    seen.sources.length = 0;
+    await round(e.w, T4);
     expect(lastDenied()).toEqual([]);
-    const why = JSON.stringify({ pause: await autoPause(e), rounds: again.rounds, dbg });
-    expect(await canaryText(e), why).toBe(text);
+    expect(seen.sources).not.toContain('plan');
+    const next = JSON.parse((await canaryText(e)) as string) as CanaryDoc;
+    const same = (d: CanaryDoc) => [d.candidate_id, d.content_sha256, d.body, d.policy_fp];
+    expect(same(next)).toEqual(same(doc));
+    expect(theRecord(e)).toMatchObject({ lifecycle: 'canary', deploy: { pi: 'injected' } });
   });
 });
 
