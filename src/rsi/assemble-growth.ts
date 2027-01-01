@@ -92,7 +92,12 @@ import {
 } from './personal/growth/grant-source.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { makeGrantPassMint } from './personal/growth/grant-mint.js';
-import { canaryReadOf, deployViaApply, runGrantStep } from './personal/growth/grant-step.js';
+import {
+  canaryReadOf,
+  deployViaApply,
+  runGrantStep,
+  type CanaryRead,
+} from './personal/growth/grant-step.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
 import type { GrowthPass } from './personal/stage/growth.js';
 import type { BothRound } from './personal/stage/round.js';
@@ -469,6 +474,13 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     });
     const facts = withShadowCounts(productionFacts, counts);
 
+    // ---- 策略指纹与「是否已授予」 ----
+    // 唯一一份:授予子步、deploy_inject 的条件、写进 `canary.json` 的值都用它;本轮配置现算,算不出 = 抛错 → 拒绝
+    const currentPolicyFp = async (): Promise<string> =>
+      policyFingerprint(await buildRsiPolicy(cfg));
+    const readCanary = async (c: { id: string; content_sha256: string }): Promise<CanaryRead> =>
+      canaryReadOf(await readCanaryDoc(rsiDir), c, await currentPolicyFp());
+
     // ---- 增影响读口 ----
     // 权威记录现读(判官读口与候选类 claim 共用;读不出 = 抛错,不当作「无记录」放行)
     const readRecord = async (id: string): Promise<PersonalLifecycleRecord | null> => {
@@ -538,7 +550,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         nearFpReady: async () =>
           nearFpReady(await makeNearFpCapabilitySource({ producer, fpKey }).snapshot()),
         purgeJournal: async () => (await readPurgeJournal(io)).state,
-        canaryMatches: async (c) => canaryReadOf(await readCanaryDoc(rsiDir), c).kind === 'match',
+        canaryMatches: async (c) => (await readCanary(c)).kind === 'match',
       }),
       candidateTaint: makeCandidateTaint({
         readRecord,
@@ -741,7 +753,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
           const r = await k.pure.readAll();
           return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
         },
-        readCanary: async (c) => canaryReadOf(await readCanaryDoc(rsiDir), c),
+        readCanary,
         mintGrant: (c) => mint.mintGrant(c),
         plan: makeGrantPlan({
           admitted: admittedSources,
@@ -750,7 +762,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
             if (l.state === 'ok') return { kind: 'ok', sha256: l.ledger.payload_sha256 };
             return { kind: l.state === 'absent' ? 'absent' : 'unreadable' };
           },
-          policyFp: async () => policyFingerprint(await buildRsiPolicy(cfg)),
+          policyFp: currentPolicyFp,
         }),
         grant: makeGrantSinkPort({ round, canary: canaryDeps }),
         deploy: deployViaApply(stepDeps),

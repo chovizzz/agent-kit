@@ -5,7 +5,7 @@
  *
  * 不变量:
  *  - **无状态**:不存盘、不跨轮缓存 pass、无重试计数——恢复 = 下一轮重新现读(记录 canary ∧ canary.json 不匹配 = pending → 新 pass 重授;canary.json 匹配 ∧ 某 agent 仍 `none` → 只补 deploy)。
- *    「匹配」要求 `agents_inject` 非空({@link canaryReadOf}):暂停 / 熔断静音过的文件是 pending,原因全部消失后的那一轮重授,不存「暂停过」这个事实。
+ *    「匹配」要求 `agents_inject` 非空且 `policy_fp` 等于现算的策略指纹({@link canaryReadOf}):静音过的、或按旧策略写下的文件是 pending,原因全部消失(策略已被确认)后的那一轮重授,不存「暂停过 / 改过策略」这个事实。
  *  - **顺序**(主代理裁定 2):同候选先 `grant` 后 `deploy`;`deploy` 之前现读 canary.json 匹配,`grant` 非 written 则本候选本轮止。
  *  - 单轮内每候选 `grant` 至多 1 次、每 (候选, agent) `deploy` 至多 1 次。
  *  - 失锁类与 `RoundInternalError` 原样传播(之后零端口调用);`grant` 抛错(写结果不可判定)→ 本候选本轮止、不继续 deploy;任何端口读失败 = 拒绝,不存在「读失败放行」。
@@ -21,25 +21,34 @@ export type CanaryRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'unreadable' };
 
+const POLICY_FP = /^[0-9a-f]{64}$/;
+
 /**
  * `canary.json` 的读结果 → 这个候选的授予状态(生产装配与各夹具共用同一份映射)。
- * 已授予 = 候选 `(id, sha)` 对应**且** `agents_inject` 非空。对应但为空 = 静音留下的(授予本身写不出空的,见 `grantCanary`)→ `none`:
- * 待授予,走与第一次授予相同的整条路径;停用原因还在时增长闸与提交前复核照常拒绝。
+ * 已授予 = 候选 `(id, sha)` 对应、`agents_inject` 非空、**且** `policy_fp` 等于现算的策略指纹 `policyFp`。其余都是 `none` = 待授予,走与第一次授予相同的整条路径:
+ *  - 对应但为空 = 静音留下的(授予本身写不出空的,见 `grantCanary`);停用原因还在时增长闸与提交前复核照常拒绝。
+ *  - `policy_fp` 不等 = 授予之后改过策略,hint 已按 `policy_mismatch` 停注入;变化使确认失效时,增长闸 G2 拒到重新确认为止。
+ * `policyFp` 不成形(算不出来)→ `unreadable`:既不当已授予,也不当待授予。
  */
 export function canaryReadOf(
   doc:
     | {
         readonly kind: 'ok';
-        readonly value: Pick<CanaryDoc, 'candidate_id' | 'content_sha256' | 'agents_inject'>;
+        readonly value: Pick<
+          CanaryDoc,
+          'candidate_id' | 'content_sha256' | 'agents_inject' | 'policy_fp'
+        >;
       }
     | { readonly kind: 'absent' }
     | { readonly kind: 'unreadable' },
   cand: { readonly id: string; readonly content_sha256: string },
+  policyFp: string,
 ): CanaryRead {
-  if (doc.kind === 'unreadable') return { kind: 'unreadable' };
+  if (doc.kind === 'unreadable' || !POLICY_FP.test(policyFp)) return { kind: 'unreadable' };
   return doc.kind === 'ok' &&
     doc.value.candidate_id === cand.id &&
     doc.value.content_sha256 === cand.content_sha256 &&
+    doc.value.policy_fp === policyFp &&
     doc.value.agents_inject.length > 0
     ? { kind: 'match', agents: doc.value.agents_inject }
     : { kind: 'none' };
@@ -57,7 +66,7 @@ export interface GrantStepPorts<P, G> {
     | { readonly kind: 'ok'; readonly value: readonly PersonalLifecycleRecord[] }
     | { readonly kind: 'unreadable' }
   >;
-  /** `canary.json` 现读:与候选 `(id, sha)` 对应且 `agents_inject` 非空 = `match`;缺 / 不对应 / 对应但已静音 = `none`(= pending);读不出 = `unreadable`。映射见 {@link canaryReadOf} */
+  /** `canary.json` 现读:与候选 `(id, sha)` 对应、`agents_inject` 非空且策略指纹等于现算值 = `match`;缺 / 不对应 / 已静音 / 策略变过 = `none`(= pending);文件读不出或指纹算不出 = `unreadable`。映射见 {@link canaryReadOf} */
   readCanary(cand: { id: string; content_sha256: string }): Promise<CanaryRead>;
   mintGrant(cand: {
     id: string;
