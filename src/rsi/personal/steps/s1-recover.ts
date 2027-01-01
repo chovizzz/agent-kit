@@ -3,7 +3,7 @@
  * 只编排,不含 I/O:全部副作用在 `RecoveryPort`(装配处实现并经 `round.writeAdapter` 包装)。
  *
  *  1. 仓库 + journal 续做(`recoverRepo`;bootstrap 类 journal 由端口 `openPersonalRepo({mode:'complete_only'})` 处置,见 `repo-recover.ts`);
- *  2. 标志重算(W0-25):judged ① → 清 `diverged` / `owner_changed`;② → `diverged`;④ → `owner_changed`;③ / absent / incomplete / 抛错 → **不动**。有更新才调 `setFlagAndMute`(一次 state 写 + 紧随静音,预算 ≤1);写失败 → 故障,**不清标志**(宁可多停);
+ *  2. 标志重算(W0-25):judged ① → 清 `diverged` / `owner_changed`;② → `diverged`;④ → `owner_changed`;③ / absent / incomplete / 抛错 → **不动**。有结论才调 `setFlagAndMute`(至多一次 state 写 + 静音,预算 ≤1;结论与盘上相同且都为假时不写也不静音,见 `flag-update.ts`);写失败 → 故障,**不清标志**(宁可多停);
  *  3. `resumeRollbacks`;4. `recoverTerminalEffects`;5. `reconcileRevocations`(含 canary 级:凭据命中 canary 且无 journal → 启动 reconcile 回滚);
  *  6. `audit_sweep`(CAP-AS:权威记录 W 之后的转移条目对账审计文件、缺行补追加;排在最后,前面各步的回滚审计行 / 终态批次先落,扫描补其余,去重靠同键;可选端口,缺省 = 不扫描)。
  * 仓库不可用(invalid)**不在 S1 里 trip**:熔断预算每轮 ≤1,由 S2P 第 5 步把 `personal_repo_invalid` 与其它触发码**合并成一次** `tripAndMute`(返回 `tripReasons`)。

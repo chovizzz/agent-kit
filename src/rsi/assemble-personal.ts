@@ -40,7 +40,6 @@ import {
   applyAutoRelease,
   evaluateTriggers,
   noObservation,
-  type AutoPauseState,
   type BreakerDeps,
   type TriggerFacts,
 } from './personal/breaker.js';
@@ -92,6 +91,7 @@ import { muteDown, tripAndMuteGuarded, type MuteLadderPorts } from './personal/s
 import { wrapPersonalLock } from './personal/stage/lock-identity.js';
 import type {
   EnforceResult,
+  FlagUpdate,
   MutedVerdict,
   RecoveryPort,
   ReducePort,
@@ -110,6 +110,7 @@ import {
   type OpenOutcome,
 } from './personal/steps/repo-recover.js';
 import type { BothPorts } from './personal/steps/run-steps.js';
+import { updateFlags } from './personal/steps/flag-update.js';
 import { HALT_PREFIX } from './personal/steps/s1-recover.js';
 import {
   type CandidateListing,
@@ -709,27 +710,17 @@ export function makeRoundAssembly(
   );
   const setFlags = round.writeAdapter(
     'state_pause_flag',
-    async (f: { diverged?: boolean; owner_changed?: boolean }): Promise<StepOutcome> => {
-      const d = deps.toolkit.breakerDeps(c, phase);
-      let failure: unknown = null;
-      try {
-        const cur = await d.state.read();
-        const next: AutoPauseState = {
-          ...cur,
-          diverged: f.diverged ?? cur.diverged,
-          owner_changed: f.owner_changed ?? cur.owner_changed,
-        };
-        if (next.diverged !== cur.diverged || next.owner_changed !== cur.owner_changed) {
-          await d.state.write(next);
-        }
-      } catch (e) {
-        if (isRsiLockLost(e)) throw e;
-        failure = e;
-      }
-      // 写标志之后立即静音(state 写失败也静音;宁可多停);静音失败不挡后续
-      const mute = await muteDown(deps.toolkit.ladderPorts(c));
-      if (failure !== null) return { kind: 'failed', why: 'state_write' };
-      return mute === 'unreliable' ? { kind: 'failed', why: 'mute_unreliable' } : { kind: 'done' };
+    async (f: FlagUpdate): Promise<StepOutcome> => {
+      const { state } = deps.toolkit.breakerDeps(c, phase);
+      return updateFlags(
+        {
+          read: () => state.read(),
+          write: (next) => state.write(next),
+          present: async () => (await readRsiFixed(io, 'state.json')).kind === 'ok',
+          mute: () => muteDown(deps.toolkit.ladderPorts(c)),
+        },
+        f,
+      );
     },
   );
   const resume = round.writeAdapter('rollback_transition', async (): Promise<StepOutcome> => {
