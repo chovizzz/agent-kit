@@ -224,7 +224,10 @@ function exitOnPublish(o: Awaited<ReturnType<Publisher['publish']>>): string {
         ...(o.reason === undefined ? {} : { reason: o.reason }),
       });
     case 'aborted':
-      throw new KwError(o.code as KwErrorCode, { release_id: o.release_id });
+      throw new KwError(o.code as KwErrorCode, {
+        release_id: o.release_id,
+        ...(o.reason === undefined ? {} : { reason: o.reason }),
+      });
   }
 }
 

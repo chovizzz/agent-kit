@@ -1,6 +1,8 @@
 /** 对象后端的专属不变量(§20.6 / I3 / I4 / I9):负向用例。内存原语,被测实现是真代码。 */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { KwError } from '../../src/ports/errors.js';
+import { BACKEND_IO_REASONS, KwError } from '../../src/ports/errors.js';
 import { KEYS, claimKey, versionKey } from '../../src/object/port.js';
 import type { ObjectStore } from '../../src/object/port.js';
 import {
@@ -9,6 +11,7 @@ import {
   probeConditionalWrite,
 } from '../../src/object/publish-target.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
+import { PKG_ROOT } from '../helpers/deps.js';
 import { buildRelease } from '../helpers/pub-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { BUCKET, TARGET_ID, destinationOf, objectEnv, ownerBucketsOf, ownerRecord } from './env.js';
@@ -379,5 +382,70 @@ describe('条件写的次序与条件', () => {
     expect(await b.write(second.cond, utf8('second'))).toEqual({ fact: 'applied' });
     expect(await a.write(first.cond, utf8('first'))).toEqual({ fact: 'not_applied' });
     expect(new TextDecoder().decode(r.objects.objects.get(KEYS.alloc)!.bytes)).toBe('second');
+  });
+});
+
+describe('中止结局只带封闭枚举的 reason(仅 E_BACKEND_IO)', () => {
+  const abortWith = async (error: Error) => {
+    const r = objectEnv({
+      wrap: (s) => ({
+        ...s,
+        createIfAbsent: async (k, b) => {
+          if (k.startsWith(KEYS.releasesPrefix)) throw error;
+          return s.createIfAbsent(k, b);
+        },
+      }),
+    });
+    return r.publisher().publish(await r.req(1, 0, null));
+  };
+  const aborted = { kind: 'aborted', release_id: expect.any(String) as string };
+  it.each(['throttled', 'timeout', 'network', 'session_lost'])(
+    '表内原样带出:%s',
+    async (reason) => {
+      expect(await abortWith(new KwError('E_BACKEND_IO', { reason }))).toEqual({
+        ...aborted,
+        code: 'E_BACKEND_IO',
+        reason,
+      });
+    },
+  );
+  it.each<[string, Record<string, string | number>]>([
+    ['路径', { reason: '/srv/synthetic/x' }],
+    ['地址', { reason: 'https://store.example.invalid/k' }],
+    ['形状合法但不在表内', { reason: 'surprise' }],
+    ['非字符串', { reason: 7 }],
+    ['没有 reason', {}],
+  ])('表外归到固定值:%s', async (_n, detail) => {
+    expect(await abortWith(new KwError('E_BACKEND_IO', detail))).toEqual({
+      ...aborted,
+      code: 'E_BACKEND_IO',
+      reason: 'unclassified',
+    });
+  });
+  it('其他错误码与非 KwError:不带 reason 键,原始消息不透传', async () => {
+    const other = await abortWith(new KwError('E_STORE_FS', { reason: 'timeout' }));
+    expect(other).toStrictEqual({ ...aborted, code: 'E_STORE_FS' });
+    const raw = await abortWith(new Error('/srv/synthetic/x: socket hang up'));
+    expect(raw).toStrictEqual({ ...aborted, code: 'E_INTERNAL' });
+  });
+});
+
+describe('reason 枚举与源码抛出点一致', () => {
+  it('src/ 里给 E_BACKEND_IO 的字面 reason 恰为枚举全集', () => {
+    const root = join(PKG_ROOT, 'src');
+    const found = new Set<string>();
+    for (const f of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      if (!f.endsWith('.ts')) continue;
+      const text = readFileSync(join(root, f), 'utf8');
+      // 本文件里以 E_BACKEND_IO 定义的抛错小助手(io / unconfirmed)
+      for (const [, helper] of text.matchAll(
+        /const (\w+) = \(reason: string\): KwError => new KwError\('E_BACKEND_IO'/g,
+      ))
+        for (const [, args] of text.matchAll(new RegExp(`\\b${helper}\\(([^()]*)\\)`, 'g')))
+          for (const [, word] of args!.matchAll(/'([a-z_]+)'/g)) found.add(word!);
+      for (const [, word] of text.matchAll(/'E_BACKEND_IO',\s*(?:\{\s*reason:\s*)?'([a-z_]+)'/g))
+        found.add(word!);
+    }
+    expect([...found].sort()).toEqual([...BACKEND_IO_REASONS].sort());
   });
 });

@@ -503,6 +503,9 @@ async function publishLocked<D>(
         ...(out.reason === undefined ? {} : { reason: out.reason }),
       });
     case 'aborted':
-      throw new KwError(out.code, { release_id: out.release_id });
+      throw new KwError(out.code, {
+        release_id: out.release_id,
+        ...(out.reason === undefined ? {} : { reason: out.reason }),
+      });
   }
 }

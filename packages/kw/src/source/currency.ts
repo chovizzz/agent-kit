@@ -60,24 +60,20 @@ export function currencyPairingError(
 }
 
 /**
- * 版本 4 与版本 5 的加核:每个来源的 `format` 是已知格式;取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
+ * 清单的来源关联结构(与现行口径无关):每个来源是对象、id 不重复、`format` 是已知格式;
  * 每个文件的来源存在且 `format` 一致(否则 CSV 文件可以挂到 Markdown 来源下绕过格式限制);文件路径不重复。
  */
-export function statedManifestOk(m: { sources: unknown; files: unknown }): boolean {
+export function sourceLinksOk(m: { sources: unknown; files: unknown }): boolean {
   if (!Array.isArray(m.sources) || !Array.isArray(m.files)) return false;
   const formats = new Map<string, unknown>();
   for (const s of m.sources as unknown[]) {
     if (typeof s !== 'object' || s === null) return false;
-    const o = s as { id?: unknown; format?: unknown; currency?: unknown };
+    const o = s as { id?: unknown; format?: unknown };
     // MUTATION-ANCHOR: M-CUR-V4-UNIQUE-ID(去掉 -> 同 id 的两个来源取值不同,读取点取第一个)
     if (typeof o.id !== 'string' || formats.has(o.id)) return false;
     // MUTATION-ANCHOR: M-CUR-V4-FORMAT(去掉 -> 来源与文件同写一个不存在的格式、或同时缺格式,仍可读)
     if (!(FORMATS as readonly unknown[]).includes(o.format)) return false;
     formats.set(o.id, o.format);
-    if (o.currency === undefined) continue;
-    // MUTATION-ANCHOR: M-CUR-V4-VALUE(去掉 -> `explicit` / `true` / `STATED` 写进清单仍可读)
-    if (o.currency !== 'stated') return false;
-    if (!currencyFitsFormat(o.currency, o.format)) return false;
   }
   const paths = new Set<string>();
   // MUTATION-ANCHOR: M-CUR-V4-FILE-SOURCE(去掉 -> 文件挂到不存在或格式不同的来源仍可读)
@@ -92,6 +88,19 @@ export function statedManifestOk(m: { sources: unknown; files: unknown }): boole
       formats.has(o.source_id) &&
       formats.get(o.source_id) === o.format
     );
+  });
+}
+
+/**
+ * 版本 4 与版本 5 的加核:来源关联结构成立;来源上的现行口径取值只有 `stated` 一种合法写法,且与 `format` 的组合合法。
+ */
+export function statedManifestOk(m: { sources: unknown; files: unknown }): boolean {
+  if (!sourceLinksOk(m)) return false;
+  return (m.sources as Array<{ format?: unknown; currency?: unknown }>).every((o) => {
+    if (o.currency === undefined) return true;
+    // MUTATION-ANCHOR: M-CUR-V4-VALUE(去掉 -> `explicit` / `true` / `STATED` 写进清单仍可读)
+    if (o.currency !== 'stated') return false;
+    return currencyFitsFormat(o.currency, o.format);
   });
 }
 

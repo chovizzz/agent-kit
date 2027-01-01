@@ -71,6 +71,17 @@ describe('kw 错误出口:真实命令', () => {
   });
 });
 
+describe('kw --version 带路径参数', () => {
+  it.each([[['--version', '/elsewhere/zq']], [['/elsewhere/zq', '--version', '--json']]])(
+    '%j -> E_CONFIG,路径不出现在错误行',
+    async (argv) => {
+      const r = await cliEnv().run(argv);
+      expect([r.code, r.out]).toEqual([2, '']);
+      expect(r.err).toBe('error: E_CONFIG {"path":"argv","reason":"version_exclusive"}\n');
+    },
+  );
+});
+
 const ROOTS: ErrorRoots = {
   dataDir: '/srv/kw/data',
   storeRoot: '/srv/store',
@@ -123,6 +134,13 @@ describe('errorLine:归类', () => {
     expect(errorLine({ code: 'E_X', detail: d })).toBe(
       'error: E_X {"field":"sources[0].root","file":"revisions.json","over":false,"page":"pages/a.md","path":"storage.local.root","planned_chunks":3,"reason":"ancestor_writable"}\n',
     );
+  });
+
+  it('尾部里极多条重复路径也逐条归类,不因递归过深整份丢掉', () => {
+    const n = 20_000;
+    expect(detailOf({ path: '/srv/kw/data/'.repeat(n) })).toEqual({
+      path: `${'<data_dir>/'.repeat(n - 1)}<data_dir>`,
+    });
   });
 
   it('改名后撞在一起的键都留着,没改名的键不被盖掉', () => {
@@ -207,7 +225,37 @@ describe('errorLine:归类', () => {
   });
 });
 
+/** 把错误 detail 拼成 stderr 行的写法(只有 error-line.ts 可以有)。 */
+const RENDERS_DETAIL = new RegExp(
+  [
+    String.raw`(?:canonicalJson|JSON\.stringify)\([\w.?]*\.detail\b`,
+    // 模板串:`error: ${code}` 与 `error: E_XXX ${…}`
+    String.raw`error: (?:E_[A-Z_]+ )?\$\{`,
+    // 拼接:'error: ' + x、'error: E_XXX ' + x
+    String.raw`['"\x60]error: (?:E_[A-Z_]+ ?)?['"\x60]\s*(?:\+|\.concat\()`,
+  ].join('|'),
+);
+
 describe('漏网异常与集中一处', () => {
+  it('守护正则认得各种拼法,不误伤固定字面量行', () => {
+    for (const bad of [
+      'w(`error: ${e.code} x`)',
+      'w(`error: E_CONFIG ${canonicalJson(d)}\\n`)',
+      'w(canonicalJson(err.detail))',
+      'w(JSON.stringify(e.detail))',
+      "w('error: ' + e.code)",
+      "w('error: E_CONFIG ' + d)",
+      'w("error: E_CONFIG ".concat(d))',
+    ])
+      expect(RENDERS_DETAIL.test(bad), bad).toBe(true);
+    for (const ok of [
+      'w(\'error: E_REGISTRY {"reason":"result_io"}\\n\')',
+      "const t = { not_found: 'error: not found' };",
+      'w(JSON.stringify(report))',
+    ])
+      expect(RENDERS_DETAIL.test(ok), ok).toBe(false);
+  });
+
   it('M-ERRLINE-CRASH:未捕获异常 / 未处理拒绝只出固定一行,退出码 1', () => {
     const handlers = new Map<string, () => void>();
     const out: string[] = [];
@@ -231,7 +279,7 @@ describe('漏网异常与集中一处', () => {
     );
     const offenders = files.filter((f) => {
       const text = readFileSync(join(root, f), 'utf8');
-      return /canonicalJson\([\w.]*\.detail\b|error: \$\{/.test(text);
+      return RENDERS_DETAIL.test(text);
     });
     expect(offenders).toEqual(['cli/error-line.ts']);
     expect(readFileSync(join(root, 'cli/bin.ts'), 'utf8')).toContain('installCrashGuard({');
