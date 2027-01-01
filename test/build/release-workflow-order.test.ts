@@ -14,7 +14,9 @@ interface Step {
 }
 
 const PAYLOAD = /^(node scripts\/build-payload\.mjs|pnpm run build:payload)$/m;
+/** 发布流程必须一次跑完整套;ci.yml 按分片跑,分片齐不齐见 `ci-shards.test.ts` */
 const FULL_TEST = /^pnpm run test$/m;
+const SHARDED_TEST = /^pnpm run test --shard="\$SHARD\/\d+"$/m;
 const BUILD = /^pnpm run build$/m;
 
 /** 命令(不是步骤名)命中的步骤下标;必须恰一个,缺了或多了都算红 */
@@ -35,12 +37,12 @@ async function stepsOf(file: string, job: string): Promise<readonly Step[]> {
 
 describe('workflow 步骤顺序', () => {
   it.each([
-    ['release.yml', 'publish'],
-    ['ci.yml', 'verify'],
-  ])('%s:构建 → 生成 payload → 全量测试', async (file, job) => {
+    ['release.yml', 'publish', FULL_TEST],
+    ['ci.yml', 'tests', SHARDED_TEST],
+  ])('%s:构建 → 生成 payload → 全量测试', async (file, job, test) => {
     const steps = await stepsOf(file, job);
     const payload = only(steps, PAYLOAD);
     expect(only(steps, BUILD)).toBeLessThan(payload);
-    expect(payload).toBeLessThan(only(steps, FULL_TEST));
+    expect(payload).toBeLessThan(only(steps, test));
   });
 });

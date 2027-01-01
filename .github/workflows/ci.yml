@@ -16,10 +16,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 根 vitest 全量分片并行:放在 verify 里串行跑会在慢的 runner 上超过它的 30 分钟时限。每个测试文件恰好落在一片里(vitest `--shard`)。
+  # 本 job 不在合并规则的必需检查里,由 verify 的第一步把关;分片数与接线由 test/build/ci-shards.test.ts 钉住。
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build
+        run: pnpm run build
+
+      # 端到端用例(ED1)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git),测试前必须先生成。
+      - name: Build payload
+        run: pnpm run build:payload
+
+      - name: Test
+        # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          export KIT_TMP="$(mktemp -d "${RUNNER_TEMP}/kit-tmp.XXXXXX")"
+          chmod 700 "$KIT_TMP"
+          pnpm run test --shard="$SHARD/3"
+
+  # `always()`:tests 没有成功时本 job 也要真的跑起来并失败。缺省行为是跳过,而被跳过的必需检查在合并规则里算通过。
   verify:
+    needs: [tests]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: All test shards passed
+        env:
+          TESTS_RESULT: ${{ needs.tests.result }}
+        run: test "$TESTS_RESULT" = success
+
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -65,16 +116,9 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      # 端到端用例(ED1)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git),测试前必须先生成。
+      # 下面的 check 与验收脚本要读 payload/(构建产物,不进 git)
       - name: Build payload
         run: pnpm run build:payload
-
-      - name: Test
-        # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
-        run: |
-          export KIT_TMP="$(mktemp -d "${RUNNER_TEMP}/kit-tmp.XXXXXX")"
-          chmod 700 "$KIT_TMP"
-          pnpm run test
 
       # packages/kw 是独立工作区包(不进主包发布):根 tsc / vitest 的 include 不覆盖它,所以这里单独跑;
       # lint / format 由下面根的 `eslint .` / `prettier --check .` 覆盖。
