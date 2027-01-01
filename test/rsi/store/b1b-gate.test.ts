@@ -43,6 +43,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('相位常量 1(V1a 提相位 PR)、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b)等能力;当前相位无缺口(提相位后同样成立)', () => {
     expect(RSI_AUTO_PHASE).toBe(V1A);
     expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
+      // W10b M3(W0-53 占位):准入子步真调用 `stepAdmission`
+      'admission_wired',
       'audit_appender',
       'audit_compaction',
       'audit_sweep',

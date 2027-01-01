@@ -8758,6 +8758,18 @@ M3 负向用例:4.1 表的每一行一条;V1b 能力各剥离一项 → 拒、�
 
 M3 变异锚点:`OP_PHASE.admission` 改回 `V1a`;`D2B_GROWTH_OPS` 加 `admission`;`readers.admission()` 返回 `wired: true`;调用点移到 bootstrap 提前返回之后;`unchanged` 分支去掉 `discard`;拒绝后不再调用 `revokeAdmission`;`revokeAdmission` 去掉 `to === 'failed'` 断言;`maxUsedGeneration` 读失败改为 0;rearm 的 `<` 改 `<=`;静止时长改用游标里的 `mtime_ms`;rearm 去掉 `variant` 判据;`hookCanaryInstalled` 改为只看账本。
 
+**M3 实现登记(2027-01-01;只追加,上文不改)**:
+
+- 文件:铸造口 `src/rsi/personal/growth/admission-mint.ts`;固定顺序 `src/rsi/canary/admission-step.ts`;输入收集器 `src/rsi/canary/admission-inputs.ts`,生产只读来源 `src/rsi/assemble-admission.ts`;安装判据与 rearm 证据 `src/rsi/canary/hook-facts.ts`;`variantOf` 与重装提示 `src/rsi/auto/hook-action.ts`。两个准入写者在 `src/` 内的唯一引用是 `assemble-growth.ts` 的 `makeAdmissionSinkPort`。
+- 「不判定」的原因码:`admission_ledger_invalid`、`admission_stats_unreadable`、`admission_cursor_invalid`、`admission_post_marker_unreadable`。它们只进个人轮报告的 `denied`,不是稳定码。准入后多标记的起点 `decided_at` 缺失或不可解析按读失败处理。
+- 准入文件不合规时,收集器交出 `autoLoopEffective: false` 的输入,由写入函数报 `admission_file_unreadable`;铸造被拒的那一轮由 `revokeAdmission` 报同一个码。两者都不覆盖文件。
+- `hookCanaryInstalled` 为假时 `agentVersion` 一并按 `null` 交给判定:`planAdmission` 只在 arm 时看安装状态,只置假挡不住 `probing → admitted`。
+- 会话枚举只在计数库里有会话取回过标记时才做;枚举失败只让静止时长为 `null`,不阻止没有条目的 agent 开始探针。
+- `admission` 的 G9 为 on(冻结的 `OP_CHECK_PROFILE`),所以准入只在 L0 到期的轮次推进;撤销不受它限制。
+- 信息行 `RSI_AUTO_HOOKS_ACTION` 走 stderr(§20.3「顶层(0)」行的口径),只在目标文件存在时出现(没装 = 不提示)。
+- 4.6 未列出的第二处闸:`test/rsi/d2b/sink-recheck-arch.test.ts` 禁止受检函数之外直接调用 `writeRsiFileAtomic`,`revokeAdmission` 因此在那里按名登记,并由新增的 AST 检查要求它恰一处写、写前强制 `autoLoopEffective: false` 且断言全部变更为 `failed`。
+- `admission_wired` 置真;证据 `test/rsi/w10b-m3/admission-e2e.test.ts`(`assembleWorkerStage` + 真 `runWorker`,相位 2)。其余五键仍为假,`RSI_AUTO_PHASE` 仍为 1,所以生产行为不变。用例里会话文件放的是真 hint 的输出,标记由真 L0 写进计数库;agent 版本来自替身的版本命令出口,pi 会话行的形状取自 canary 扩展源码,**未经真机核对**。
+
 **5. M4:授予来源与授予路径证据(`grant_input_source`、`growth_guard`、`judge_source`)**
 
 假如只登记 M1–M3 的三个键,三项都为真时准入会完成,但候选仍停在 `shadow_to_canary` 的 G11:`readers.admission()` 恒 `wired: false`,`GrantInput` 与 `bodyOf` 在 `assemble-growth.ts` 恒 `null`(W0-43 第 23 条写明归 W10b)。能力闸也会在这种状态下放行相位 2;`grant_input_source` 把这条禁令落成闸。

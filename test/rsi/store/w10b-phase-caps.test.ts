@@ -1,7 +1,7 @@
 /**
  * W10b M0(W0-53 占位):V1b 的六项必备能力登记进能力闸。
- *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为六项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
- *  - 六项不在 V1a;契约生产集合与装配能力表两侧都为假;
+ *  - 生产集合下:相位 1 缺口为空(行为不变),相位 2 缺口恰为尚未置真的五项、`assertPhaseCaps` 抛、worker 个人步不 eligible;
+ *  - 六项不在 V1a;M3 起 `admission_wired` 在契约生产集合与装配能力表两侧都为真,其余五项两侧都为假;
  *  - 属性:缺口随相位单调不减;六项只在相位 ≥ 2 出现;越界 / 非整数相位的缺口是任一合法相位缺口的超集(默认拒绝)。
  * 键、数量与相位下标都用**字面量**写,不从被测表反推(否则表写错时期望值跟着错)。
  */
@@ -30,6 +30,14 @@ const V1B = [
   'growth_guard',
   'judge_source',
 ] as const;
+/** 尚未置真的五项(M3 起 `admission_wired` 为真);字面量 */
+const PENDING = [
+  'agent_version_source',
+  'pi_canary_variant',
+  'grant_input_source',
+  'growth_guard',
+  'judge_source',
+] as const;
 /** V1b 的相位下标(字面量;`RSI_AUTO_PHASE_ORDER[2]` 由第一条用例核对) */
 const V1B_PHASE = 2;
 const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
@@ -37,27 +45,31 @@ const LAST = RSI_AUTO_PHASE_ORDER.length - 1;
 const wiredArb = fc.subarray([...RSI_ASSEMBLY_CAPS]).map((a) => new Set<string>(a));
 const phaseArb = fc.integer({ min: 0, max: LAST });
 
-describe('w10b_v1b_caps_registered:六项登记为 V1b 必备,登记时为假', () => {
-  it('V1b 恰要求六项;V1a 不含任何一项;契约生产集合与装配能力表都没有它们', () => {
+describe('w10b_v1b_caps_registered:六项登记为 V1b 必备;只有 admission_wired 已置真', () => {
+  it('V1b 恰要求六项;V1a 不含任何一项;契约生产集合与装配能力表两侧一致:admission_wired 为真,其余五项为假', () => {
     expect(RSI_AUTO_PHASE_ORDER[V1B_PHASE]).toBe('V1b');
     expect([...RSI_PHASE_REQUIRES.V1b]).toEqual([...V1B]);
     for (const k of V1B) {
       expect([...RSI_ASSEMBLY_CAPS], k).toContain(k);
       expect([...RSI_V1A_CAPS] as string[], k).not.toContain(k);
+    }
+    expect(RSI_PRODUCTION_WIRED_CAPS.has('admission_wired')).toBe(true);
+    expect(PRODUCTION_CAPABILITY_TABLE.admission_wired).toBe(true);
+    for (const k of PENDING) {
       expect(RSI_PRODUCTION_WIRED_CAPS.has(k), k).toBe(false);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }
     expect(RSI_PHASE_REQUIRES.V1b.length).toBe(6);
     expect(RSI_ASSEMBLY_CAPS.length).toBe(24);
-    // V1a 的 18 项全为真:假的恰好只有这六项
-    expect(RSI_ASSEMBLY_CAPS.filter((k) => !PRODUCTION_CAPABILITY_TABLE[k])).toEqual([...V1B]);
+    // V1a 的 18 项全为真:假的恰好只有这五项
+    expect(RSI_ASSEMBLY_CAPS.filter((k) => !PRODUCTION_CAPABILITY_TABLE[k])).toEqual([...PENDING]);
   });
 
-  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为六项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
+  it('w10b_phase2_blocked_in_production:生产集合下相位 1 放行,相位 2 缺口恰为五项、assertPhaseCaps 抛且 missing 精确相等、worker 个人步不 eligible', () => {
     expect(missingPhaseCaps(1)).toEqual([]);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
     for (let p = V1B_PHASE; p <= LAST; p++) {
-      expect(missingPhaseCaps(p), String(p)).toEqual([...V1B]);
+      expect(missingPhaseCaps(p), String(p)).toEqual([...PENDING]);
       expect(assembleWorkerStage({ phase: p }).eligible(), String(p)).toBe(false);
     }
     let thrown: unknown;
@@ -67,7 +79,7 @@ describe('w10b_v1b_caps_registered:六项登记为 V1b 必备,登记时为假', 
       thrown = e;
     }
     expect(thrown).toBeInstanceOf(PhaseCapsMissingError);
-    expect((thrown as PhaseCapsMissingError).missing).toEqual([...V1B]);
+    expect((thrown as PhaseCapsMissingError).missing).toEqual([...PENDING]);
   });
 
   it('六项各缺一项都拦相位 2、不影响相位 1;六项齐全才放行(正向对照)', () => {

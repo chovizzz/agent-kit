@@ -6,7 +6,11 @@
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
-import { RSI_ASSEMBLY_CAPS, RSI_V1B_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
+import {
+  RSI_ASSEMBLY_CAPS,
+  RSI_PRODUCTION_WIRED_CAPS,
+  RSI_V1B_CAPS,
+} from '../../../src/contracts/rsi-phase-caps.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists } from '../../../src/io/read-fs.js';
 import { PERSONAL_REPO_REL } from '../../../src/rsi/personal/home-state.js';
@@ -184,6 +188,27 @@ describe('生产装配里的拒绝', () => {
       expect(await admissionText(w), k).toBe(before);
     }
     expect(exit.calls).toEqual([]);
+    // 正向对照:同一世界能力齐全时个人步会运行,也会改这个文件(探针窗口已过)
+    const full = await round(w, T + 8 * 24 * HOUR);
+    expect(full.rounds).toHaveLength(1);
+    expect(await piState(w)).toMatchObject({ state: 'failed', reason: 'probe_expired' });
+  });
+
+  it('e2e_production_set_reaches_admission:生产能力集合只补上尚未置真的五项 → 相位 2 下真的写出准入文件;只用生产集合 → 仍不运行', async () => {
+    const w = await ready('m3-e2e-prod-');
+    const closed = await round(w, T, { wired: RSI_PRODUCTION_WIRED_CAPS });
+    expect(closed.rounds).toEqual([]);
+    expect(await admissionText(w)).toBeNull();
+    const wired = new Set<string>([
+      ...RSI_PRODUCTION_WIRED_CAPS,
+      'agent_version_source',
+      'pi_canary_variant',
+      'grant_input_source',
+      'growth_guard',
+      'judge_source',
+    ]);
+    await round(w, T + 7 * HOUR, { wired });
+    expect(await piState(w)).toMatchObject({ state: 'probing', generation: 1 });
   });
 
   it('e2e_paused:暂停标记在场 → 不 arm', async () => {
