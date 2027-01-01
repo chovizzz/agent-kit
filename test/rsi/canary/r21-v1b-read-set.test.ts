@@ -72,7 +72,8 @@ async function observe(canary: boolean): Promise<{ out: string; paths: string[] 
       randomBytes: (k) => new Uint8Array(k).fill(7),
     },
   );
-  const paths = [...seen.paths].map((x) => x.replace(f.rsiDir, '<rsi>').replace(f.home, '<home>'));
+  // 两个世界的临时根目录名不同(且可能经 realpath 换了前缀):整段换成占位符
+  const paths = [...seen.paths].map((x) => x.replace(/^.*\/v1b-read-set-[^/]+/, '<root>'));
   return { out, paths };
 }
 
@@ -84,11 +85,11 @@ describe('hint --canary 读集合', () => {
     const added = canary.paths.filter((x) => !plain.paths.includes(x)).sort();
     expect(added).toEqual(
       [
-        '<home>/.local/state/agent-kit/rsi-personal/revocations.jsonl',
-        '<rsi>/AUTO_PAUSE',
-        '<rsi>/AUTO_PAUSE_BREAKER',
-        '<rsi>/canary-admission.json',
-        '<rsi>/canary.json',
+        '<root>/home/.local/state/agent-kit/rsi-personal/revocations.jsonl',
+        '<root>/repo/.state/rsi/AUTO_PAUSE',
+        '<root>/repo/.state/rsi/AUTO_PAUSE_BREAKER',
+        '<root>/repo/.state/rsi/canary-admission.json',
+        '<root>/repo/.state/rsi/canary.json',
       ].sort(),
     );
     // 不读私有仓库、不读信号库(普通与 --canary 都不读)
