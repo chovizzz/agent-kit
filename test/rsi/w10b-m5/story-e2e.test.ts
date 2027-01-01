@@ -3,12 +3,14 @@
  * 每轮记一行事实(故障、熔断、授予文件、两个候选的状态、状态视图、拒绝码、hint 给出了谁的正文),整条故事线一次比对。
  * 模块替身只记录,不改任何结论:增长步的拒绝码、shadow 计数、分析的请求与结论。
  */
+import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { BUILT_PHASE } from '../../../src/contracts/rsi.js';
 import type { CanaryDoc } from '../../../src/contracts/rsi-personal.js';
 import type { AnalysisOutcome, AnalysisRequest } from '../../../src/rsi/analysis/run.js';
+import { readText } from '../../../src/io/read-fs.js';
 import { makeViewRefresher } from '../../../src/rsi/assemble-view.js';
 import type { ShadowCounts } from '../../../src/rsi/personal/shadow-count.js';
 import { RUN_ID, type Ed1World } from '../d3d/ed1-fixture.js';
@@ -234,11 +236,15 @@ describe('一个候选', () => {
       { ...INJECTING, canary: 'first#4' },
       { ...INJECTING, canary: 'first#4' },
     ]);
-    // 九个会话里只有拿到标记的那几个进分组账的实验组,每个恰好一次
+    // 注入着的五轮各一行;暂停那轮记 excluded;没有确认那轮 hint 不进分组,没有行;最后一轮的会话在分析之后
     const last = analysesOf(e, RUN_ID).at(-1);
     expect(Date.parse(last?.req.windowStartIso as string)).toBe(T3);
     expect(last?.out).toMatchObject({
-      audit: { excluded_by_reason: { paused: 1 }, foreign_marker_sessions: 0 },
+      audit: {
+        ledger_assign_lines: 5,
+        excluded_by_reason: { paused: 1 },
+        foreign_marker_sessions: 0,
+      },
     });
   });
 });
@@ -281,15 +287,28 @@ describe('两个候选先后', () => {
     ]);
 
     const mine = analysesOf(e, SECOND_RUN).at(-1);
+    // 最后一行的会话还没被采集覆盖到,先不进分组统计
     expect(mine?.out).toMatchObject({
       audit: { ledger_assign_lines: 4, foreign_marker_sessions: 4, multi_marker_sessions: 0 },
-      analysis: { randomized: { treat: 4, control: 0 } },
+      analysis: { randomized: { treat: 3, control: 0 } },
     });
     const firsts = analysesOf(e, RUN_ID).at(-1);
     expect(firsts?.out).toMatchObject({
       audit: { foreign_marker_sessions: 0 },
       analysis: { randomized: { control: 0 } },
     });
+    // 分组账:候选一注入的 4 个会话、候选二注入的 5 个会话各一行,标记互不相同
+    const lines = (await readText(path.join(e.w.s.rsi, 'canary-ledger.jsonl')))
+      .trimEnd()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, string | null>)
+      .filter((l) => l['kind'] === 'assign');
+    const first = recordFrom(e, RUN_ID)?.id as string;
+    expect(lines.map((l) => [l['candidate_id'], l['arm']])).toEqual([
+      ...Array.from({ length: 4 }, () => [first, 'treat']),
+      ...Array.from({ length: 5 }, () => [second, 'treat']),
+    ]);
+    expect(new Set(lines.map((l) => l['marker'])).size).toBe(9);
   });
 
   it('e2e_story_expire_then_next:机器闲置 72 天(no_observation 静音,有了新会话就解除并重授)→ 候选二排队 → 候选一满 90 日到期,候选二接上', async () => {
@@ -298,17 +317,17 @@ describe('两个候选先后', () => {
     const rows: Row[] = [await turn(T3), await turn(T4)];
     let first = 1000;
     /** 先放一批会话再跑一轮:之后每轮都有 7 天内的观测 */
-    const busy = async (at: number, sessions = 2): Promise<void> => {
-      await observe(e, { first, fromMs: at - 3 * HOUR, sessions, hits: { Grep: 2 } });
+    const busy = async (at: number, sessions = 2, grep = 1): Promise<void> => {
+      await observe(e, { first, fromMs: at - 3 * HOUR, sessions, hits: { Grep: grep } });
       first += 100;
       rows.push(await turn(at));
     };
     const back = T3 + 72 * DAY;
-    await busy(back);
+    await busy(back, 20, 4); // 候选二的回放闸要有命中,且不能超过会话数的一半
     await busy(back + 7 * HOUR);
     await stageSecond(e);
     await busy(back + 14 * HOUR);
-    await busy(back + 21 * HOUR, 20);
+    await busy(back + 21 * HOUR, 20, 2);
     await busy(back + 28 * HOUR);
     for (const d of [79, 85, 90]) await busy(T3 + d * DAY);
     await busy(T3 + 90 * DAY + 7 * HOUR);
