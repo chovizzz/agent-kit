@@ -8583,7 +8583,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 **1. 能力登记(M0,已落地)**
 
 - `RSI_ASSEMBLY_CAPS` 追加 `admission_wired`、`agent_version_source`、`pi_canary_variant`(全集 21 项);`RSI_PHASE_REQUIRES.V1b` = 这三项(常量 `RSI_V1B_CAPS`);`RSI_V1A_CAPS` 不变(18 项)。生产能力表与 `RSI_PRODUCTION_WIRED_CAPS` 两侧都为假 / 不含。
-- **效果**:相位 1 的缺口仍为空,行为不变。相位 ≥ 2 在生产集合下缺口 = 这三项,`assembleWorkerStage().eligible()` 为假(此前为真,因为 V1b 没有必备能力)。
+- **效果**:相位 1 的缺口仍为空,行为不变。相位 ≥ 2 在生产集合下缺口 = 这三项,`assembleWorkerStage().eligible()` 为假(此前为真,因为 V1b 没有必备能力)。不 eligible 时整个个人步都不跑,**包括 S0 静音、回滚等减影响动作与 `safetyFallback`**(`worker.ts` 两个注入点共用 `eligible()`);所以相位误翻不是一个可以长期停留的状态,要改回相位或补齐能力。
 - **拦截点如实登记**:`assertPhaseCaps` 在 `src/` 内没有生产调用方,只在测试里调用。有人把相位常量误改成 2 时,运行期的拦截是 worker 个人步不 eligible 与读口 G1 拒绝,合并前的拦截是 `b1b-gate`、`c1b-assemble`、`w10b-phase-caps` 变红。**hint 不看能力表**,所以相位 2 的 hint 会进入 canary 判定;它只有在准入文件已存在时才会消费票或注入,而准入文件只由 M3 接线后的 worker 写。
 - **置真规则**:置真 = 同一个提交里同时改能力表、`RSI_PRODUCTION_WIRED_CAPS` 与钉住它们的测试。证据是接线测试(从生产装配入口跑到效果),不是常量自报。
   - `admission_wired`:不需要真机,由 M3 在接线完成、端到端测试为绿的提交里置真。
@@ -8609,7 +8609,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
   hint 与 worker 只经这一个组装函数取版本,`null` 的含义固定为「不符」:hint 不消费票、不注入,worker 不 arm。不叫 `resolveAgentVersion`(`src/signals/version.ts` 已有同名函数,用途是读会话文件里的版本)。
 
 - **解析共用**:`parseAgentVersionOutput` 与 `AgentVersionRunner` 移到该模块,`src/rsi/hooks/agent-version.ts` 改为从它引入并再导出,写闸的行为与 3 秒超时不变。放在 `src/rsi/hooks/**` 之外的原因:hint / worker / poke 的导入闭包不得含该目录(`a5-gate`),这一条继续成立。
-- **lint 授权**:`allowAgentProbe` 的授权清单追加恰好一个文件 `src/rsi/agent-version-source.ts`(及其测试);hint / worker / poke / doctor / update 直接 import `src/io/agent-probe.ts` 仍报错。要改的既有测试:`test/lint/violations.test.ts` 的「N1 订正 #3」用例(加新文件的放行与同目录近似文件名的拒绝);`a5-gate` 的闭包断言不改。
+- **lint 授权**:`allowAgentProbe` 的授权清单追加恰好一个文件 `src/rsi/agent-version-source.ts`(及其测试);hint / worker / poke / doctor / update 直接 import `src/io/agent-probe.ts` 仍报错。要改的既有测试:`test/lint/violations.test.ts` 的「N1 订正 #3」用例(加新文件的放行与同目录近似文件名的拒绝);`a5-gate` 的闭包断言不改;`a5-pi-version` 的「环境只有 PATH」真实子进程用例改为「恰为三项、无 HOME」;`w5-decide`、`w5-fixture`、`c2-hint-state`、`w5-hint-e2e`、`w10a-v1a-gaps` 中 hint 判定输入的 `agentVersion` 换成函数形状,断言不动;`v1-w5-mutation-table.ts` 里锚点 `i.agentVersion !== null &&` 随新写法等价迁移(同一条款、同一批应红用例,不删条目);`phase-seams` 钉着 `RunHintDeps` 的键集合,键名不变则不用改。
 - **形态 A(先做)**:受限子进程。沿用 `runAgentVersionCommand`:具名表(现恰为 `{pi}`)、PATH 查找、固定 `--version`、无 shell、cwd 固定 `/`、输出 ≤ 4 KiB、整段输出恰为一个 `X.Y.Z`。超时常量 `RSI_AGENT_VERSION_TIMEOUT_MS = 200`,**hint 与 worker 用同一个值**:worker 若更宽松,会 arm 出 hint 永远取不到版本、因而永远消费不掉的票。表外的 agent 不起进程,返回 `null`。
 - **子进程环境**:在 PATH 之外加两个固定常量 `KIT_AUTO_RSI=0`、`KIT_RSI_CHILD=1`,防止 agent 启动时加载 kit 扩展而回调 hint / poke 形成递归。其余变量(HOME、代理、agent 配置、密钥类)仍不传。这是对 §20.15-12「环境只有 PATH」的订正,前台写闸同样适用。
 - **hint 的取值时机**:惰性、每次调用至多一次,条件只写一份。`DecideInput.agentVersion` 由 `string | null` 改为 `() => Promise<string | null>`(由 hint 记忆化),只在 `canary-decide.ts` 的 `versionsMatch` 里调用,且排在 `shape_version` 比较之后;`hint.ts` 不再提前求值,也不另抄判定条件。由此,只有两处会起进程:第 2a 行遇到未过期的 `probing` 条目;第 4 行走到「准入未过」且条目为 `admitted`。普通 hint 与被第 1–3 行挡住的调用零子进程。取到之后、第一次写之前必须再查一次 `RSI_HINT_BUDGET_MS`,超时则不写票、不写账、不输出 canary 部分。
@@ -8639,6 +8639,7 @@ M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次�
   - 接口不存在、返回值形状不对或抛错 = 不是新会话。`session_start` 没有触发过 = 不是新会话。同一进程内切换到另一个会话时,两个标记都重新判定。
   - **依据等级:假设**。来自静态阅读 pi 1.10.0 随包文档,没有运行过;形状表的下限 1.5.0 是否有同样的接口未核。所以判不出时一律走 plain,并在真机核对后回填版本下限。
 - **置真前提**:`pi_canary_variant` 置真要有真机记录:新会话恰得到一个标记且会话文件里取得回;reload、resume、fork、继续、不落盘五种情形都没有新标记。没有记录只能合并代码,不能置真。核对时由操作者在场手工放置 canary 源码文件,不经 `rsi hooks`。
+- **取证用替身,不用真 kit**:真 kit 的 `--canary` 要相位 2 且准入条目已存在才会输出标记,而相位 2 又要本键先为真,用它取证会互相等待。做法同 §20.15-12 的日志 shim:PATH 最前面放一个名为 `agent-kit` 的替身脚本,记录每次调用的参数,对 `--canary` 每次返回一个不同的、形状合规的标记行,对其它调用返回空。证据 = 替身的调用记录加 pi 的会话文件。它证明的是 pi 的行为与扩展源码;kit 自己的输出由自动化测试证明,真标记走通整条链留待相位 2 的准入实测。
 - **证据等级**:形状表的 `evidence` 是整个形状一个值。`pi-2` 的 plain 与 `pi-1` 只差头部版本注释,沿用「实测运行」;canary 源码在真机核对前是假设。这段空档里它装不出去:`variantOf` 在相位 < V1b 恒为 `plain`(第 4.5 条),而相位 2 以真机记录为前置。
 - **其它 agent**:claude 的形状仍是「假设」、`agent_versions` 为 null,本块不改它的表、不写它;codex 的 `canary` 仍为 null。
 - **`PI_CODING_AGENT_DIR` 已设置**时 pi 从别处加载扩展,`rsi hooks` 照旧拒绝安装,M3 视为未安装。
@@ -8679,7 +8680,7 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
   2. 铸 pass。拒绝 → 走第 4 步。
   3. 有 pass → `stepAdmission`。返回 `unchanged` 时必须 `discard` 该 pass;返回 `blocked{growth_denied…}` 时走第 4 步。
   4. **只撤销**:`revokeAdmission(d, inputs)`(在 `admission-write.ts`,不带 pass)。它以 `autoLoopEffective: false` 调 `planAdmission`,并在写之前断言全部变更的 `to === 'failed'`,否则抛内部错误、零写入。理由:暂停或其它闸拒绝时,已准入的 agent 出现多标记仍要撤销;减影响的写不该被增影响闸挡住。它登记在 `growth-sinks-arch.test.ts` 的 `REDUCING_WRITERS`,经 `round.writeAdapter('safety_mute', …)` 写(与静音、移除 canary 同类:本身就是安全动作,不置脏);不用 `admission`,那是增影响写。调用前手里的 pass 必须已 `discard`。
-- **撤销的覆盖范围如实登记**:暂停、熔断、S0 有故障、自动循环关闭时,`growthStep` 仍会被调用,撤销照做。能力缺失(个人步整体不 eligible)、只拿到一把锁、update 占用、失锁、S1 / S2 提前结束时 `growthStep` 不运行,撤销顺延到下一轮;期间的保护是 hint 侧对暂停、撤销凭据与版本的独立检查,以及 S0 的静音。不为此另开第二个调用点。
+- **撤销的覆盖范围如实登记**:暂停、熔断、S0 有故障、自动循环关闭时,`growthStep` 仍会被调用,撤销照做。能力缺失(个人步整体不 eligible)、只拿到一把锁、update 占用、失锁、S1 / S2 提前结束时 `growthStep` 不运行,撤销顺延到下一轮;期间的保护是 hint 侧对暂停、撤销凭据与版本的独立检查,以及 S0 的静音(能力缺失时连 S0 也不跑,见第 1 条)。不为此另开第二个调用点。
 - 准入子步的普通拒绝不中断候选流程,只把原因码并入本轮报告的 `denied`(`op: 'admission'`);失锁与内部错误照旧上抛。
 
 **4.3 输入的来源(全部现读;「读失败」一列都不得换成默认值)**
@@ -8697,7 +8698,7 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
 | `hookCanaryInstalled`          | 只读出口 `src/io/hooks-read.ts`                                     | 假                                              |
 
 - 「本轮不判定」= 本轮既不调用 `stepAdmission` 也不调用 `revokeAdmission`(判定依据不可信,两个方向都不动),记原因码。已准入的 agent 此时仍受 hint 侧独立检查约束。「该 agent 的事实缺失」= `agents[agent]` 为 `undefined`,不影响另一个 agent。
-- **静止时长**:`.state/rsi/cursor.json` 的 `mtime_ms` 是上次扫描时的值,**不能**直接用 `now - mtime_ms`:扫描之后仍在写的会话会被算成已静止,从而误判 `admitted`。做法:本轮对该会话文件现场 `lstat`(路径经既有只读枚举得到,`session_ref` 由 `sessionRefFor` 对应),`size`、`mtimeMs`、`ino` 与游标条目逐项相等、条目是当前 epoch 且 `status === 'ok'`,才取 `quiet_minutes = floor((now - mtimeMs) / 60000)`。不相等 = 有尚未扫描的内容(其中可能还有第二个标记)= `null`;枚举不完整、文件不在、`mtimeMs` 晚于 `now` 也是 `null`。
+- **静止时长**:`.state/rsi/cursor.json` 的 `mtime_ms` 是上次扫描时的值,**不能**直接用 `now - mtime_ms`:扫描之后仍在写的会话会被算成已静止,从而误判 `admitted`。做法:本轮对该会话文件现场 `lstat`(路径经既有只读枚举得到,`session_ref` 由 `sessionRefFor` 对应,盐经 `src/signals/salt-read.ts` 的 `readSaltFile(io.stateDir)` 只读取得、不新建;取不到 = 全部 `null`),`size`、`mtimeMs`、`ino` 与游标条目逐项相等、条目是当前 epoch 且 `status === 'ok'`,才取 `quiet_minutes = floor((now - mtimeMs) / 60000)`。不相等 = 有尚未扫描的内容(其中可能还有第二个标记)= `null`;枚举不完整、文件不在、`mtimeMs` 晚于 `now` 也是 `null`。
 - **`hookCanaryInstalled` 的判据**:整文件型形状(pi)= 目标文件字节恰等于当前形状的 canary 源码;`PI_CODING_AGENT_DIR` 已设置 = 假。合并型形状(claude)首发恒假。没有 canary 变体 = 假。账本只用于 rearm,不作为「已安装」的证据。
 - 循环遍历准入文件支持的 agent(`AdmAgent`)并查形状表,不写死 `pi`;首发实际只有 pi 能满足条件。
 
