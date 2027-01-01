@@ -23,14 +23,8 @@ import { readLedger } from '../../../src/rsi/canary/ledger.js';
 import { makePermitPort } from '../../../src/rsi/canary/permit-read.js';
 import { rsiDir } from '../../../src/rsi/rsi-dir.js';
 import { personalRepoStore } from '../../../src/rsi/personal/candidate-repo.js';
-import type { RepoRead } from '../../../src/rsi/personal/candidate-ports.js';
 import { rsiAutoClear, type ClearDeps } from '../../../src/rsi/personal/clear.js';
-import {
-  commitPersonal,
-  openPersonalRepo,
-  readRecordedPersonalFiles,
-  TreeSpecError,
-} from '../../../src/rsi/personal/commit.js';
+import { TreeSpecError } from '../../../src/rsi/personal/commit.js';
 import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
 import {
   homeRevocationReader,
@@ -38,23 +32,17 @@ import {
   homeTxnStore,
   v1PayloadSync,
 } from '../../../src/rsi/personal/rollback-ports.js';
-import {
-  personalRepoRemoval,
-  recordedOwnerFp,
-  recordedShaReader,
-} from '../../../src/rsi/personal/rollback-repo.js';
+import { personalRepoRemoval, recordedShaReader } from '../../../src/rsi/personal/rollback-repo.js';
 import { readRevocations } from '../../../src/rsi/personal/home-state.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { MemStore } from '../personal/w3-fixture.js';
-import { rec, ID, SHA } from '../personal/transition-fixture.js';
+import { ID, SHA } from '../personal/transition-fixture.js';
 import {
-  BOOT_OPTS,
   git,
   makeWorld,
   NOW,
   repoDeps,
   slowTests,
-  spec,
   withLock,
   writeUserFile,
   type World,
@@ -62,94 +50,9 @@ import {
 import { BODY, POLICY, T0, adm, admitted, canaryDoc } from '../canary/w5-fixture.js';
 import { UNUSED_RECHECK, mintTestPass } from '../stage/growth-fixture.js';
 import { V1A, V1B } from './w7-fixture.js';
+import { RULE, canaryRec, runClear, setup, shadowRec } from './w7-clear-fixture.js';
 
 slowTests();
-
-const RULE = `rules/${ID}.md`;
-
-/** 建仓并提交:候选的权威记录 + 原子文件 + 一份无关的 rules/base.md */
-async function setup(w: World, record: PersonalLifecycleRecord): Promise<void> {
-  const r = await withLock(w, async (locks) => {
-    const open = await openPersonalRepo(repoDeps(w), locks, BOOT_OPTS);
-    if (open.kind !== 'ready') throw new Error('bootstrap');
-    return commitPersonal(
-      repoDeps(w),
-      locks,
-      spec('1', [
-        { path: 'rules/base.md', content: 'base\n' },
-        { path: RULE, content: 'candidate rule\n' },
-        {
-          path: `lifecycle/${ID}.json`,
-          content: canonicalJson(PersonalLifecycleRecordSchema.parse(record)),
-        },
-      ]),
-    );
-  });
-  if (r.status !== 'committed') throw new Error(`setup: ${JSON.stringify(r)}`);
-}
-
-const shadowRec = (): PersonalLifecycleRecord => rec('shadow');
-const canaryRec = (): PersonalLifecycleRecord =>
-  rec('canary', { deploy: { claude: 'injected', pi: 'none', codex: 'none' } });
-
-interface Run {
-  report: Awaited<ReturnType<typeof rsiAutoClear>>;
-  syncOrder: string[];
-}
-
-/** 持真 personal/lock 跑一次 clear;repo 依赖用 head.json 记录的 owner_repo_fp(缩减入口不依赖 `[rsi] repo`) */
-async function runClear(
-  w: World,
-  o: {
-    phase: number;
-    write: boolean;
-    recorded?: boolean;
-    onStep?: (s: string) => void;
-    /** 当前配置现算的仓库指纹(缺省 = head.json 记录的,即缩减入口口径) */
-    ownerRepoFp?: string;
-  },
-): Promise<Run> {
-  return withLock(w, async (locks, handle) => {
-    const fp = o.ownerRepoFp ?? (await recordedOwnerFp(w.h)) ?? w.ownerFp;
-    const deps = repoDeps(w, { ownerRepoFp: fp });
-    const syncOrder: string[] = [];
-    const d: ClearDeps = {
-      store: personalRepoStore(deps, locks),
-      revocations: homeRevocationReader(w.h),
-      locks,
-      txns: homeTxnStore(w.h),
-      revoker: homeRevocationWriter(w.h, () => handle.assertHeld()),
-      repo: personalRepoRemoval(deps, locks),
-      payload: v1PayloadSync(o.phase),
-      now: () => NOW,
-      phase: o.phase,
-      syncLock: {
-        withLock: async (fn) => {
-          syncOrder.push('sync');
-          return fn();
-        },
-      },
-      ...(o.onStep !== undefined ? { onStep: o.onStep } : {}),
-      ...(o.recorded === true
-        ? {
-            recordedSha: recordedShaReader(deps, locks),
-            recordedRecords: async (): Promise<RepoRead<PersonalLifecycleRecord[]>> => {
-              const r = await readRecordedPersonalFiles(deps, locks, ['lifecycle']);
-              if (r.status !== 'ok') return { kind: 'invalid', why: r.status };
-              return {
-                kind: 'ok',
-                head: r.head,
-                value: r.files.map((f) =>
-                  PersonalLifecycleRecordSchema.parse(JSON.parse(f.content)),
-                ),
-              };
-            },
-          }
-        : {}),
-    };
-    return { report: await rsiAutoClear(d, { write: o.write }), syncOrder };
-  });
-}
 
 const headRecord = (w: World): PersonalLifecycleRecord =>
   PersonalLifecycleRecordSchema.parse(JSON.parse(git(w, ['show', `HEAD:lifecycle/${ID}.json`])));
@@ -251,34 +154,6 @@ describe('R21-9.3a 人工分叉 / 属主变化下的撤销', () => {
     expect((await readRevocations(w.h)) as { value: unknown[] }).toMatchObject({
       value: [expect.anything()],
     }); // 不重复
-  });
-
-  it('R21-9.3a 分叉与属主变化都只推迟仓库部分:凭据照写;HEAD、索引、工作树原样', async () => {
-    for (const cause of ['diverged', 'owner_changed'] as const) {
-      const w = await makeWorld('w7-clear-93a-');
-      await setup(w, shadowRec());
-      if (cause === 'diverged') await writeUserFile(w, 'rules/base.md', 'user edit\n');
-      const snapshot = (): string[] => [
-        git(w, ['rev-parse', 'HEAD']),
-        git(w, ['ls-files', '--stage']),
-        git(w, ['status', '--porcelain']),
-      ];
-      const before = snapshot();
-      const { report } = await runClear(w, {
-        phase: V1A,
-        write: true,
-        recorded: true,
-        ...(cause === 'owner_changed' ? { ownerRepoFp: 'f'.repeat(16) } : {}),
-      });
-      expect(report.outcomes, cause).toMatchObject([
-        { status: 'revocation_complete', repoRemoval: 'deferred' },
-      ]);
-      expect(await readRevocations(w.h), cause).toMatchObject({
-        kind: 'ok',
-        value: [{ candidate_id: ID, content_sha256: SHA }],
-      });
-      expect(snapshot(), cause).toEqual(before);
-    }
   });
 
   it('diverged 且没有只读读取端口:候选枚举不到 → unavailable(fail-closed),不写凭据', async () => {

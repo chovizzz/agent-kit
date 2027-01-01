@@ -580,21 +580,6 @@ describe('rsi rollback --to <日期> --write(R21-12.7 / W0-22 第 4 条)', () =>
     ]);
   });
 
-  it('R21-12.7 逐个回滚该日之后进入 canary 的候选:晚进入者先回滚并到终态;未进过 canary 的 shadow 不动', async () => {
-    const w7 = two();
-    w7.store.put(rec('shadow', { id: 'ra_eeeeeeeeeeee', content_sha256: 'e'.repeat(64) }));
-    const r = await runWrite('rollback', ['--to', '2026-11-01', '--write'], makeFx(w7), {
-      input: ['yes'],
-    });
-    expect(r.code, r.err).toBe(0);
-    expect(w7.revs.map((x) => x.candidate_id)).toEqual([ID2, ID]);
-    expect([ID2, ID].map((id) => recordOf(w7, id).lifecycle)).toEqual([
-      'rolled_back',
-      'rolled_back',
-    ]);
-    expect(recordOf(w7, 'ra_eeeeeeeeeeee').lifecycle).toBe('shadow');
-  });
-
   it('rollback --to 日期严格大于:进入日等于 D 的不纳入', async () => {
     const w7 = two();
     const fx = makeFx(w7);

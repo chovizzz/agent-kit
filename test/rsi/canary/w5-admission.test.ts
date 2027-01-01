@@ -157,18 +157,6 @@ describe('判定 probing:admitted / failed / pending', () => {
       reason: null,
     });
   });
-  it('R21-6.5 准入两项都要实测:每个标记被 reader 取回、每会话只取回一个;任一项不成立都不 admitted', () => {
-    expect(stateOf(run({}))).toBe('admitted');
-    const notRetrieved = run({
-      markers: seen({ [M[0]]: [sessionOf(1)], [M[1]]: [sessionOf(2)] }),
-    });
-    expect(stateOf(notRetrieved)).not.toBe('admitted');
-    const firedTwice = run({ markers: seen({ ...ALL_SEEN, [M[0]]: [sessionOf(1, 0, 2)] }) });
-    expect(firedTwice.next.agents.claude).toMatchObject({
-      state: 'failed',
-      reason: 'multi_marker',
-    });
-  });
   it('静止恰好 60 分钟 → admitted;59 分钟 → 仍 probing', () => {
     expect(stateOf(run({ markers: seen({ ...ALL_SEEN, [M[2]]: [sessionOf(3, 60)] }) }))).toBe(
       'admitted',

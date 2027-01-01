@@ -8,13 +8,15 @@ import { PRODUCTION_SHAPES } from '../../../src/contracts/rsi-hooks.js';
 import type { CanaryAdmission, CanaryDoc } from '../../../src/contracts/rsi-personal.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
+import type { RsiCanaryLedgerLine } from '../../../src/contracts/rsi-personal.js';
+import { planAdmission, type MarkerSighting } from '../../../src/rsi/canary/admission-plan.js';
 import { runCanaryPart } from '../../../src/rsi/canary/canary-hint.js';
 import { canaryDocProblem, treatText } from '../../../src/rsi/canary/canary-doc.js';
 import { REVOCATIONS_REL } from '../../../src/rsi/canary/permit-read.js';
 import { cryptoBytes } from '../../../src/rsi/canary/rng.js';
 import { buildRsiPolicy, loadRsiConfig, policyFingerprint } from '../../../src/rsi/config.js';
 import { runHint, type RunHintDeps } from '../../../src/rsi/hint.js';
-import { g1, g2, runGates } from '../../../src/rsi/personal/gates.js';
+import { g1, g2, runGates, textSurfaces } from '../../../src/rsi/personal/gates.js';
 import { makeTickFx, type TickFx } from '../b5a-fixture.js';
 import { draftOf, goodFacts } from '../personal/w3-fixture.js';
 import {
@@ -190,6 +192,67 @@ describe('灰度 hint(经 runHint)', () => {
   });
 });
 
+describe('准入判据', () => {
+  it('R21-6.5 两项实测都成立才 admitted:每个标记被 reader 取回、每会话只取回一个', () => {
+    const markers = ['rsm_0000000000000001', 'rsm_0000000000000002', 'rsm_0000000000000003'];
+    const lines = markers.map((marker, i): RsiCanaryLedgerLine => ({
+      kind: 'assign',
+      at: `2026-11-10T0${i + 1}:00:00Z`,
+      agent: 'claude',
+      marker,
+      candidate_id: null,
+      arm: 'excluded',
+      reason: 'admission_probe',
+      p: 0,
+      background_fp: '0'.repeat(16),
+      background_fp_ex: '0'.repeat(16),
+      policy_fp: 'b'.repeat(64),
+      case_set_sha256: null,
+      overlaps_preset: false,
+      hint_version: 2,
+      probe_generation: 1,
+      probe_ticket: i + 1,
+    }));
+    // 取回视图:第 i 个标记在第 i 个会话里(静止 120 分钟);`distinct` = 该会话取回的不同标记数
+    const judge = (retrieved: number, distinct: number) =>
+      planAdmission({
+        now: new Date('2026-11-10T12:00:00Z'),
+        autoLoopEffective: true,
+        phase: 2,
+        autoPaused: false,
+        current: adm(
+          probing({ armed_at: '2026-11-10T00:00:00Z', probe_expires_at: '2026-11-17T00:00:00Z' }),
+        ),
+        agents: {
+          claude: {
+            hookCanaryInstalled: true,
+            shapeVersion: 'claude-1',
+            agentVersion: '2.1.0',
+            maxUsedGeneration: 0,
+          },
+          pi: undefined,
+        },
+        ledger: lines,
+        markers: (m): readonly MarkerSighting[] => {
+          const i = markers.indexOf(m);
+          return i < 0 || i >= retrieved
+            ? []
+            : [
+                {
+                  session_ref: `s_${'0'.repeat(15)}${i}`,
+                  distinct_markers: distinct,
+                  quiet_minutes: 120,
+                },
+              ];
+        },
+        postAdmissionMultiMarker: { claude: false, pi: false },
+      }).next.agents.claude;
+    expect(judge(3, 1)).toMatchObject({ state: 'admitted' });
+    expect(judge(2, 1)?.state ?? 'probing').toBe('probing');
+    expect(judge(3, 2)).toMatchObject({ state: 'failed', reason: 'multi_marker' });
+  });
+});
+
 describe('关联标记', () => {
   it('R21-6.3 两组同形标记行 ≤ 64 字节;treat 追加后恰好 1536 字节照常注入,正文再多 1 字节则不注入、不落账', async () => {
     const line = /^agent-kit RSI 关联标记: rsm_[0-9a-f]{16}$/;
@@ -227,6 +290,9 @@ describe('标记行与 G1 / G2', () => {
     const marker = `${RSI_MARK_PREFIX} rsm_0123456789abcdef`;
     const clean = draftOf({});
     expect(runGates(goodFacts(clean))).toEqual({ kind: 'green' });
+    for (const surface of textSurfaces(clean)) {
+      expect(surface.includes(RSI_MARK_PREFIX) || surface.includes(RSI_AUTO_LABEL)).toBe(false);
+    }
     const injected = treatText('rsm_0123456789abcdef', {
       content_sha12: 'a'.repeat(12),
       body: clean.atom.body.do,
