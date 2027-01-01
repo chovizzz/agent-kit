@@ -14,8 +14,13 @@ export const HUB_OWNER = Object.freeze({ kind: 'user', login: 'chovizzz' });
  */
 export const HUB_CAPABILITIES = Object.freeze(['external-tool', 'shell']);
 export const HUB_CLIENTS = Object.freeze(['claude']);
-/** 投稿目录里恰好这几个文件(§21.8 第 1 条;多一个、少一个都拒)。 */
-export const HUB_FILES = Object.freeze(['PROMOTION.json', 'SKILL.md', 'SOURCE.md', 'skill.json']);
+/** 缺省(namespace 已注册)投稿目录里恰好这几个文件(§21.8 第 7 条;多一个、少一个都拒)。 */
+export const HUB_UPDATE_FILES = Object.freeze(['SKILL.md', 'SOURCE.md', 'skill.json']);
+/** 显式首次注册时另带认领文件。 */
+export const HUB_FILES = Object.freeze(['PROMOTION.json', ...HUB_UPDATE_FILES]);
+/** @param {boolean} [firstRegistration] 只有恰为 `true` 才算首次注册 */
+export const hubFiles = (firstRegistration) =>
+  firstRegistration === true ? HUB_FILES : HUB_UPDATE_FILES;
 
 /** 两个权威来源,钉在这里:版本与字节认公共 npm,tag 与链接认项目仓库。scheme 与主机分开拼。 */
 export const HUB_REGISTRY_URL = ['https:', '', 'registry.npmjs.org', ''].join('/');
@@ -134,9 +139,9 @@ const jsonFile = (v) => Buffer.from(`${JSON.stringify(v, null, 2)}\n`, 'utf8');
 
 /**
  * 由已发布 tgz 生成投稿目录里的全部文件。`commit` 是该版本 tag 对应的仓库提交(40 位小写十六进制)。
- * @param {{ tgz: Uint8Array; version: string; commit: string }} input
+ * @param {{ tgz: Uint8Array; version: string; commit: string; firstRegistration?: boolean }} input
  */
-export function buildMaterial({ tgz, version, commit }) {
+export function buildMaterial({ tgz, version, commit, firstRegistration }) {
   assertReleaseVersion(version);
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new PackGateError('version:commit');
   const { skill, pkg } = readPublishedTgz(tgz);
@@ -169,11 +174,18 @@ export function buildMaterial({ tgz, version, commit }) {
     `4. 完整步骤见[安装说明「接入 Claude Code」](${base}/blob/${tag}/packages/kw/docs/INSTALL.md#接入-claude-code)。`,
     '',
   ].join('\n');
+  /** @type {[string, Buffer][]} */
+  const claim =
+    firstRegistration === true
+      ? [
+          [
+            'PROMOTION.json',
+            jsonFile({ schema: 'geoly.skills.promotion-file/1', claim_owner: HUB_OWNER }),
+          ],
+        ]
+      : [];
   return new Map([
-    [
-      'PROMOTION.json',
-      jsonFile({ schema: 'geoly.skills.promotion-file/1', claim_owner: HUB_OWNER }),
-    ],
+    ...claim,
     ['SKILL.md', Buffer.from(skill)],
     ['SOURCE.md', Buffer.from(source, 'utf8')],
     [
@@ -266,9 +278,11 @@ export function tagCommitFromLsRemote(text, version) {
  *     tagCommit: (version: string) => string | null;
  *   };
  *   rules: import('./pack-gate.mjs').ScanRules;
+ *   firstRegistration?: boolean;
  * }} input
  */
-export function checkMaterial({ files, tgz, version, registry, rules }) {
+export function checkMaterial({ files, tgz, version, registry, rules, firstRegistration }) {
+  const expected = hubFiles(firstRegistration);
   /** @type {string[]} */
   const problems = [];
   try {
@@ -289,8 +303,8 @@ export function checkMaterial({ files, tgz, version, registry, rules }) {
 
   // MUTATION-ANCHOR: M-DIST-HUB-FILE-SET(不核文件集合 -> 内部文档或配置实例混进投稿目录)
   for (const name of files.keys())
-    if (!HUB_FILES.includes(name)) problems.push(`files:extra:${name}`);
-  for (const name of HUB_FILES) if (!files.has(name)) problems.push(`files:missing:${name}`);
+    if (!expected.includes(name)) problems.push(`files:extra:${name}`);
+  for (const name of expected) if (!files.has(name)) problems.push(`files:missing:${name}`);
 
   // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(未核实的 tgz 也解包 -> 不可信字节进了解包器)
   if (verified) {
@@ -309,14 +323,22 @@ export function checkMaterial({ files, tgz, version, registry, rules }) {
   const promotion = parsed(files.get('PROMOTION.json'));
   problems.push(
     ...keyProblems('skill_json', parsed(files.get('skill.json')), SKILL_JSON_KEYS),
-    ...keyProblems('promotion', promotion, PROMOTION_KEYS),
-    ...keyProblems('claim_owner', isObj(promotion) ? promotion.claim_owner : null, OWNER_KEYS),
+    ...(expected.includes('PROMOTION.json')
+      ? [
+          ...keyProblems('promotion', promotion, PROMOTION_KEYS),
+          ...keyProblems(
+            'claim_owner',
+            isObj(promotion) ? promotion.claim_owner : null,
+            OWNER_KEYS,
+          ),
+        ]
+      : []),
   );
 
   // 其余文件逐字节等于由同一份 tgz 重新生成的结果
   if (verified && commit !== null) {
     try {
-      for (const [name, want] of buildMaterial({ tgz, version, commit })) {
+      for (const [name, want] of buildMaterial({ tgz, version, commit, firstRegistration })) {
         const got = files.get(name);
         if (got !== undefined && !want.equals(got)) problems.push(`content:${name}`);
       }

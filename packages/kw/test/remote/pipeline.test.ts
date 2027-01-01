@@ -32,7 +32,11 @@ type Spy = { order: string[]; requests: PublishRequest[]; extracts: number };
 
 async function machine(
   mem: RemoteMem,
-  o: { approvals?: unknown[]; hooks?: (h: RemoteBuildHooks) => RemoteBuildHooks } = {},
+  o: {
+    approvals?: unknown[];
+    hooks?: (h: RemoteBuildHooks) => RemoteBuildHooks;
+    onPut?: () => Promise<void>;
+  } = {},
 ) {
   const e = cliEnv();
   expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
@@ -52,7 +56,7 @@ async function machine(
   const env = storeEnv(e.host);
   const stateDir = `${cfg0.paths.data_dir}/state`;
   const mirror = { ...env, fs: e.host.fs, root: cfg0.storage.local.root };
-  const backend = mem.backend();
+  const backend = mem.backend(o.onPut === undefined ? {} : { onPut: o.onPut });
   const rd = {
     backend,
     openBackends: ['local', 'ssh'],
@@ -226,6 +230,21 @@ describe('远端构建全链路(测试装配开门)', () => {
     expect(err?.detail).toMatchObject({ reason: 'base_moved' });
     expect(err?.exitCode).toBe(7);
     expect(mem.view().history).toHaveLength(2);
+  });
+});
+
+describe('发布阶段的 E_BACKEND_IO', () => {
+  it('管线错误带 release_id 与封闭枚举的 reason', async () => {
+    const mem = new RemoteMem();
+    const a = await machine(mem, {
+      onPut: () => Promise.reject(new KwError('E_BACKEND_IO', { reason: 'throttled' })),
+    });
+    const err = await codeOf(runBuild(a.deps));
+    expect(err?.code).toBe('E_BACKEND_IO');
+    expect(err?.detail).toEqual({
+      release_id: a.spy.requests[0]?.rendered.release.release_id,
+      reason: 'throttled',
+    });
   });
 });
 

@@ -1,10 +1,11 @@
 // 上架材料的命令外壳:解析参数、读输入、生成或核对、打印结论。IO 全部经注入的端口,便于测试。
-// 用法:hub-material.mjs --tgz <路径> --version <版本> --out <目录> [--check]
+// 用法:hub-material.mjs --tgz <路径> --version <版本> --out <目录> [--check] [--first-registration]
+// `--first-registration` 只在 namespace 还没注册时给:多生成(并核对)认领文件 PROMOTION.json;缺省不带。
 // 退出码:0 通过;1 拒绝(不打印 PASS);2 参数错。生成前先在内存里核对,不通过就一个字节都不写。
 import {
-  HUB_FILES,
   buildMaterial,
   checkMaterial,
+  hubFiles,
   materialDir,
   publishedProblems,
 } from './hub-material.mjs';
@@ -28,10 +29,15 @@ export function runHubMaterial(argv, io) {
   /** @type {Map<string, string>} */
   const flags = new Map();
   let check = false;
+  let firstRegistration = false;
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--check' && !check) {
       check = true;
+      continue;
+    }
+    if (k === '--first-registration' && !firstRegistration) {
+      firstRegistration = true;
       continue;
     }
     const v = argv[++i];
@@ -58,7 +64,7 @@ export function runHubMaterial(argv, io) {
       tagCommit: once(io.registry.tagCommit),
     };
     const judge = (/** @type {Map<string, Uint8Array>} */ files) =>
-      checkMaterial({ files, tgz, version, registry, rules });
+      checkMaterial({ files, tgz, version, registry, rules, firstRegistration });
     if (!check) {
       if (io.listDir(dir) !== null) return fail(['out:exists']);
       // 先核「已发布且字节一致」,通过了才解包生成
@@ -66,7 +72,7 @@ export function runHubMaterial(argv, io) {
       if (unverified.length > 0) return fail(unverified);
       const commit = registry.tagCommit(version);
       if (commit === null) return fail(['version:tag_missing']);
-      const built = buildMaterial({ tgz, version, commit });
+      const built = buildMaterial({ tgz, version, commit, firstRegistration });
       const before = judge(built);
       if (!before.ok) return fail(before.problems);
       io.makeDir(dir);
@@ -78,9 +84,10 @@ export function runHubMaterial(argv, io) {
     if (odd.length > 0) return fail(odd);
     // 文件集合不对就停在这里:多出来的文件一个字节都不读
     const names = listed.map((e) => e.name);
+    const want = hubFiles(firstRegistration);
     const set = [
-      ...names.filter((n) => !HUB_FILES.includes(n)).map((n) => `files:extra:${n}`),
-      ...HUB_FILES.filter((n) => !names.includes(n)).map((n) => `files:missing:${n}`),
+      ...names.filter((n) => !want.includes(n)).map((n) => `files:extra:${n}`),
+      ...want.filter((n) => !names.includes(n)).map((n) => `files:missing:${n}`),
     ];
     if (set.length > 0) return fail(set);
     const r = judge(new Map(listed.map((e) => [e.name, io.readFile(`${dir}/${e.name}`)])));
@@ -104,6 +111,8 @@ function once(query) {
 
 /** @param {{ err: (line: string) => void }} io */
 function usage(io) {
-  io.err('hub-material: usage: --tgz <path> --version <v> --out <dir> [--check]');
+  io.err(
+    'hub-material: usage: --tgz <path> --version <v> --out <dir> [--check] [--first-registration]',
+  );
   return 2;
 }

@@ -8634,6 +8634,17 @@ M1 负向用例:解析器对空串 / 多行 / 前后缀 / 预发布 / 四段都�
 
 M1 变异锚点:解析正则放宽为子串匹配;`null` 改成空串或上次值;形态 A 的 worker 超时改 3000;`versionsMatch` 里把取版本移到形状比较之前;去掉记忆化;去掉取值后的预算复查;去掉 `KIT_RSI_CHILD`;组装处忽略选择常量;形态 B 的 hint 侧改为起子进程。
 
+**M1 实现登记(2027-01-01;只追加,上文不改)**:
+
+- 常量与缓存 schema 在 `src/contracts/rsi-agent-version.ts`;端口、解析、失败判定、形态选择、记忆化与 worker 每轮取值口在 `src/rsi/agent-version-source.ts`;形态 B 的读写在 `src/rsi/agent-version-cache.ts`(不引用探测出口,子进程由来源模块注入)。
+- 组装函数在 `{pathEnv, run?}` 之外追加可选的 `cache`:hint 给 `{role: 'hint', rsiDir, now}`,worker 给 `{role: 'worker', io, rsiDir, locks, now}`。形态 B 要用状态目录、时钟与两把锁,原签名给不出。形态 A 不使用它;形态 B 下漏给 = 恒 `null`,不退回子进程。
+- 共用的不只是解析函数:具名表检查与失败判定也只留一份(`probeAgentVersion`),写闸以 3 秒调用它。该函数只许来源模块与 `src/rsi/hooks/agent-version.ts` 引用,由架构测试钉住。
+- 解析函数沿用返回 `undefined` 的写法(既有用例钉着),端口层折成 `null`。
+- 缓存文件外层为 `{schema_version: 1, agents: {claude?, codex?, pi?}}`。采样前后各取一次二进制身份,不等则不写并返回 `null`;写失败或丢锁也返回 `null`(hint 看不到的版本,worker 不据此 arm)。取不到版本时不改已有缓存。已有文件不合规时按没有处理并重写。
+- worker 的取值口是 `makeRoundAgentVersions({source, active, canaryInstalled})`,每轮现建一个。`active` = 相位 ≥ V1b 且自动循环有效,由 M3 用与 `eligible()` 同一份相位算出。M1 不接 `stepAdmission`。
+- 取值后的预算复查就是 `canary-hint.ts` 里三个分支(探针 / 排除 / 随机)第一次写之前的既有检查:取版本发生在判定阶段,先于它们,所以没有另加一道。
+- 一次判定里条目状态唯一,第 2a 行要 `probing`、第 4 行要 `admitted`,按现有判定顺序不会两处都取;记忆化是对判定顺序日后变化的保护,仍由用例钉住。
+
 **3. M2:pi 的 canary 变体**
 
 - **argv**:`hint --agent <a> --canary`(3 个参数)仅在 `PRODUCTION_SHAPES[a].hint_format === null` 时合法,输出纯文本(计数行 + canary 部分,合计 ≤ `RSI_HINT_CANARY_TOTAL_MAX_BYTES`)。`hint_format` 非 null 的 agent 不带 `--format` 仍按参数错误处理;`pi` 带 `--format` 仍是参数错误。判据只看形状表,不写 agent 名。R21-6.2 / R21-6.11 的「纯文本模式(无 `--format`)不走本表」因此收窄为「普通调用不走本表」。这改变了 `--canary` 的协议,`CANARY_HINT_VERSION` 加一(1 → 2)。
@@ -8657,6 +8668,14 @@ M2 必过用例:去掉头部版本那一行后,`pi-2` 的 plain 与 `pi-1` 的 p
 M2 负向用例:`--agent claude --canary` 与 `--agent codex --canary` 空串、零写入;`--agent pi --format claude-json --canary` 空串;pi 的 `--canary` 在第 1–8 行各情形下与 claude 的判定、写入相同,只有输出外壳不同;合计超限 → 空串;源码在假宿主里跑:第二次 `before_agent_start` 不再调用、无会话文件 / 已有消息 / 接口缺失 / 接口抛错都改走 plain、调用抛错不外泄且不重试;文本改一个字而版本不变 → 钉死测试红;plain 安装不含 `--canary`,canary 安装不含普通 hint 与它并存的第二次注入。
 
 M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先调用后置标记;去掉持久文件判据;去掉已有消息判据;接口抛错时当作新会话;`shape_version` 保持 `pi-1`;`pi-2` 的 plain 在版本行之外改一个字节。
+
+**实现登记(M2;只增不改)**:`shape_version = pi-2`(两份源码的头部由同一常量拼出),`CANARY_HINT_VERSION = 2`,`pi_canary_variant` 仍为假、`variantOf` 生产缺省仍恒 `plain`、相位仍为 1。上文没有写到字段级的三处,实现按保守方向补足,**均未经真机核对**:
+
+- **消息条目**:`getEntries()` 里只有 `type` ∈ {`session`, `session_info`, `model_change`, `thinking_level_change`, `custom`} 的条目可以出现在「新会话」里;其余类型(含认不出的、非对象)一律按「已有消息」处理。
+- **至多一次**:扩展实例按会话文件记住已经调过 `--canary` 的会话(先记后调);没有消息落下就切走再切回、或同一会话再次 `session_start`,都不再调。
+- **提问时核对不上**:`before_agent_start` 的第二个参数取不到会话文件,或与判定时不一致(切换而没有 `session_start`),就改走一次 plain 调用(不带 `--canary`),该会话此后不再调 `--canary`。
+
+不带 `--canary` 的 `--agent pi --format <f>` 行为不变:上文「`pi` 带 `--format` 仍是参数错误」只指 `--canary` 调用(主代理裁定 2027-01-01)。
 
 **4. M3:准入接线**
 

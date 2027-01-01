@@ -1,6 +1,7 @@
 /**
  * KW7 不改主包发布面与五处冻结机制(CONTRACT §21.3)。
- * - M-DIST-MAIN-UNTOUCHED(门禁脚本部分,7a):`packages/kw/scripts/` 下的文件不引用主包发布面与冻结文件,不 import 包外模块;
+ * - M-DIST-MAIN-UNTOUCHED(门禁脚本部分,7a):`packages/kw/scripts/` 下的文件不提主包发布面与冻结字样;相对 import 不出
+ *   `packages/kw/scripts/`,裸说明符只许 `node:` 内置模块(另放行 `lib/pack-imports.mjs` 引 `typescript`);
  * - M-DIST-MAIN-DIFF-EMPTY:分支改动与主包发布面的交集判定(纯函数);真分支 diff 由验证作业跑 `main-diff-check.mjs`。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';

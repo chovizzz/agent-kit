@@ -1,5 +1,5 @@
 import type { BudgetVerdict, BuildOutcome } from '../budget/types.js';
-import type { KwErrorCode } from '../ports/errors.js';
+import type { KwErrorCode, BackendIoReason } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
 import type { Anchor, Key, Pointer, VerifiedRelease } from '../ports/release.js';
 import type { RenderedRelease, FactRecord } from '../render/types.js';
@@ -69,7 +69,13 @@ export type PublishOutcome =
       /** KW6 §20.1:`base_bound` 才带(封闭枚举);local 的回退拒绝不带。 */
       reason?: 'base_moved' | 'stale_key';
     }
-  | { kind: 'aborted'; release_id: string; code: KwErrorCode };
+  | {
+      kind: 'aborted';
+      release_id: string;
+      code: KwErrorCode;
+      /** 只在 `E_BACKEND_IO` 时带(封闭枚举);其他错误码没有这个键。 */
+      reason?: BackendIoReason;
+    };
 
 export interface Publisher {
   publish(req: PublishRequest): Promise<PublishOutcome>;

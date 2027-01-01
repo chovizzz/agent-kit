@@ -1,7 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Format, Manifest, SourceCurrency } from '../../src/ports/types.js';
-import { currencyDrift, currencyOf, manifestVersionFor } from '../../src/source/currency.js';
+import {
+  currencyDrift,
+  currencyOf,
+  manifestVersionFor,
+  sourceLinksOk,
+  statedManifestOk,
+} from '../../src/source/currency.js';
 import {
   buildManifest,
   manifestDigest,
@@ -21,6 +27,7 @@ import {
 import { codeOf } from '../helpers/cfg-env.js';
 import { resealWith } from '../helpers/contract-fixtures.js';
 import { holds } from '../helpers/prop.js';
+import { statedManifestOkFrozen } from '../helpers/stated-manifest.frozen.js';
 import { makeWorld } from '../helpers/world.js';
 import type { World } from '../helpers/world.js';
 
@@ -374,5 +381,44 @@ describe('属性(fast-check)', () => {
     );
     expect(seen.v4).toBeGreaterThan(10);
     expect(seen.old).toBeGreaterThan(5);
+  });
+});
+
+describe('来源关联结构校验提取前后同判', () => {
+  const pick = <T>(...xs: T[]) => fc.constantFrom(...xs);
+  const row = (o: Record<string, fc.Arbitrary<unknown>>) =>
+    fc.oneof(
+      { weight: 10, arbitrary: fc.record(o) },
+      { weight: 2, arbitrary: fc.record(o, { requiredKeys: [] }) },
+      { weight: 1, arbitrary: pick<unknown>(null, 'x', 1) },
+    );
+  // 偏向合法取值,让「整体成立且带文件」的样本够多
+  const often = (main: unknown[], rare: unknown[]) =>
+    fc.oneof({ weight: 8, arbitrary: pick(...main) }, { weight: 1, arbitrary: pick(...rare) });
+  const id = often(['a', 'b'], [1]);
+  const format = often(['markdown'], ['text', 'json', 'csv', 'pdf']);
+  const currency = often([undefined, 'stated'], ['explicit', true]);
+  const sources = fc.array(row({ id, format, currency }), { maxLength: 3 });
+  const files = fc.array(row({ path: pick<unknown>('p', 'q', 2), source_id: id, format }), {
+    maxLength: 3,
+  });
+
+  it('任意来源 / 文件组合:与冻结副本逐例同判;结构不成立时整体必不成立', async () => {
+    let yes = 0;
+    await holds(
+      fc.property(
+        fc.oneof({ weight: 9, arbitrary: sources }, { weight: 1, arbitrary: pick(null, {}) }),
+        fc.oneof({ weight: 9, arbitrary: files }, { weight: 1, arbitrary: pick(null, {}) }),
+        (s, f) => {
+          const m = { sources: s, files: f };
+          const got = statedManifestOk(m);
+          if (got && Array.isArray(f) && f.length > 0) yes++;
+          expect(got).toBe(statedManifestOkFrozen(m));
+          if (!sourceLinksOk(m)) expect(got).toBe(false);
+        },
+      ),
+      { numRuns: 3000 },
+    );
+    expect(yes).toBeGreaterThan(20);
   });
 });
