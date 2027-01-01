@@ -69,7 +69,7 @@ function deps(f: TickFx): RunHintDeps {
     clockMs: () => 0,
     phase: 2,
     home: f.home,
-    agentVersion: () => '2.1.0',
+    agentVersion: async () => '2.1.0',
     random: () => 0.1,
     randomBytes: (k) => new Uint8Array(k).fill(7),
   };

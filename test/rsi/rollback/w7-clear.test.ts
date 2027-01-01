@@ -334,7 +334,7 @@ describe('R21-9.5 验收①④:对账(原仓库恢复、配置重新启用后)',
       phase: V1B,
       policyFp: POLICY,
       shapeVersion: 'claude-1',
-      agentVersion: '2.1.0',
+      agentVersion: async () => '2.1.0',
       nowMs: T0,
       port: makePermitPort(rsi, w.home),
     });

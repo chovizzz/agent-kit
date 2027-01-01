@@ -160,17 +160,28 @@ describe('真实子进程出口 runAgentVersionCommand(假 pi 脚本)', () => {
     }
   });
 
-  it('argv 恰为 [--version]、环境只有 PATH(无 HOME)、cwd 为 /、stdin 关闭:脚本逐项自检,全对才打印版本', async () => {
+  it('argv 恰为 [--version]、环境恰为三项(PATH + 两个固定常量,无 HOME)、cwd 为 /、stdin 关闭:脚本逐项自检,全对才打印版本', async () => {
     const hx = await makeHx('a5-piver-real-');
     const bin = await fakePi(
       hx,
-      '[ "$#" = 1 ] && [ "$1" = "--version" ] && [ -z "${HOME:-}" ] && [ -z "${HTTPS_PROXY:-}" ] && [ "$(pwd)" = / ] && echo 1.5.0 || exit 9',
+      '[ "$#" = 1 ] && [ "$1" = "--version" ] && [ -z "${HOME:-}" ] && [ -z "${HTTPS_PROXY:-}" ] && [ "${KIT_AUTO_RSI:-}" = 0 ] && [ "${KIT_RSI_CHILD:-}" = 1 ] && [ "$(pwd)" = / ] && echo 1.5.0 || exit 9',
     );
     // 即便调用方进程环境里有 HOME / 代理变量,也到不了子进程(这里的 vitest 进程自己就有 HOME)
     const r = runAgentVersionCommand('pi', { pathEnv: bin });
     expect(r.status, r.stderr).toBe(0);
     expect(parseAgentVersionOutput(r.stdout)).toBe('1.5.0');
     expect(makeAgentVersionProbe(bin)('pi')).toBe('1.5.0');
+    // 键集合恰为三项:子进程把自己的环境整份打印出来;滤掉 sh 启动时自己设的变量(以及 macOS 系统库注入的一项)
+    const dump = await fakePi(hx, 'exec /usr/bin/env', 'bin-env');
+    const e = runAgentVersionCommand('pi', { pathEnv: dump });
+    expect(e.status, e.stderr).toBe(0);
+    const own = ['PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'];
+    const seen = e.stdout
+      .trimEnd()
+      .split('\n')
+      .filter((l) => !own.includes(l.slice(0, l.indexOf('='))))
+      .sort();
+    expect(seen).toEqual(['KIT_AUTO_RSI=0', 'KIT_RSI_CHILD=1', `PATH=${dump}`]);
   });
 
   it('退出非 0 / 输出垃圾 / 找不到命令 / 超时 → undefined;超时按设定的时限杀掉', async () => {
