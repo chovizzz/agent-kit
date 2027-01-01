@@ -5,7 +5,7 @@
  *  - G6:`rescanRequired` = 本轮 L0 到期;重扫 / 扫描证据只读 {@link RoundFacts}(装配在 S2P 记录,带 `roundId`),`roundId !== round.id` = 未做;
  *  - G7:`capabilityReady` = `wired` 含 `purge_personal_rewrite`;`journalPresent` 由事实源现读;
  *  - G8:现读最新权威记录后经 `checkJudgeGrowth`(`JudgeGrowthSlot.check` 的运行期包装);
- *  - G11:`admission` 恒 `wired:false`(W10b 前);extra:`bootstrap` / `candidate_create` 经 `CreationExtra`;D2 S1-b 起候选类 op(`shadow_to_canary` / `grant` / `deploy_inject`)经注入的 `candidateExtra`(缺 = `creation_unready`),其余(`admission`)一律 `creation_unready`。
+ *  - G11:`admission` 由事实源现读准入文件与版本(W0-53 第 5 条;真实映射在 `grant-source.ts`),缺来源 = `wired:false`;extra:`bootstrap` / `candidate_create` 经 `CreationExtra`;D2 S1-b 起候选类 op(`shadow_to_canary` / `grant` / `deploy_inject`)经注入的 `candidateExtra`(缺 = `creation_unready`),其余(`admission`)一律 `creation_unready`。
  * 读口抛错由 `evaluateGrowth` 收敛成各项的 fail-closed 码(`CHECK_FAILURE_CODE`);本文件不吞错。
  */
 import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
@@ -67,6 +67,8 @@ export interface GrowthReaderSources {
   readonly extra: CreationExtra;
   /** D2 S1-b:候选类 op(`shadow_to_canary` / `grant` / `deploy_inject`)的 D 专属列;缺 = 这些 op 的 extra 位恒 `creation_unready`(fail-closed) */
   readonly candidateExtra?: CandidateExtra;
+  /** G11 的准入事实(候选类 op 才读);缺 = 未接线(`wired:false`) */
+  admission?(): Promise<AdmissionFact>;
   externalVeto(op: GrowthOp): Promise<VetoFact>;
   /** 两把锁 `assertHeld`(任一丢失抛对应的失锁错误) */
   locks(): Promise<void>;
@@ -120,7 +122,10 @@ export function makeGrowthReaders(src: GrowthReaderSources): GrowthReaders {
     },
     locks: () => src.locks(),
     async admission(): Promise<AdmissionFact> {
-      return { wired: false, effective: false, versionsMatch: false };
+      if (src.admission === undefined) {
+        return { wired: false, effective: false, versionsMatch: false };
+      }
+      return src.admission();
     },
     async extra(round: BothRound, req: GrowthReq): Promise<CheckResult<ExtraDeny>> {
       if (req.op === 'bootstrap' || req.op === 'candidate_create') return src.extra.check(round);
