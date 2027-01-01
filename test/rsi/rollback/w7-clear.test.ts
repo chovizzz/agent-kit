@@ -100,10 +100,17 @@ interface Run {
 /** 持真 personal/lock 跑一次 clear;repo 依赖用 head.json 记录的 owner_repo_fp(缩减入口不依赖 `[rsi] repo`) */
 async function runClear(
   w: World,
-  o: { phase: number; write: boolean; recorded?: boolean; onStep?: (s: string) => void },
+  o: {
+    phase: number;
+    write: boolean;
+    recorded?: boolean;
+    onStep?: (s: string) => void;
+    /** 当前配置现算的仓库指纹(缺省 = head.json 记录的,即缩减入口口径) */
+    ownerRepoFp?: string;
+  },
 ): Promise<Run> {
   return withLock(w, async (locks, handle) => {
-    const fp = (await recordedOwnerFp(w.h)) ?? w.ownerFp;
+    const fp = o.ownerRepoFp ?? (await recordedOwnerFp(w.h)) ?? w.ownerFp;
     const deps = repoDeps(w, { ownerRepoFp: fp });
     const syncOrder: string[] = [];
     const d: ClearDeps = {
@@ -244,6 +251,34 @@ describe('R21-9.3a 人工分叉 / 属主变化下的撤销', () => {
     expect((await readRevocations(w.h)) as { value: unknown[] }).toMatchObject({
       value: [expect.anything()],
     }); // 不重复
+  });
+
+  it('R21-9.3a 分叉与属主变化都只推迟仓库部分:凭据照写;HEAD、索引、工作树原样', async () => {
+    for (const cause of ['diverged', 'owner_changed'] as const) {
+      const w = await makeWorld('w7-clear-93a-');
+      await setup(w, shadowRec());
+      if (cause === 'diverged') await writeUserFile(w, 'rules/base.md', 'user edit\n');
+      const snapshot = (): string[] => [
+        git(w, ['rev-parse', 'HEAD']),
+        git(w, ['ls-files', '--stage']),
+        git(w, ['status', '--porcelain']),
+      ];
+      const before = snapshot();
+      const { report } = await runClear(w, {
+        phase: V1A,
+        write: true,
+        recorded: true,
+        ...(cause === 'owner_changed' ? { ownerRepoFp: 'f'.repeat(16) } : {}),
+      });
+      expect(report.outcomes, cause).toMatchObject([
+        { status: 'revocation_complete', repoRemoval: 'deferred' },
+      ]);
+      expect(await readRevocations(w.h), cause).toMatchObject({
+        kind: 'ok',
+        value: [{ candidate_id: ID, content_sha256: SHA }],
+      });
+      expect(snapshot(), cause).toEqual(before);
+    }
   });
 
   it('diverged 且没有只读读取端口:候选枚举不到 → unavailable(fail-closed),不写凭据', async () => {

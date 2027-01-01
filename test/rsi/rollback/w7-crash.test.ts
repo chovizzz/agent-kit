@@ -113,6 +113,23 @@ describe('R21-9.6 崩溃矩阵:每个命名步骤点崩一次 → 续做', () =>
     expectFinal(w, `${first} / ${second}`);
   });
 
+  it('R21-9.6 四个子状态各崩一次、续做时在下一子状态再崩一次 → 第三次续做仍到终态', async () => {
+    for (const [first, second] of [
+      ['journal:rollback_requested', 'journal:injection_disabled'],
+      ['journal:injection_disabled', 'journal:static_removal_pending'],
+      ['journal:static_removal_pending', 'journal:rollback_complete'],
+      ['journal:rollback_complete', 'before:journal_remove'],
+    ] as const) {
+      const w = world7();
+      w.crashAt(first);
+      await expect(startRollback(w.d, harmReq()), first).rejects.toBeInstanceOf(Crash);
+      w.crashAt(second);
+      await expect(resumeAll(w.d), second).rejects.toBeInstanceOf(Crash);
+      await resumeAll(w.d);
+      expectFinal(w, `${first} / ${second}`);
+    }
+  });
+
   it('journal 落盘之前崩溃:没有任何影响被改动(无凭据、记录不动、无仓库操作)', async () => {
     const w = world7();
     w.crashAt('before:journal_requested');

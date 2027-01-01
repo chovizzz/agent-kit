@@ -129,6 +129,12 @@ describe('runS1', () => {
     }
   });
 
+  it('R21-9.3a 分叉解除后的持锁轮:被推迟的回滚续做排在终态效果与撤销对账之前', async () => {
+    const { p, calls } = ports({ repo: { kind: 'judged', judgement: 'at_record' } });
+    await runS1({ recovery: p, budget: await budgetOf() });
+    expect(calls).toEqual(['repo', 'flags', 'resume', 'effects', 'reconcile']);
+  });
+
   it('仓库 invalid → 不在 S1 里 trip(预算每轮 ≤1),而是返回 tripReasons 并入 S2P 的单次 trip', async () => {
     const { p } = ports({ repo: { kind: 'invalid' } });
     const r = await runS1({ recovery: p, budget: await budgetOf() });

@@ -217,7 +217,7 @@ describe('第 4 / 3 行:排除与不伪造', () => {
       });
     }
   });
-  it('撤销凭据落盘后的下一次 hint 即停注入(excluded/revoked),不等 worker', async () => {
+  it('R21-6.10 撤销凭据落盘后的下一次 hint 即停注入(excluded/revoked),不等 worker', async () => {
     const f = await world('w5-e2e-revoked-');
     await seedCanary(f);
     const file = path.join(f.home, ...REVOCATIONS_REL.split('/'));
@@ -227,7 +227,7 @@ describe('第 4 / 3 行:排除与不伪造', () => {
     expect(c.includes(MARK)).toBe(false);
     expect((await ledger(f))[0]).toMatchObject({ arm: 'excluded', reason: 'revoked' });
   });
-  it('策略指纹不符(canary.json 的 policy_fp 与现算不等)→ excluded/policy_mismatch', async () => {
+  it('R21-6.10 策略指纹不符(canary.json 的 policy_fp 与现算不等)→ excluded/policy_mismatch', async () => {
     const f = await world('w5-e2e-policy-');
     await seedCanary(f, { doc: { policy_fp: 'c'.repeat(64) } });
     await runHint(ARGV, deps(f));

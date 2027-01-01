@@ -580,6 +580,35 @@ describe('rsi rollback --to <日期> --write(R21-12.7 / W0-22 第 4 条)', () =>
     ]);
   });
 
+  it('R21-12.7 canary 及更后状态(adopted / stable)按进入 canary 的逆序逐个回滚;shadow 不动', async () => {
+    const w7 = world7({ record: null });
+    const on = (day: string) => [entry(1), entry(2, 'canary', `2026-11-${day}T00:00:00Z`)];
+    const put = (hex: string, lifecycle: 'canary' | 'adopted' | 'stable', day: string): void =>
+      w7.store.put(
+        rec(lifecycle, {
+          id: `ra_${hex.repeat(12)}`,
+          content_sha256: hex.repeat(64),
+          target_paths: [`rules/ra_${hex.repeat(12)}.md`],
+          transitions: on(day),
+        }),
+      );
+    put('b', 'canary', '03');
+    put('c', 'stable', '05');
+    put('d', 'adopted', '04');
+    w7.store.put(rec('shadow', { id: 'ra_eeeeeeeeeeee', content_sha256: 'e'.repeat(64) }));
+    const r = await runWrite('rollback', ['--to', '2026-11-01', '--write'], makeFx(w7), {
+      input: ['yes'],
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(w7.revs.map((x) => x.candidate_id)).toEqual(
+      ['c', 'd', 'b'].map((h) => `ra_${h.repeat(12)}`),
+    );
+    for (const h of ['b', 'c', 'd']) {
+      expect(recordOf(w7, `ra_${h.repeat(12)}`).lifecycle, h).toBe('rolled_back');
+    }
+    expect(recordOf(w7, 'ra_eeeeeeeeeeee').lifecycle).toBe('shadow');
+  });
+
   it('rollback --to 日期严格大于:进入日等于 D 的不纳入', async () => {
     const w7 = two();
     const fx = makeFx(w7);
