@@ -241,8 +241,10 @@ export function recheckProblems(
         out.push(
           `${name}:writeRsiFileAtomic 被引用但不是直接调用(别名 / 传参 / .call):${par.getText(sf).slice(0, 40)}`,
         );
-      } else if (!insideFn(n) && !reducing.includes(topFnOf(n))) {
-        out.push(`${name}:受检函数之外直接调用 writeRsiFileAtomic(无复核回调的写路径)`);
+      } else if (!insideFn(n)) {
+        if (!reducing.includes(topFnOf(n))) {
+          out.push(`${name}:受检函数之外直接调用 writeRsiFileAtomic(无复核回调的写路径)`);
+        }
       } else {
         checkCall(par);
       }

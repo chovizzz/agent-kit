@@ -1,0 +1,188 @@
+/**
+ * W10b M3 端到端(W0-53 第 4 条末):从生产装配入口 `assembleWorkerStage` + 真 `runWorker` 跑到 `canary-admission.json`。
+ * 世界:假 HOME、没有私有仓库、没有暂存提案;agent 版本来自替身的版本命令出口(不起任何子进程)。
+ * 唯一由夹具代做的一步是「会话取回标记」(见 `world.ts` 的 `retrieve`)。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
+import { RSI_ASSEMBLY_CAPS, RSI_V1B_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
+import { canonicalJson } from '../../../src/io/canonical-json.js';
+import { exists } from '../../../src/io/read-fs.js';
+import { PERSONAL_REPO_REL } from '../../../src/rsi/personal/home-state.js';
+import type { A4World } from '../a4-fixture.js';
+import { adm } from '../canary/w5-fixture.js';
+import { put } from '../services-fixture.js';
+import { PI, PI_VERSION, piProbing } from './fixture.js';
+import {
+  HOUR,
+  admissionText,
+  hintMarker,
+  hooksCmd,
+  makeAutoWorld,
+  piSession,
+  piSource,
+  piState,
+  putAdmission,
+  putPi,
+  retrieve,
+  round,
+} from './world.js';
+
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
+
+const exit = vi.hoisted(() => ({ calls: [] as string[], stdout: '1.5.0\n' }));
+vi.mock('../../../src/io/agent-probe.js', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runAgentVersionCommand: (agent: string) => {
+    exit.calls.push(agent);
+    return { status: 0, signal: null, stdout: exit.stdout, stderr: '', timedOut: false };
+  },
+}));
+beforeEach(() => {
+  exit.calls.length = 0;
+  exit.stdout = `${PI_VERSION}\n`;
+});
+afterEach(() => vi.unstubAllEnvs());
+
+const T = Date.parse('2026-11-10T12:00:00.000Z');
+const INSTALL = ['--install', '--agent', 'pi', '--write'];
+const UNINSTALL = ['--uninstall', '--agent', 'pi', '--write'];
+
+const noRepo = async (w: A4World): Promise<boolean> =>
+  !(await exists(`${w.s.f.home}/${PERSONAL_REPO_REL}`));
+
+/** 装好 canary 变体 → 一轮 worker 置 probing → 3 次真 hint 各消费一张票 → 3 个会话 → 第二轮(L0 把会话扫进游标与计数库) */
+async function probed(prefix: string) {
+  const w = await makeAutoWorld(prefix);
+  const inst = await hooksCmd(w, INSTALL, { nowMs: T - HOUR });
+  expect(inst.code, inst.err).toBe(0);
+  expect(inst.out).toContain('variant=canary');
+  const r1 = await round(w, T);
+  expect(r1.rounds).toHaveLength(1);
+  expect(await piState(w)).toMatchObject({
+    state: 'probing',
+    generation: 1,
+    shape_version: PI.shape_version,
+    agent_version: PI_VERSION,
+  });
+  expect(exit.calls).toEqual(['pi']);
+  const got: (readonly [string, string])[] = [];
+  for (const n of [1, 2, 3]) {
+    const m = await hintMarker(w, T + n * 600_000, n);
+    if (m === null) throw new Error(`第 ${n} 次 hint 没有给出标记`);
+    got.push([await piSession(w, n, T + 40 * 60_000), m]);
+  }
+  expect(await hintMarker(w, T + 2_400_000, 4), '票已用完').toBeNull();
+  await round(w, T + 7 * HOUR);
+  expect(await piState(w)).toMatchObject({ state: 'probing', generation: 1 });
+  return { w, got };
+}
+
+describe('探针准入:无仓库、无提案的世界里推进', () => {
+  it('e2e_probe_advances_without_repo_or_proposals → admitted:3 个会话各取回一个标记且已静止', async () => {
+    const { w, got } = await probed('m3-e2e-adm-');
+    await retrieve(w, got);
+    const at = T + 14 * HOUR;
+    await round(w, at);
+    expect(await piState(w)).toMatchObject({
+      state: 'admitted',
+      generation: 1,
+      reason: null,
+      decided_at: new Date(at).toISOString(),
+    });
+    expect(await noRepo(w)).toBe(true);
+    // claude 没有可证明的安装,从不 arm
+    expect(JSON.parse((await admissionText(w)) ?? '{}')).not.toHaveProperty('agents.claude');
+  });
+
+  it('e2e_insufficient_then_reinstall:只有 2 个会话取回 → 48 小时后 failed;卸载再安装 → probing 且 generation + 1;同一次安装只触发一次', async () => {
+    const { w, got } = await probed('m3-e2e-fail-');
+    await retrieve(w, got.slice(0, 2));
+    const failedAt = T + 49 * HOUR;
+    await round(w, failedAt);
+    expect(await piState(w)).toMatchObject({
+      state: 'failed',
+      generation: 1,
+      reason: 'marker_not_retrieved',
+    });
+
+    // 已装且内容相同的再次安装 = unchanged,不产生事务,不触发
+    const same = await hooksCmd(w, INSTALL, { nowMs: failedAt + HOUR });
+    expect(same.code, same.err).toBe(0);
+    expect(same.out).toContain('unchanged');
+    await round(w, failedAt + 7 * HOUR);
+    expect(await piState(w)).toMatchObject({ state: 'failed', generation: 1 });
+
+    for (const [argv, h] of [
+      [UNINSTALL, 8],
+      [INSTALL, 9],
+    ] as const) {
+      const r = await hooksCmd(w, argv, { nowMs: failedAt + h * HOUR });
+      expect(r.code, r.err).toBe(0);
+    }
+    const rearmedAt = failedAt + 14 * HOUR;
+    await round(w, rearmedAt);
+    expect(await piState(w)).toMatchObject({ state: 'probing', generation: 2, decided_at: null });
+
+    // 新一代的票没有会话取回 → 再次 failed;决定时间晚于那次安装,不再重开
+    expect(await hintMarker(w, rearmedAt + HOUR, 9)).not.toBeNull();
+    await round(w, rearmedAt + 50 * HOUR);
+    expect(await piState(w)).toMatchObject({ state: 'failed', generation: 2 });
+    await round(w, rearmedAt + 57 * HOUR);
+    expect(await piState(w)).toMatchObject({ state: 'failed', generation: 2 });
+  });
+});
+
+describe('生产装配里的拒绝', () => {
+  const ready = async (prefix: string): Promise<A4World> => {
+    const w = await makeAutoWorld(prefix);
+    await putPi(w, piSource('canary'));
+    return w;
+  };
+
+  it('e2e_phase1_zero_subprocess:相位 1 且全能力 → 零子进程、不建准入文件;对照相位 2 会取版本并 arm', async () => {
+    const w = await ready('m3-e2e-p1-');
+    const r = await round(w, T, { phase: 1 });
+    expect(r.rounds).toHaveLength(1);
+    expect(exit.calls).toEqual([]);
+    expect(await admissionText(w)).toBeNull();
+    await round(w, T + 7 * HOUR);
+    expect(exit.calls).toEqual(['pi']);
+    expect(await piState(w)).toMatchObject({ state: 'probing' });
+  });
+
+  it('e2e_v1b_cap_stripped:V1b 能力缺一项 → 个人步不运行,准入文件逐字节不变', async () => {
+    const w = await ready('m3-e2e-cap-');
+    const before = canonicalJson(adm(piProbing(), 'pi'));
+    await putAdmission(w, before);
+    for (const [i, k] of RSI_V1B_CAPS.entries()) {
+      const wired = new Set<string>(RSI_ASSEMBLY_CAPS);
+      wired.delete(k);
+      const r = await round(w, T + i * 7 * HOUR, { wired });
+      expect(r.rounds, k).toEqual([]);
+      expect(await admissionText(w), k).toBe(before);
+    }
+    expect(exit.calls).toEqual([]);
+  });
+
+  it('e2e_paused:暂停标记在场 → 不 arm', async () => {
+    const w = await ready('m3-e2e-pause-');
+    const mark = `${w.s.rsi}/AUTO_PAUSE`;
+    await put(w.s, mark, '', 0o600);
+    await round(w, T);
+    expect(await admissionText(w)).toBeNull();
+  });
+
+  it('e2e_version_unknown_or_plain:版本命令输出不可解析 / 装的是 plain 变体 → 不 arm', async () => {
+    const w = await ready('m3-e2e-ver-');
+    exit.stdout = 'pi version 1.5.0 (build)\n';
+    await round(w, T);
+    expect(exit.calls).toEqual(['pi']);
+    expect(await admissionText(w)).toBeNull();
+    exit.stdout = `${PI_VERSION}\n`;
+    await putPi(w, piSource('plain'));
+    await round(w, T + 7 * HOUR);
+    expect(exit.calls, '没装 canary 变体就不取版本').toEqual(['pi']);
+    expect(await admissionText(w)).toBeNull();
+  });
+});
