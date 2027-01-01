@@ -294,7 +294,7 @@ ${PI_SOURCE_SHUTDOWN}`;
  *
  * **未经真机核对**:`ctx.sessionManager.getSessionFile()` / `getEntries()`、处理器的第二个参数、条目的 `type` 取值都是静态阅读得到的假设。
  * 判不出一律走 plain:只有下面列出的非消息类型可以出现在「新会话」里,认不出的类型按消息处理。
- * 「至多一次」按会话文件记在扩展实例里(先记后调);`before_agent_start` 时会话文件与判定时不同(切换而没有 `session_start`)则不调。
+ * 「至多一次」按会话文件记在扩展实例里(先记后调);`before_agent_start` 时会话文件取不到或与判定时不同(切换而没有 `session_start`)则改走一次 plain 调用。
  */
 const PI_EXTENSION_SOURCE_CANARY = `${PI_SOURCE_HEAD}
 // The session checks below rest on assumptions about pi's session interface that are not verified on a real pi.
@@ -335,9 +335,11 @@ export default function (pi) {
   pi.on("before_agent_start", (event, ctx) => {
     let text = pending;
     pending = "";
-    if (fresh !== "" && !called.has(fresh) && sessionFileOf(ctx) === fresh) {
+    if (fresh !== "" && !called.has(fresh)) {
       called.add(fresh);
-      text = run(["rsi", "hint", "--agent", "pi", "--canary"]).trim();
+      const args = ["rsi", "hint", "--agent", "pi"];
+      if (sessionFileOf(ctx) === fresh) args.push("--canary");
+      text = run(args).trim();
     }
     if (text === "") return undefined;
     return { message: { customType: "agent-kit-rsi", content: text, display: false } };

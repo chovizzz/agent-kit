@@ -28,7 +28,7 @@ const pi1 = (): Promise<string> =>
 const PINNED = {
   shape_version: 'pi-2',
   plain: 'd794c7eb3a8b5f4e17f0d2506d35bae9638cffc5e35ae20a4c71e39bff7b17ab',
-  canary: '0d67e6c0eca4a6d7f209bf42412f98d82f258aee819202ca77bddcebb70b3ea8',
+  canary: '113b75b66f45a7e65be0c532970d19e3893cfebb4455c997a5a36a16c632343f',
 };
 const triple = (version: string, plain: string, canary: string) => ({
   shape_version: version,

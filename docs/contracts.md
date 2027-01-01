@@ -8662,9 +8662,9 @@ M2 变异锚点:argv 判据改成「任何 agent 都可省略 `--format`」;先�
 
 - **消息条目**:`getEntries()` 里只有 `type` ∈ {`session`, `session_info`, `model_change`, `thinking_level_change`, `custom`} 的条目可以出现在「新会话」里;其余类型(含认不出的、非对象)一律按「已有消息」处理。
 - **至多一次**:扩展实例按会话文件记住已经调过 `--canary` 的会话(先记后调);没有消息落下就切走再切回、或同一会话再次 `session_start`,都不再调。
-- **切换而没有 `session_start`**:`before_agent_start` 的第二个参数给出的会话文件与判定时不一致,就不调 `--canary`。
+- **提问时核对不上**:`before_agent_start` 的第二个参数取不到会话文件,或与判定时不一致(切换而没有 `session_start`),就改走一次 plain 调用(不带 `--canary`),该会话此后不再调 `--canary`。
 
-不带 `--canary` 的 `--agent pi --format <f>` 行为不变(本块只收窄 `--canary` 调用)。
+不带 `--canary` 的 `--agent pi --format <f>` 行为不变:上文「`pi` 带 `--format` 仍是参数错误」只指 `--canary` 调用(主代理裁定 2027-01-01)。
 
 **4. M3:准入接线**
 

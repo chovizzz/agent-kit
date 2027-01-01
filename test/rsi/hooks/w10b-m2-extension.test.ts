@@ -32,6 +32,9 @@ const start: Op = { op: 'start' };
 const prompt: Op = { op: 'prompt' };
 const to = (n: number, announce = true): Op => ({ op: 'switch', to: n, announce });
 
+/** 取不到会话文件的几种故障 */
+const FILE_FAULTS = ['noManager', 'noGetFile', 'throwFile', 'noFile', 'emptyFile'] as const;
+
 const isCanary = (c: Call): boolean => c.args.includes('--canary');
 const argsOf = (r: Result): string[][] => r.calls.map((c) => c.args);
 
@@ -160,10 +163,23 @@ describe('canary 源码:切换会话', () => {
     expect(r.calls.filter(isCanary).map((c) => c.session)).toEqual([0, 1]);
   });
 
-  it('切换而没有 session_start:判定不作数,不调 --canary', async () => {
-    const r = await one({ sessions: [{}, {}], ops: [start, to(1, false), prompt] });
-    expect(r.calls).toEqual([]);
+  it('切换而没有 session_start:判定不作数,改走一次 plain,不调 --canary', async () => {
+    const r = await one({ sessions: [{}, {}], ops: [start, to(1, false), prompt, prompt] });
+    expect(argsOf(r)).toEqual([HINT]);
+    expect(r.injections).toEqual([{ session: 1, message: injected(HINT) }]);
   });
+
+  it.each(FILE_FAULTS)(
+    '判定时完好、提问时取不到会话文件(%s):改走一次 plain,不调 --canary',
+    async (fault) => {
+      const r = await one({
+        sessions: [{}],
+        ops: [start, { op: 'break', fault }, prompt, prompt],
+      });
+      expect(argsOf(r)).toEqual([HINT]);
+      expect(r.injections).toEqual([{ session: 0, message: injected(HINT) }]);
+    },
+  );
 
   it('重载:提过问的会话走 plain', async () => {
     const r = await one({ sessions: [{}], ops: [start, prompt, { op: 'reload' }, prompt] });
@@ -216,6 +232,13 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.constant<Op>({ op: 'reload' }) },
+  {
+    weight: 1,
+    arbitrary: fc.record({
+      op: fc.constant('break' as const),
+      fault: fc.constantFrom(...FILE_FAULTS),
+    }),
+  },
   { weight: 1, arbitrary: fc.constant<Op>({ op: 'shutdown', reason: 'quit' }) },
 );
 const scenarioArb: fc.Arbitrary<Scenario> = fc.record({

@@ -29,6 +29,8 @@ export type Op =
   | { op: 'prompt'; persist?: boolean }
   | { op: 'switch'; to: number; announce: boolean }
   | { op: 'reload' }
+  /** 当前会话的接口从此刻起出故障(判定时完好、提问时坏) */
+  | { op: 'break'; fault: Fault }
   | { op: 'shutdown'; reason?: string };
 export interface Scenario {
   sessions: SessionSpec[];
@@ -132,7 +134,8 @@ async function run(sc) {
     } else if (o.op === 'switch') {
       current = o.to;
       if (o.announce) fire('session_start', {});
-    } else if (o.op === 'reload') {
+    } else if (o.op === 'break') s.fault = o.fault;
+    else if (o.op === 'reload') {
       // 假设:重载时,提过问的会话已经带着消息落了盘
       if (s.prompted) s.entries.push({ type: 'message', message: { role: 'user' } });
       await load();
