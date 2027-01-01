@@ -36,7 +36,12 @@ import { runAdmissionStep, type AdmissionStepPorts } from './canary/admission-st
 import { makeAdmissionReadPorts } from './assemble-admission.js';
 import { piDirIsSet } from './services/open.js';
 import { RsiLockError } from './lock-error.js';
-import { assembleReadAdapters, type ReadAdapters } from './assemble-read.js';
+import {
+  assembleReadAdapters,
+  lazyRecorded,
+  type AssembleReadDeps,
+  type ReadAdapters,
+} from './assemble-read.js';
 import {
   fullRsiHandle,
   homeOf,
@@ -52,12 +57,18 @@ import { openPersonalRepo } from './personal/commit.js';
 import { runPersonalStep, type StepDeps, type StepResult } from './personal/candidate-step.js';
 import type { AuthoritativeStore, JudgeStepHook } from './personal/candidate-ports.js';
 import { recoverTerminalEffects } from './personal/effects-recover.js';
-import { makeBudgetCollector } from './personal/facts/budget-collector.js';
+import {
+  makeBudgetCollector,
+  quotaUsedPct,
+  type ResidentAuto,
+} from './personal/facts/budget-collector.js';
 import { makeSignalClassifier } from './personal/facts/classifier-reader.js';
 import { makeExistingCollector } from './personal/facts/existing-collector.js';
-import { makeGateGlobalInputs } from './personal/facts/gate-globals.js';
+import { makeGateGlobalInputs, residentOf } from './personal/facts/gate-globals.js';
 import { makeGateContextReader } from './personal/facts/gate-context-reader.js';
 import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
+import { makeHomeReadPort } from './personal/read/home-reads.js';
+import { rollbackPending } from './personal/transition-table.js';
 import { makePolicyReader } from './personal/facts/policy-reader.js';
 import { makeProductionFactsProvider } from './personal/facts/production-facts.js';
 import { makeRenderLevels } from './personal/facts/render-levels.js';
@@ -757,4 +768,36 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     }
     return report;
   };
+}
+
+/**
+ * 状态视图的自动配额占用(W0-53 M4c;只读,不参与判定):逐条取占用渲染预算的记录在私有仓库 HEAD 里的原子文件,与 G5 同一套读口和口径。没有这样的记录 = 不读 git、记 0。
+ * 放在本文件:`personal/facts/*` 只许由增长装配根引入;`assemble-view.ts` 经 `assemble-worker.ts` 的再导出取用。
+ * 回滚已经把文件删掉、`deploy` 还没清完的记录不再占用,记 0:否则视图恰好在回滚没做完的时候停住。其余任何一条读不出、对不上、或档位不可用 → `null`(本次不写视图)。
+ */
+export async function readViewBudgetPct(
+  d: Pick<AssembleReadDeps, 'home' | 'gitDir' | 'gitPath' | 'gitSpawn'> & {
+    readonly cfg: Parameters<typeof resolveAutoConfig>[0];
+  },
+  records: readonly PersonalLifecycleRecord[],
+): Promise<number | null> {
+  const held = records.filter(
+    (r) => r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
+  );
+  if (held.length === 0) return 0;
+  const auto = resolveAutoConfig(d.cfg);
+  if (auto.status !== 'ok') return null;
+  const atoms = makeHeadAtomReader({ home: makeHomeReadPort(d.home), recorded: lazyRecorded(d) });
+  try {
+    const residents: ResidentAuto[] = [];
+    for (const r of held) {
+      // MUTATION-ANCHOR: view-removed-atom-not-resident
+      if (rollbackPending(r) && (await atoms.read(r)) === null) continue;
+      residents.push(await residentOf(r, (x) => atoms.read(x)));
+    }
+    return quotaUsedPct(residents, auto.profile);
+  } catch (e) {
+    if (isLockish(e)) throw e;
+    return null;
+  }
 }

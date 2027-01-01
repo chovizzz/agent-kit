@@ -1,6 +1,6 @@
 /**
  * §21 V1 装配块 C2——个人步 S1 / S2 / 压缩 / 污染扫描的**生产适配器**(照 `assemble-write.ts`:本文件是拿真实写出口的装配层;`personal/steps/*` 的纯编排经端口注入它)。
- * 只被 `assemble-worker.ts` 与 `assemble-view.ts`(只取权威读取、工作副本口与配额占用)import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
+ * 只被 `assemble-worker.ts` 与 `assemble-view.ts`(只取权威读取与工作副本口)import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
  *
  * 惰性 / 边界:
  *  - 工厂求值零 IO;端口方法被调用时才有 I/O(`kit` 惰性构造:存储核、仓库依赖、回滚依赖);
@@ -50,13 +50,9 @@ import {
   type PureRecordsReader,
 } from './personal/candidate-repo.js';
 import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';
-import { quotaUsedPct, type ResidentAuto } from './personal/facts/budget-collector.js';
-import { residentOf } from './personal/facts/gate-globals.js';
-import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
-import { makeHomeReadPort } from './personal/read/home-reads.js';
 import { newLayerRecorder } from './personal/effects-layers.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
-import { lazyRecordedOf, makeNearSourceFor } from './assemble-near.js';
+import { makeNearSourceFor } from './assemble-near.js';
 import type { GitSpawn } from './personal/read/git-readonly.js';
 import { keyedAuditSink, recoverTerminalEffects } from './personal/effects-recover.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
@@ -107,7 +103,7 @@ import type { BothRound, RsiOnlyRound } from './personal/stage/round.js';
 import type { RoundBudget } from './personal/stage/settle.js';
 import type { TaintCandidate } from './personal/stage/taint-types.js';
 import type { PersonalCtx, RsiOnlyTripReason, TripReason } from './personal/stage/types.js';
-import { canaryDays, rollbackPending, utcDay } from './personal/transition-table.js';
+import { utcDay, canaryDays } from './personal/transition-table.js';
 import {
   createRepoRecovery,
   outcomeOfOpen,
@@ -260,48 +256,6 @@ export async function deriveViewMarks(all: Awaited<ReturnType<PureRecordsReader[
 }
 
 export { readViewAudit } from './store/audit-view-read.js';
-
-/**
- * 自动配额占用(W0-53 M4c):逐条取占用渲染预算的记录在私有仓库 HEAD 里的原子文件,与 G5 同一套读口和口径。没有这样的记录 = 不读 git、记 0。
- * 回滚已经把文件删掉、`deploy` 还没清完的记录不再占用,记 0:否则视图恰好在回滚没做完的时候停住。其余任何一条读不出、对不上、或档位不可用 → `null`(本次不写视图)。
- */
-export async function readViewBudgetPct(
-  d: {
-    io: IoContext;
-    config: PersonalCtx['sctx']['config'];
-    home: string;
-    gitPath: () => Promise<string | null>;
-    gitSpawn: GitSpawn;
-  },
-  records: readonly PersonalLifecycleRecord[],
-): Promise<number | null> {
-  const held = records.filter(
-    (r) => r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
-  );
-  if (held.length === 0) return 0;
-  const auto = resolveAutoConfig(d.config);
-  if (auto.status !== 'ok') return null;
-  const atoms = makeHeadAtomReader({
-    home: makeHomeReadPort(d.home),
-    recorded: lazyRecordedOf({
-      gitPath: d.gitPath,
-      gitSpawn: d.gitSpawn,
-      gitDir: path.join(personalHome(d.io, d.home).repoDir, '.git'),
-    }),
-  });
-  try {
-    const residents: ResidentAuto[] = [];
-    for (const r of held) {
-      // MUTATION-ANCHOR: view-removed-atom-not-resident
-      if (rollbackPending(r) && (await atoms.read(r)) === null) continue;
-      residents.push(await residentOf(r, (x) => atoms.read(x)));
-    }
-    return quotaUsedPct(residents, auto.profile);
-  } catch (e) {
-    if (isLockish(e)) throw e;
-    return null;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // 工作副本 / 环境(生产适配器;D1b 要求 C2 先合)

@@ -20,8 +20,8 @@ import {
   deriveViewMarks,
   makeWorkingStore,
   readViewAudit,
-  readViewBudgetPct,
 } from './assemble-personal.js';
+import { readViewBudgetPct } from './assemble-worker.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
@@ -168,9 +168,9 @@ async function refreshLocked(
     previous,
     budgetUsedPct: await readViewBudgetPct(
       {
-        io,
-        config,
+        cfg: config,
         home,
+        gitDir: path.join(personalHome(io, home).repoDir, '.git'),
         gitPath: () => resolveWiredGitPath(),
         gitSpawn: productionGitSpawn,
       },

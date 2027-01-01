@@ -48,6 +48,8 @@ import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/sta
 import { createPersonalStage } from './personal/stage/personal-stage.js';
 import type { BothRound } from './personal/stage/round.js';
 import { makeGrowthStep } from './assemble-growth.js';
+/** 状态视图(`assemble-view.ts`)的配额占用读口:增长装配根只许由本文件引入,所以从这里再导出 */
+export { readViewBudgetPct } from './assemble-growth.js';
 import {
   makeRoundAssembly,
   makeSafetyPort,
