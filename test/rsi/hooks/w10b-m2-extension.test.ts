@@ -45,7 +45,7 @@ async function one(sc: Scenario, source = CANARY): Promise<Result> {
 }
 
 describe('canary 源码:新会话', () => {
-  it('打开不调用;首次 before_agent_start 调一次 --canary 并注入;第二次 before_agent_start 不再调用;没有普通 hint 与它并存', async () => {
+  it('R21-6.2 打开不调用;首次 before_agent_start 调一次 --canary 并注入;第二次 before_agent_start 不再调用;没有普通 hint 与它并存', async () => {
     const r = await one({ sessions: [{}], ops: [start, prompt, prompt, prompt] });
     expect(argsOf(r)).toEqual([HINT_CANARY]);
     expect(r.calls[0]?.cmd).toBe('agent-kit');
