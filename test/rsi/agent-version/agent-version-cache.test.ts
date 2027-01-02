@@ -147,7 +147,12 @@ describe('worker 采样', () => {
       { rsi: held, personal: lost },
     ]) {
       const w = await world('av-b-lock-');
-      await expect(worker(w, { locks })).resolves.toBeNull();
+      // 结局先取成值再断言:拒绝时红在 AssertionError 上,而不是 `.resolves` 的运行故障
+      const got = await worker(w, { locks }).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error: String(error) }),
+      );
+      expect(got).toEqual({ value: null });
       expect((await treeOf(w.rsi)).filter((l) => l.startsWith(FILE))).toEqual([]);
     }
   });

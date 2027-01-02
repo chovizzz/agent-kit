@@ -20,6 +20,13 @@ import type { RecSpec } from '../helpers/records.js';
 
 const kit = makeKit();
 const RUNS = { numRuns: 1500, seed: 20261230 } as const;
+/**
+ * 次数多的两条属性各分成 4 个用例(种子逐个 +1):总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
+ * 分支计数按用例各算各的,下限仍用整条属性的原值,不按份数折减。
+ */
+const SHARDS = [0, 1, 2, 3];
+const shardRuns = (total: number, i: number) =>
+  ({ numRuns: total / SHARDS.length, seed: RUNS.seed + i }) as const;
 
 const VALUES = ['a', 'b', 'c'] as const;
 const BLOCKS: ReadonlyArray<readonly StatedBlock[]> = [
@@ -145,102 +152,108 @@ const counter = () => {
 };
 
 describe('只减不增:加入任意不合格记录或提示,现行的行只会变少', () => {
-  it('不合格记录(两桶、任意权威 / 日期 / 取代声明)、同 id 的另一份、两种提示,任意叠加', async () => {
-    const seen = counter();
-    await holds(
-      fc.property(
-        env(mixed),
-        fc.array(specOf(blocked), { maxLength: 3 }),
-        fc.array(
-          fc.record({
-            at: fc.nat(),
-            v: fc.constantFrom(...VARIANTS),
-            blocks: fc.constantFrom(...BLOCKS),
-          }),
-          { maxLength: 1 },
+  it.each(SHARDS)(
+    '不合格记录(两桶、任意权威 / 日期 / 取代声明)、同 id 的另一份、两种提示,任意叠加(第 %i 份)',
+    async (shard) => {
+      const seen = counter();
+      await holds(
+        fc.property(
+          env(mixed),
+          fc.array(specOf(blocked), { maxLength: 3 }),
+          fc.array(
+            fc.record({
+              at: fc.nat(),
+              v: fc.constantFrom(...VARIANTS),
+              blocks: fc.constantFrom(...BLOCKS),
+            }),
+            { maxLength: 1 },
+          ),
+          fc.array(holdArb, { maxLength: 2 }),
+          fc.array(hintArb, { maxLength: 1 }),
+          (base, extra, copies, moreHolds, moreHints) => {
+            const more: Env = {
+              ...base,
+              records: [
+                ...base.records,
+                ...extra.map((s, i) => recOf(s, 100 + i)),
+                ...copies.flatMap((c) => {
+                  const r = base.records[c.at % base.records.length] as IssuedRecord;
+                  // 「另一份」只在来自 stated 来源时合成最弱;严格来源的多份照旧取代表,不属于本条
+                  return c.v === 'blocked' || r.stated_current || r.stated_blocks
+                    ? [variantOf(r, c.v, c.blocks)]
+                    : [];
+                }),
+              ],
+              holds: [...base.holds, ...moreHolds],
+              hints: [...base.hints, ...moreHints],
+            };
+            const before = run(base);
+            const was = currents(before);
+            const now = currents(run(more));
+            expect(was).toEqual(expect.arrayContaining(now));
+            expect(now.length).toBeLessThanOrEqual(was.length);
+            const grew = more.records.length > base.records.length;
+            seen.hit('stated 起步', reasons(before).includes('current_stated'));
+            seen.hit('加记录后仍现行', grew && now.length > 0);
+            seen.hit('加记录后掉下来', grew && was.length > now.length);
+            seen.hit('原本不现行', was.length === 0);
+          },
         ),
-        fc.array(holdArb, { maxLength: 2 }),
-        fc.array(hintArb, { maxLength: 1 }),
-        (base, extra, copies, moreHolds, moreHints) => {
-          const more: Env = {
-            ...base,
-            records: [
-              ...base.records,
-              ...extra.map((s, i) => recOf(s, 100 + i)),
-              ...copies.flatMap((c) => {
-                const r = base.records[c.at % base.records.length] as IssuedRecord;
-                // 「另一份」只在来自 stated 来源时合成最弱;严格来源的多份照旧取代表,不属于本条
-                return c.v === 'blocked' || r.stated_current || r.stated_blocks
-                  ? [variantOf(r, c.v, c.blocks)]
-                  : [];
-              }),
-            ],
-            holds: [...base.holds, ...moreHolds],
-            hints: [...base.hints, ...moreHints],
-          };
-          const before = run(base);
-          const was = currents(before);
-          const now = currents(run(more));
-          expect(was).toEqual(expect.arrayContaining(now));
-          expect(now.length).toBeLessThanOrEqual(was.length);
-          const grew = more.records.length > base.records.length;
-          seen.hit('stated 起步', reasons(before).includes('current_stated'));
-          seen.hit('加记录后仍现行', grew && now.length > 0);
-          seen.hit('加记录后掉下来', grew && was.length > now.length);
-          seen.hit('原本不现行', was.length === 0);
-        },
-      ),
-      { ...RUNS, numRuns: 6000 },
-    );
-    seen.atLeast(100, 'stated 起步', '加记录后仍现行', '加记录后掉下来', '原本不现行');
-  });
+        shardRuns(6000, shard),
+      );
+      seen.atLeast(100, 'stated 起步', '加记录后仍现行', '加记录后掉下来', '原本不现行');
+    },
+  );
 });
 
 describe('次序与重复无关', () => {
-  it('记录(含同 id 的多份)、两种提示换序或重复 -> 结果完全相同', async () => {
-    const seen = counter();
-    await holds(
-      fc.property(
-        env(mixed),
-        fc.array(
-          fc.record({
-            at: fc.nat(),
-            v: fc.constantFrom(...VARIANTS),
-            blocks: fc.constantFrom(...BLOCKS),
-          }),
-          { maxLength: 3 },
+  it.each(SHARDS)(
+    '记录(含同 id 的多份)、两种提示换序或重复 -> 结果完全相同(第 %i 份)',
+    async (shard) => {
+      const seen = counter();
+      await holds(
+        fc.property(
+          env(mixed),
+          fc.array(
+            fc.record({
+              at: fc.nat(),
+              v: fc.constantFrom(...VARIANTS),
+              blocks: fc.constantFrom(...BLOCKS),
+            }),
+            { maxLength: 3 },
+          ),
+          fc.array(fc.nat(), { minLength: 40, maxLength: 40 }),
+          (base, copies, rnd) => {
+            const records = [
+              ...base.records,
+              ...copies.map((c) =>
+                variantOf(base.records[c.at % base.records.length] as IssuedRecord, c.v, c.blocks),
+              ),
+            ];
+            const mix = <T>(xs: readonly T[], from: number): T[] =>
+              [...xs, ...xs.filter((_, i) => (rnd[from + i] as number) % 2 === 0)]
+                .map((x, i) => ({ x, k: rnd[(from + 7 * i) % rnd.length] as number }))
+                .sort((p, q) => p.k - q.k)
+                .map((p) => p.x);
+            const a = run({ ...base, records });
+            const b = run({
+              ...base,
+              records: mix(records, 0),
+              holds: mix(base.holds, 10),
+              hints: mix(base.hints, 20),
+            });
+            expect(b).toEqual(a);
+            seen.hit('有同 id 的多份', copies.length > 0);
+            seen.hit('陈述现行', reasons(a).includes('current_stated'));
+            seen.hit('被压住', reasons(a).includes('shadowed_by_unverified'));
+          },
         ),
-        fc.array(fc.nat(), { minLength: 40, maxLength: 40 }),
-        (base, copies, rnd) => {
-          const records = [
-            ...base.records,
-            ...copies.map((c) =>
-              variantOf(base.records[c.at % base.records.length] as IssuedRecord, c.v, c.blocks),
-            ),
-          ];
-          const mix = <T>(xs: readonly T[], from: number): T[] =>
-            [...xs, ...xs.filter((_, i) => (rnd[from + i] as number) % 2 === 0)]
-              .map((x, i) => ({ x, k: rnd[(from + 7 * i) % rnd.length] as number }))
-              .sort((p, q) => p.k - q.k)
-              .map((p) => p.x);
-          const a = run({ ...base, records });
-          const b = run({
-            ...base,
-            records: mix(records, 0),
-            holds: mix(base.holds, 10),
-            hints: mix(base.hints, 20),
-          });
-          expect(b).toEqual(a);
-          seen.hit('有同 id 的多份', copies.length > 0);
-          seen.hit('陈述现行', reasons(a).includes('current_stated'));
-          seen.hit('被压住', reasons(a).includes('shadowed_by_unverified'));
-        },
-      ),
-      // 同 id 的多份常让整个事实不现行,样本取多些,让陈述现行的情形也有足够次数
-      { ...RUNS, numRuns: 4000 },
-    );
-    seen.atLeast(50, '有同 id 的多份', '陈述现行', '被压住');
-  });
+        // 同 id 的多份常让整个事实不现行,样本取多些,让陈述现行的情形也有足够次数
+        shardRuns(4000, shard),
+      );
+      seen.atLeast(50, '有同 id 的多份', '陈述现行', '被压住');
+    },
+  );
 });
 
 describe('PC1 标志只改 R6', () => {
