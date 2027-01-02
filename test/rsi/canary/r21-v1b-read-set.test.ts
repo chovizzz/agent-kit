@@ -39,7 +39,10 @@ vi.mock('../../../src/io/read-fs.js', async (orig) => {
 });
 
 /** 跑一次 hint,返回 stdout 与被访问路径(世界相关的前缀换成占位符) */
-async function observe(canary: boolean): Promise<{ out: string; paths: string[] }> {
+async function observe(
+  canary: boolean,
+  agent: 'claude' | 'codex' = 'claude',
+): Promise<{ out: string; paths: string[] }> {
   const f: TickFx = await makeTickFx('v1b-read-set-', {
     noSeed: true,
     extra: '\n[rsi.auto]\nenabled = true\n',
@@ -60,7 +63,7 @@ async function observe(canary: boolean): Promise<{ out: string; paths: string[] 
 
   seen.paths.clear();
   const out = await runHint(
-    ['--agent', 'claude', '--format', 'claude-json', ...(canary ? ['--canary'] : [])],
+    ['--agent', agent, '--format', `${agent}-json`, ...(canary ? ['--canary'] : [])],
     {
       env: f.env,
       now: () => new Date(Date.parse(NOW)),
@@ -95,5 +98,13 @@ describe('hint --canary 读集合', () => {
     // 不读私有仓库、不读信号库(普通与 --canary 都不读)
     const forbidden = /\/share\/agent-kit\/personal|signals/;
     expect([...plain.paths, ...canary.paths].filter((x) => forbidden.test(x))).toEqual([]);
+  });
+
+  it('R21-6.1 codex 的 --canary 不进入分组路径:访问集合与普通 hint 相同,不碰灰度文件', async () => {
+    const plain = await observe(false, 'codex');
+    const canary = await observe(true, 'codex');
+    expect(canary.out).toContain('agent-kit RSI: ');
+    expect(canary.paths.toSorted()).toEqual(plain.paths.toSorted());
+    expect(canary.paths.filter((x) => /canary|AUTO_PAUSE|revocations/.test(x))).toEqual([]);
   });
 });

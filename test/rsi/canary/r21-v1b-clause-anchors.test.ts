@@ -304,7 +304,9 @@ describe('标记行与 G1 / G2', () => {
       d.atom.body.do = text;
       expect(g2(goodFacts(d)), text).toEqual({ red: 'g2_kit_ref' });
     }
-    expect(canaryDocProblem(canaryDoc({ body: marker }))).toBe('body_has_marker_prefix');
+    for (const body of [marker, `x ${RSI_MARK_PREFIX} y`]) {
+      expect(canaryDocProblem(canaryDoc({ body })), body).toBe('body_has_marker_prefix');
+    }
     const hidden = draftOf({});
     hidden.atom.body.do = `${RSI_MARK_PREFIX}\u200b rsm_0123456789abcdef`;
     expect(g1(goodFacts(hidden))).toEqual({ red: 'g1_invisible' });

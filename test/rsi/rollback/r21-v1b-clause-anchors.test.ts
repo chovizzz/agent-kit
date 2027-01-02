@@ -43,6 +43,13 @@ describe('人工分叉下的撤销', () => {
   });
 });
 
+/** 结局归一成字符串再断言:没走到预定的崩溃点时红在断言上,而不是 `.rejects` 的运行故障 */
+const outcome = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'resolved',
+    (e: unknown) => (e instanceof Crash ? 'crash' : 'other'),
+  );
+
 describe('回滚崩溃续做', () => {
   it('R21-9.6 四个子状态各崩一次、续做时在下一子状态再崩一次 → 第三次续做仍到终态', async () => {
     for (const [first, second] of [
@@ -53,9 +60,9 @@ describe('回滚崩溃续做', () => {
     ] as const) {
       const w = world7();
       w.crashAt(first);
-      await expect(startRollback(w.d, harmReq()), first).rejects.toBeInstanceOf(Crash);
+      expect(await outcome(startRollback(w.d, harmReq())), first).toBe('crash');
       w.crashAt(second);
-      await expect(resumeAll(w.d), second).rejects.toBeInstanceOf(Crash);
+      expect(await outcome(resumeAll(w.d)), second).toBe('crash');
       await resumeAll(w.d);
       expect(recordOf(w).lifecycle, first).toBe('rolled_back');
       expect(w.txns.size, first).toBe(0);
