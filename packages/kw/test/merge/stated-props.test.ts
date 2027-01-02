@@ -23,7 +23,7 @@ const RUNS = { numRuns: 1500, seed: 20261230 } as const;
 /**
  * 次数多的三条属性各分成 4 个用例:总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
  * 种子不换,用 `path` 跳过前几份的样本,四份拼起来就是不拆时的同一串样本(换种子会丢掉恰好抽中的少见反例)。
- * 分支计数按用例各算各的,每份的下限是整条属性的下限除以份数(向上取整):各份都过,合计必不低于整条的下限。
+ * 分支计数四份累计,由最后的「四份合计」用例按整条的下限断言;单独跑某一份时不看下限。
  */
 const SHARDS = [0, 1, 2, 3];
 const shardRuns = (total: number, i: number) =>
@@ -32,7 +32,6 @@ const shardRuns = (total: number, i: number) =>
     seed: RUNS.seed,
     path: String((total / SHARDS.length) * i),
   }) as const;
-const shardFloor = (total: number): number => Math.ceil(total / SHARDS.length);
 
 const VALUES = ['a', 'b', 'c'] as const;
 const BLOCKS: ReadonlyArray<readonly StatedBlock[]> = [
@@ -158,10 +157,10 @@ const counter = () => {
 };
 
 describe('只减不增:加入任意不合格记录或提示,现行的行只会变少', () => {
+  const seen = counter();
   it.each(SHARDS)(
     '不合格记录(两桶、任意权威 / 日期 / 取代声明)、同 id 的另一份、两种提示,任意叠加(第 %i 份)',
     async (shard) => {
-      const seen = counter();
       await holds(
         fc.property(
           env(mixed),
@@ -207,22 +206,19 @@ describe('只减不增:加入任意不合格记录或提示,现行的行只会�
         ),
         shardRuns(6000, shard),
       );
-      seen.atLeast(
-        shardFloor(100),
-        'stated 起步',
-        '加记录后仍现行',
-        '加记录后掉下来',
-        '原本不现行',
-      );
     },
   );
+
+  it('四份合计:各分支的次数不低于整条的下限', () => {
+    seen.atLeast(100, 'stated 起步', '加记录后仍现行', '加记录后掉下来', '原本不现行');
+  });
 });
 
 describe('次序与重复无关', () => {
+  const seen = counter();
   it.each(SHARDS)(
     '记录(含同 id 的多份)、两种提示换序或重复 -> 结果完全相同(第 %i 份)',
     async (shard) => {
-      const seen = counter();
       await holds(
         fc.property(
           env(mixed),
@@ -263,9 +259,12 @@ describe('次序与重复无关', () => {
         // 同 id 的多份常让整个事实不现行,样本取多些,让陈述现行的情形也有足够次数
         shardRuns(4000, shard),
       );
-      seen.atLeast(shardFloor(50), '有同 id 的多份', '陈述现行', '被压住');
     },
   );
+
+  it('四份合计:各分支的次数不低于整条的下限', () => {
+    seen.atLeast(50, '有同 id 的多份', '陈述现行', '被压住');
+  });
 });
 
 describe('PC1 标志只改 R6', () => {
@@ -362,8 +361,8 @@ describe('PC5 与既有结构性质(加入陈述之后仍成立)', () => {
 });
 
 describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
+  const seen = counter();
   it.each(SHARDS)('任意严格来源的记录(含同 id 的多份)、提示与墓碑(第 %i 份)', async (shard) => {
-    const seen = counter();
     const baseline = createBaselineMerger(kit.auth);
     await holds(
       fc.property(
@@ -401,8 +400,11 @@ describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
       // 环要三条以上特定记录才成形,样本取多些,让下面每种原因都有足够次数
       shardRuns(5000, shard),
     );
+  });
+
+  it('四份合计:各分支的次数不低于整条的下限', () => {
     seen.atLeast(
-      shardFloor(10),
+      10,
       'current',
       'superseded',
       'outranked',
