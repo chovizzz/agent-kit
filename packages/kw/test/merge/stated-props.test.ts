@@ -22,11 +22,12 @@ const kit = makeKit();
 const RUNS = { numRuns: 1500, seed: 20261230 } as const;
 /**
  * 次数多的两条属性各分成 4 个用例(种子逐个 +1):总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
- * 分支计数按用例各算各的,下限仍用整条属性的原值,不按份数折减。
+ * 分支计数按用例各算各的,每份的下限是整条属性的下限除以份数(向上取整):各份都过,合计必不低于整条的下限。
  */
 const SHARDS = [0, 1, 2, 3];
 const shardRuns = (total: number, i: number) =>
   ({ numRuns: total / SHARDS.length, seed: RUNS.seed + i }) as const;
+const shardFloor = (total: number): number => Math.ceil(total / SHARDS.length);
 
 const VALUES = ['a', 'b', 'c'] as const;
 const BLOCKS: ReadonlyArray<readonly StatedBlock[]> = [
@@ -201,7 +202,13 @@ describe('只减不增:加入任意不合格记录或提示,现行的行只会�
         ),
         shardRuns(6000, shard),
       );
-      seen.atLeast(100, 'stated 起步', '加记录后仍现行', '加记录后掉下来', '原本不现行');
+      seen.atLeast(
+        shardFloor(100),
+        'stated 起步',
+        '加记录后仍现行',
+        '加记录后掉下来',
+        '原本不现行',
+      );
     },
   );
 });
@@ -251,7 +258,7 @@ describe('次序与重复无关', () => {
         // 同 id 的多份常让整个事实不现行,样本取多些,让陈述现行的情形也有足够次数
         shardRuns(4000, shard),
       );
-      seen.atLeast(50, '有同 id 的多份', '陈述现行', '被压住');
+      seen.atLeast(shardFloor(50), '有同 id 的多份', '陈述现行', '被压住');
     },
   );
 });
