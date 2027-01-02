@@ -21,7 +21,7 @@ import type { RecSpec } from '../helpers/records.js';
 const kit = makeKit();
 const RUNS = { numRuns: 1500, seed: 20261230 } as const;
 /**
- * 次数多的两条属性各分成 4 个用例(种子逐个 +1):总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
+ * 次数多的三条属性各分成 4 个用例(种子逐个 +1):总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
  * 分支计数按用例各算各的,每份的下限是整条属性的下限除以份数(向上取整):各份都过,合计必不低于整条的下限。
  */
 const SHARDS = [0, 1, 2, 3];
@@ -357,7 +357,7 @@ describe('PC5 与既有结构性质(加入陈述之后仍成立)', () => {
 });
 
 describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
-  it('任意严格来源的记录(含同 id 的多份)、提示与墓碑', async () => {
+  it.each(SHARDS)('任意严格来源的记录(含同 id 的多份)、提示与墓碑(第 %i 份)', async (shard) => {
     const seen = counter();
     const baseline = createBaselineMerger(kit.auth);
     await holds(
@@ -394,10 +394,10 @@ describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
         },
       ),
       // 环要三条以上特定记录才成形,样本取多些,让下面每种原因都有足够次数
-      { ...RUNS, numRuns: 5000 },
+      shardRuns(5000, shard),
     );
     seen.atLeast(
-      10,
+      shardFloor(10),
       'current',
       'superseded',
       'outranked',
