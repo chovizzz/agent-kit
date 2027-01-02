@@ -144,8 +144,8 @@ describe('灰度 hint(经 runHint)', () => {
 
   it('R21-6.2 claude 的 canary 形状只有一条分组调用,挂在 SessionStart 且 matcher 为 startup(恢复 / 压缩不发)', () => {
     const canary = PRODUCTION_SHAPES.claude.variants.canary;
-    expect(canary).not.toBeNull();
-    const grouped = (canary ?? []).filter((e) => JSON.stringify(e.wrapper).includes('--canary'));
+    if (canary === null || typeof canary === 'string') throw new Error('claude 应是钩子条目表');
+    const grouped = canary.filter((e) => JSON.stringify(e.wrapper).includes('--canary'));
     expect(grouped.map((e) => [e.event, e.wrapper.matcher])).toEqual([['SessionStart', 'startup']]);
   });
 
