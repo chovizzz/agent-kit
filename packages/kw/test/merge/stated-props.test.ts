@@ -21,12 +21,17 @@ import type { RecSpec } from '../helpers/records.js';
 const kit = makeKit();
 const RUNS = { numRuns: 1500, seed: 20261230 } as const;
 /**
- * 次数多的三条属性各分成 4 个用例(种子逐个 +1):总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
+ * 次数多的三条属性各分成 4 个用例:总次数不变,每个用例只付四分之一,机器忙时离超时上限更远。
+ * 种子不换,用 `path` 跳过前几份的样本,四份拼起来就是不拆时的同一串样本(换种子会丢掉恰好抽中的少见反例)。
  * 分支计数按用例各算各的,每份的下限是整条属性的下限除以份数(向上取整):各份都过,合计必不低于整条的下限。
  */
 const SHARDS = [0, 1, 2, 3];
 const shardRuns = (total: number, i: number) =>
-  ({ numRuns: total / SHARDS.length, seed: RUNS.seed + i }) as const;
+  ({
+    numRuns: total / SHARDS.length,
+    seed: RUNS.seed,
+    path: String((total / SHARDS.length) * i),
+  }) as const;
 const shardFloor = (total: number): number => Math.ceil(total / SHARDS.length);
 
 const VALUES = ['a', 'b', 'c'] as const;
